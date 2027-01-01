@@ -50,6 +50,20 @@ export class QueuedEmbeddings implements IEmbeddings {
     return this.realEmbeddings.dimensions;
   }
 
+  get model(): string | undefined {
+    const inner = this.realEmbeddings as { model?: unknown; getModel?: () => unknown };
+    if (typeof inner.model === 'string' && inner.model.trim()) {
+      return inner.model;
+    }
+    if (typeof inner.getModel === 'function') {
+      const m = inner.getModel();
+      if (typeof m === 'string' && m.trim()) {
+        return m;
+      }
+    }
+    return undefined;
+  }
+
   /**
    * Set default priority for subsequent operations.
    *

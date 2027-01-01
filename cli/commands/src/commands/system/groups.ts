@@ -19,6 +19,7 @@ import { projectAdd, projectList, projectShow, projectRemove } from './project';
 import { mcpConfig } from './mcp';
 import { workspaceAgentGroup } from './workspace-agent';
 import { marketplaceGroup } from './marketplace';
+import { quotasGroup } from './quotas';
 import { scaffoldGroup } from '@kb-labs/scaffold';
 
 /**
@@ -129,4 +130,5 @@ export const mcpGroup = defineSystemCommandGroup('mcp', 'Model Context Protocol 
 /** Workspace Agent registration and connection commands. */
 export const workspaceGroup = workspaceAgentGroup;
 export { marketplaceGroup };
+export { quotasGroup };
 export { scaffoldGroup };

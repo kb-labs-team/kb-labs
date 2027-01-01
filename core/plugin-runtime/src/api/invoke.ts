@@ -2,6 +2,7 @@
  * Invoke API implementation
  */
 
+import type { BillingContext } from '@kb-labs/core-platform';
 import type {
   ExecutionTarget,
   InvokeAPI,
@@ -9,6 +10,30 @@ import type {
   PermissionSpec,
 } from '@kb-labs/plugin-contracts';
 import { matchesPermissionPattern, PermissionError } from '@kb-labs/plugin-contracts';
+import { deriveChildBillingContext } from '../platform/billing-context.js';
+
+/**
+ * Extended invoke options carrying propagated child `BillingContext`.
+ */
+export interface InvokeOptionsWithBilling extends InvokeOptions {
+  readonly billing?: BillingContext;
+}
+
+/**
+ * Read a propagated `BillingContext` from invoke options, if present.
+ */
+export function readBillingContextFromInvokeOptions(
+  options?: InvokeOptions,
+): BillingContext | undefined {
+  if (!options || typeof options !== 'object') {
+    return undefined;
+  }
+  const candidate = (options as InvokeOptionsWithBilling).billing;
+  if (!candidate || typeof candidate !== 'object' || typeof candidate.operationId !== 'string') {
+    return undefined;
+  }
+  return candidate;
+}
 
 /**
  * Plugin invoker function type
@@ -23,6 +48,7 @@ export interface CreateInvokeAPIOptions {
   pluginId: string;
   permissions: PermissionSpec;
   invoker: PluginInvokerFn;
+  billing?: BillingContext;
   auditTargetExecution?: (params: {
     method: 'invoke';
     target: ExecutionTarget;
@@ -73,7 +99,7 @@ function checkTargetPermission(permissions: PermissionSpec, pluginId: string, in
  * Create InvokeAPI for calling other plugins
  */
 export function createInvokeAPI(options: CreateInvokeAPIOptions): InvokeAPI {
-  const { permissions, pluginId, invoker, auditTargetExecution } = options;
+  const { permissions, pluginId, invoker, billing, auditTargetExecution } = options;
 
   // Check if invoke is allowed (empty array = disabled)
   const allowedPlugins = permissions.invoke?.allow ?? [];
@@ -111,7 +137,16 @@ export function createInvokeAPI(options: CreateInvokeAPIOptions): InvokeAPI {
         }
       }
 
-      return invoker<T>(pluginId, input, invokeOptions);
+      const forwardedOptions: InvokeOptionsWithBilling | InvokeOptions | undefined = billing
+        ? {
+            ...(invokeOptions ?? {}),
+            billing: deriveChildBillingContext(billing, {
+              executingPluginId: pluginId,
+            }),
+          }
+        : invokeOptions;
+
+      return invoker<T>(pluginId, input, forwardedOptions);
     },
   };
 }

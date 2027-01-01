@@ -9,6 +9,7 @@
 import * as React from 'react';
 import { Modal as AntModal } from 'antd';
 import clsx from 'clsx';
+import { UI_OVERLAY_Z_INDEX } from './overlay-layers';
 import styles from './UIModal.module.css';
 
 export type UIModalWidth = 'small' | 'default' | 'large' | 'full';
@@ -46,6 +47,8 @@ export interface UIModalProps {
   onClose?: () => void;
   /** Destroy modal content when closed */
   destroyOnHidden?: boolean;
+  /** Optional z-index override (defaults to UI_OVERLAY_Z_INDEX.modal = 620, above UIDrawer) */
+  zIndex?: number;
   /** Optional data-testid forwarded to the modal wrapper */
   testId?: string;
   /** Additional CSS class */
@@ -106,6 +109,7 @@ export function UIModal({
   onCancel,
   onClose,
   destroyOnHidden,
+  zIndex = UI_OVERLAY_Z_INDEX.modal,
   testId,
   className,
   style,
@@ -139,10 +143,11 @@ export function UIModal({
       onOk={onOk}
       onCancel={onCancel || onClose}
       destroyOnHidden={destroyOnHidden}
+      zIndex={zIndex}
       modalRender={
         testId
           ? (node) => (
-              <div data-testid={testId} style={{ display: 'contents' }}>
+              <div data-testid={testId} className={styles.testIdContents}>
                 {node}
               </div>
             )

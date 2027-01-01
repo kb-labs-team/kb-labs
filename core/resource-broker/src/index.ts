@@ -112,7 +112,9 @@ export {
   createQueuedVectorStore,
   QueuedNotifierChannel,
   createQueuedNotifierChannel,
+  type BeforeUpstreamAttempt,
   type QueuedLLMOptions,
+  type QueuedLLMToolCallOptions,
   type QueuedEmbeddingsOptions,
   type QueuedVectorStoreOptions,
 } from './wrappers/index.js';

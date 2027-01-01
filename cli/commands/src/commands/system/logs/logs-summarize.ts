@@ -7,7 +7,16 @@ import { defineSystemCommand, throwSystemCommandError, type CommandResult } from
 import { generateExamples } from '../../../utils/generate-examples';
 import { platform } from '@kb-labs/core-runtime';
 import { parseRelativeTime, computeLogStats } from './logs-utils';
-import type { LogQuery, LogRecord, LogLevel } from '@kb-labs/core-platform';
+import {
+  QuotaGovernanceEngine,
+  computeHardInputCeilingFemto,
+  resolveLlmFemtoRates,
+  type BillingContext,
+  type LogQuery,
+  type LogRecord,
+  type LogLevel,
+} from '@kb-labs/core-platform';
+import type { IDocumentDatabase, IKVStore } from '@kb-labs/core-platform/adapters';
 
 type LogSummarizeResult = CommandResult & {
   question?: string;
@@ -139,11 +148,133 @@ export const logsSummarize = defineSystemCommand<Flags, LogSummarizeResult>({
     if (platform.llm) {
       try {
         const prompt = buildPrompt(question, result.logs, stats);
-        const response = await platform.llm.complete(prompt, {
-          temperature: 0.7,
-          maxTokens: 1000,
-          systemPrompt: 'You are a technical log analysis assistant. Provide clear, actionable insights based on application logs.',
-        });
+        const systemPrompt = 'You are a technical log analysis assistant. Provide clear, actionable insights based on application logs.';
+        const platformView = platform as { documentDatabase?: IDocumentDatabase; kvStore?: IKVStore; logger?: typeof platform.logger };
+        const quotaEngine = platformView.documentDatabase
+          ? new QuotaGovernanceEngine({
+              docs: platformView.documentDatabase,
+              kv: platformView.kvStore,
+              logger: platformView.logger,
+              volatileKv: !platformView.kvStore,
+            })
+          : undefined;
+        let response;
+        if (quotaEngine) {
+          const opId = `cli-logs-summarize-${Date.now()}`;
+          const billing: BillingContext = {
+            installationId: process.env.KB_INSTALLATION_ID ?? 'default',
+            mode: 'local',
+            tenantId: 'local',
+            projectId: '_org',
+            subjectKind: 'service',
+            subjectId: 'cli',
+            credentialKind: 'cli-local',
+            credentialId: 'cli-local',
+            executingPluginId: 'cli-commands',
+            executionId: opId,
+            operationId: opId,
+            fundingClass: 'platform_system',
+            settlementOwner: true,
+          };
+          const serialized = JSON.stringify({ prompt, systemPrompt });
+          const inputBound = Math.max(1, Buffer.byteLength(serialized, 'utf8'));
+          const model =
+            'model' in platform.llm && typeof (platform.llm as { model?: unknown }).model === 'string'
+              ? (platform.llm as { model?: string }).model
+              : undefined;
+          const rates = resolveLlmFemtoRates(model);
+          const costHold = rates.isPriced
+            ? computeHardInputCeilingFemto({
+                model: model ?? 'unknown',
+                rates: {
+                  uncachedInputFemtoPerToken: rates.uncachedInputFemtoPerToken,
+                  visibleOutputFemtoPerToken: rates.visibleOutputFemtoPerToken,
+                  ...(rates.cacheReadFemtoPerToken !== undefined
+                    ? { cacheReadFemtoPerToken: rates.cacheReadFemtoPerToken }
+                    : {}),
+                },
+                canonicalSerializedRequest: serialized,
+                messageCount: 1,
+                pinnedMaxTokens: 1000,
+              }).totalCeilingFemto
+            : 0n;
+          const admitted = await quotaEngine.admitAndReserve({
+            billing,
+            resource: 'llm',
+            metric: 'ai.cost_nano_usd',
+            requestedHoldFemto: costHold,
+            pricingRevision: 'cli-v1',
+            model,
+            isPriced: rates.isPriced,
+            ...(!rates.isPriced ? { fallbackHoldTokens: inputBound + 64 * 2 + 1000 } : {}),
+          });
+          const res = admitted.reservation;
+          if (res) {
+            const dispatched = await quotaEngine.authorizeDispatchAttempt({
+              reservationId: res.reservationId,
+              expectedOwnerEpoch: res.ownerEpoch,
+              expectedAttemptEpoch: res.activeAttemptEpoch,
+            });
+            try {
+              response = await platform.llm.complete(prompt, {
+                temperature: 0.7,
+                maxTokens: 1000,
+                systemPrompt,
+              });
+              const promptTok = Math.max(0, response.usage?.promptTokens ?? 0);
+              const completionTok = Math.max(0, response.usage?.completionTokens ?? 0);
+              const totalTok = BigInt(promptTok + completionTok);
+              const fallbackRate = admitted.fallbackFemtoPerToken;
+              const settledFemto = rates.isPriced
+                ? BigInt(promptTok) * rates.uncachedInputFemtoPerToken +
+                  BigInt(completionTok) * rates.visibleOutputFemtoPerToken
+                : fallbackRate !== undefined && fallbackRate > 0n
+                  ? totalTok > 0n
+                    ? totalTok * fallbackRate
+                    : BigInt(dispatched.requestedHoldFemto)
+                  : 0n;
+              try {
+                await quotaEngine.settleReservation({
+                  reservationId: dispatched.reservationId,
+                  expectedState: 'dispatched',
+                  expectedOwnerEpoch: dispatched.ownerEpoch,
+                  expectedAttemptEpoch: dispatched.activeAttemptEpoch,
+                  settledFemto,
+                  ...(!rates.isPriced && fallbackRate !== undefined && fallbackRate > 0n
+                    ? { usageStatus: 'finalized_conservative_ceiling' as const }
+                    : {}),
+                });
+              } catch {
+                await quotaEngine
+                  .markPendingReconciliation(
+                    dispatched.reservationId,
+                    dispatched.activeAttemptEpoch,
+                    'cli_logs_summarize_settle_failed',
+                  )
+                  .catch(() => {});
+              }
+            } catch (err) {
+              await quotaEngine.markPendingReconciliation(
+                dispatched.reservationId,
+                dispatched.activeAttemptEpoch,
+                'cli_logs_summarize_failed',
+              );
+              throw err;
+            }
+          } else {
+            response = await platform.llm.complete(prompt, {
+              temperature: 0.7,
+              maxTokens: 1000,
+              systemPrompt,
+            });
+          }
+        } else {
+          response = await platform.llm.complete(prompt, {
+            temperature: 0.7,
+            maxTokens: 1000,
+            systemPrompt,
+          });
+        }
         aiSummary = response.content.trim();
         llmUsed = true;
       } catch {

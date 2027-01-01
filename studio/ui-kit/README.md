@@ -122,7 +122,7 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 ## 📊 Component Stats
 
 - **Total Components:** 64
-- **With Tests:** 34/64 (53%)
+- **With Tests:** 35/64 (55%)
 
 **By Category:**
 
@@ -207,7 +207,7 @@ Navigation and menu components
 | **UIBreadcrumb** | UIBreadcrumb component - Navigation breadcrumb trail | ❌ |
 | **UIDropdown** | UIDropdown component - Dropdown menu | ❌ |
 | **UIMenu** | UIMenu component - Navigation menu | ❌ |
-| **UISegmented** | UISegmented component - Segmented control | ❌ |
+| **UISegmented** | UISegmented component - Segmented control | ✅ |
 | **UISteps** | UISteps component - Step indicator | ❌ |
 | **UITabs** | UITabs component - Tabbed navigation | ✅ |
 

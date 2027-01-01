@@ -6,7 +6,7 @@
 
 import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
 import { DEFAULT_RUN_SETTINGS, openRunTools, type RunTools } from '../../run-tools.js';
-import { PluginError, defineHandler, rethrowForRest, useActivity, useAnalytics, useConfig, useLLM, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
+import { PluginError, defineHandler, isQuotaExceededError, rethrowForRest, toErrorEnvelope, useActivity, useAnalytics, useConfig, useLLM, type ErrorEnvelope, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
 import { bootstrapAgentSDK, createProjectSessionManager } from '../../core/index.js';
 import { assessToolRisk, createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
 import { ContextHistory } from '../../core/planning/context-history.js';
@@ -31,6 +31,7 @@ import {
 } from '../../contracts/index.js';
 import { RunManager } from '../run-manager.js';
 import { SessionControls } from '../session-controls.js';
+import { settleRunTerminal } from '../settle-run.js';
 import { resolveModelSettings, selectInitialTier } from '../../model-routing.js';
 import type { TurnModelInfo } from '../../contracts/index.js';
 import { validateEffort } from '../model-capabilities.js';
@@ -542,29 +543,18 @@ const runHandler = defineHandler({
           };
           await fs.promises.writeFile(planPath, JSON.stringify(saved, null, 2), 'utf8');
         }
-        await activityPublisher.finish(result.success);
+        const stopReasonCode = result.stopReasonCode
+          ?? (typeof result.metrics?.['stopReasonCode'] === 'string'
+            ? String(result.metrics['stopReasonCode'])
+            : undefined);
+        const errorEnvelope: ErrorEnvelope | undefined = result.errorEnvelope;
+        const resumable = result.resumable ?? (stopReasonCode === 'quota_exceeded' ? true : undefined);
         const durationMs = Date.now() - startTime;
         const detailedTrace = traceWriter.getEntries() as unknown as Array<Record<string, unknown>>;
-        await traceWriter.finalize?.();
-
-        if (detailedTrace.length > 0) {
-          await sessionManager.storeTraceArtifacts(finalSessionId, runId, detailedTrace);
-        }
-
-        // Attach file change summaries to the turn so the UI can show rollback/approve panel
-        // Populated by ChangeTrackingMiddleware via run.meta → TaskResult.fileChanges
-        if (result.fileChanges && result.fileChanges.length > 0) {
-          await sessionManager.attachFileChangesToTurn(finalSessionId, runId, result.fileChanges,
-            result.success && run.status !== 'stopping' && !isolatedWorkspace && path.resolve(workingDir) === path.resolve(ctx.cwd));
-        }
-
+        const projectRootChanges = Boolean(
+          result.success && run.status !== 'stopping' && !isolatedWorkspace && path.resolve(workingDir) === path.resolve(ctx.cwd),
+        );
         const stopped = run.status === 'stopping';
-        await RunManager.updateStatus(runId, stopped ? 'stopped' : result.success ? 'completed' : 'failed', {
-          completedAt: new Date().toISOString(),
-          durationMs,
-          summary: result.summary,
-          error: result.error,
-        });
 
         // The terminal WS signal fires from here — the run's own completion
         // handler, which has definitive success/summary/duration — rather
@@ -572,22 +562,32 @@ const runHandler = defineHandler({
         // side. Carries the final assistant turn (if this run produced one)
         // so the client has a guaranteed-fresh terminal state without
         // depending on delta message ordering.
-        const finalTurns = await sessionManager.getTurns(finalSessionId);
-        const finalTurn = finalTurns.find((t) => t.type === 'assistant' && t.metadata.runId === runId);
-        const seq = await sessionManager.getCurrentSessionSeq(finalSessionId);
-        await publishSession(ctx, finalSessionId, {
-          kind: 'run:completed',
+        await settleRunTerminal({
           runId,
+          sessionId: finalSessionId,
+          cwd: ctx.cwd,
           success: result.success,
           stopped,
           summary: result.summary,
+          error: result.error,
           durationMs,
-          seq,
-          turn: finalTurn,
-          projectRoot: ctx.cwd,
+          detailedTrace,
+          fileChanges: result.fileChanges,
+          projectRootChanges,
+          stopReasonCode,
+          errorEnvelope,
+          resumable,
+          includeTurn: true,
+          traceWriter,
+          sessionManager,
+          activityPublisher,
+          runManager: RunManager,
+          sessionControls: SessionControls,
+          publishCompleted: (payload) => publishSession(ctx, finalSessionId, payload),
+          getTurns: () => sessionManager.getTurns(finalSessionId),
+          getCurrentSessionSeq: () => sessionManager.getCurrentSessionSeq(finalSessionId),
+          logger: ctx.platform.logger,
         });
-        try { await SessionControls.finishRun(ctx.cwd, finalSessionId, runId, stopped ? 'stopped' : result.success ? 'completed' : 'failed'); }
-        catch (error) { ctx.platform.logger.error(`[run-handler] Could not settle run marker: ${String(error)}`); }
         release();
         if (!stopped && result.success) {
           try {
@@ -615,34 +615,37 @@ const runHandler = defineHandler({
         ctx.platform.logger.info(`[run-handler] Run ${runId} completed: ${result.success}`);
       } catch (error) {
         await eventPublisher.drain();
-        await activityPublisher.finish(false);
-        const errorMsg = error instanceof Error ? error.message : String(error);
+        const quotaError = isQuotaExceededError(error);
+        const errorEnvelope = quotaError ? toErrorEnvelope(error) : undefined;
+        const stopReasonCode = quotaError ? 'quota_exceeded' : undefined;
+        const resumable = quotaError ? true : undefined;
+        const errorMsg = errorEnvelope?.message ?? (error instanceof Error ? error.message : String(error));
         const durationMs = Date.now() - startTime;
         const detailedTrace = traceWriter.getEntries() as unknown as Array<Record<string, unknown>>;
-        await traceWriter.finalize?.();
-        if (detailedTrace.length > 0) {
-          await sessionManager.storeTraceArtifacts(finalSessionId, runId, detailedTrace);
-        }
-
         const stopped = run.status === 'stopping';
-        await RunManager.updateStatus(runId, stopped ? 'stopped' : 'failed', {
-          completedAt: new Date().toISOString(),
-          durationMs,
-          error: errorMsg,
-        });
 
-        const seq = await sessionManager.getCurrentSessionSeq(finalSessionId);
-        await publishSession(ctx, finalSessionId, {
-          kind: 'run:completed',
+        await settleRunTerminal({
           runId,
+          sessionId: finalSessionId,
+          cwd: ctx.cwd,
           success: false,
           stopped,
           summary: errorMsg,
+          error: errorMsg,
           durationMs,
-          seq,
-          projectRoot: ctx.cwd,
+          detailedTrace,
+          stopReasonCode,
+          errorEnvelope,
+          resumable,
+          traceWriter,
+          sessionManager,
+          activityPublisher,
+          runManager: RunManager,
+          sessionControls: SessionControls,
+          publishCompleted: (payload) => publishSession(ctx, finalSessionId, payload),
+          getCurrentSessionSeq: () => sessionManager.getCurrentSessionSeq(finalSessionId),
+          logger: ctx.platform.logger,
         });
-        await SessionControls.finishRun(ctx.cwd, finalSessionId, runId, stopped ? 'stopped' : 'failed');
 
         // Track failure
         await track(AGENT_ANALYTICS_EVENTS.RUN_FAILED, {
@@ -658,8 +661,11 @@ const runHandler = defineHandler({
         release();
       }
     })();
-
-    ctx.waitUntil?.(completion);
+    if (ctx.waitUntil) {
+      ctx.waitUntil(completion);
+    } else {
+      ctx.api?.lifecycle?.waitUntil?.(completion);
+    }
 
     // Return relative WS path — clients construct the full URL from their own base URL.
     const wsPath = AGENTS_WS_CHANNELS.SESSION_STREAM.replace(':sessionId', finalSessionId);

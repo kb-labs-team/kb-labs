@@ -13,6 +13,9 @@ import type {
 import { acquireHandle, type SharedHandle } from './shared-handle.js';
 
 const TABLE = '_kb_vectors';
+const SQL_CHUNK_SIZE = 500;
+
+const likeEscape = (s: string): string => s.replace(/[\\%_]/g, '\\$&');
 
 class InvalidVectorInputError extends TypeError {
   readonly code = 'KB_RUNTIME_INPUT_INVALID';
@@ -146,6 +149,44 @@ export class SqliteVectorStore implements IVectorStore {
     const row = this.db.prepare(
       `SELECT COUNT(*) AS total FROM ${TABLE} WHERE namespace = ?`,
     ).get(namespace ?? '') as { total: number };
+    return row.total;
+  }
+
+  /**
+   * Metadata-only count of how many distinct IDs in `ids` already exist in
+   * `namespace` without deserializing or loading embedding vectors into JS.
+   */
+  async countExistingIds(namespace: string, ids: string[]): Promise<number> {
+    this.checkOpen();
+    if (ids.length === 0) {
+      return 0;
+    }
+    const uniqueIds = Array.from(new Set(ids));
+    let total = 0;
+    for (let i = 0; i < uniqueIds.length; i += SQL_CHUNK_SIZE) {
+      const chunk = uniqueIds.slice(i, i + SQL_CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(',');
+      const row = this.db.prepare(
+        `SELECT COUNT(*) AS total FROM ${TABLE} WHERE namespace = ? AND id IN (${placeholders})`,
+      ).get(namespace, ...chunk) as { total: number };
+      total += row.total;
+    }
+    return total;
+  }
+
+  /**
+   * Metadata-only count of all vectors whose namespace starts with `prefix`
+   * without deserializing or loading embedding vectors into JS.
+   */
+  async countByNamespacePrefix(prefix: string): Promise<number> {
+    this.checkOpen();
+    if (prefix === '') {
+      const row = this.db.prepare(`SELECT COUNT(*) AS total FROM ${TABLE}`).get() as { total: number };
+      return row.total;
+    }
+    const row = this.db.prepare(
+      `SELECT COUNT(*) AS total FROM ${TABLE} WHERE namespace LIKE ? ESCAPE '\\'`,
+    ).get(`${likeEscape(prefix)}%`) as { total: number };
     return row.total;
   }
 

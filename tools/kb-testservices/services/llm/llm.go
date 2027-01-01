@@ -1,15 +1,19 @@
 package llm
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kb-labs/kb-testservices/pool"
@@ -20,7 +24,62 @@ const (
 	defaultScenario = "default"
 	defaultModel    = "test-model"
 	defaultCommit   = `{"summary":"chore: update test fixture","commits":[{"message":"chore: update test fixture","files":["README.md"]}]}`
+
+	faultZeroLiability429 = "zero_liability_429"
+	faultZeroLiability503 = "zero_liability_503"
+	faultAmbiguous500     = "ambiguous_500"
+	faultPostWriteDrop    = "post_write_drop"
 )
+
+// TokenTotals tracks lossless upstream request, token, and embedding chunk counts.
+type TokenTotals struct {
+	Requests           int64 `json:"requests"`
+	PromptTokens       int64 `json:"promptTokens"`
+	CompletionTokens   int64 `json:"completionTokens"`
+	CachedTokens       int64 `json:"cachedTokens"`
+	CacheWrite5mTokens int64 `json:"cacheWrite5mTokens"`
+	CacheWrite1hTokens int64 `json:"cacheWrite1hTokens"`
+	ReasoningTokens    int64 `json:"reasoningTokens"`
+	EmbeddingChunks    int64 `json:"embeddingChunks"`
+}
+
+func (t *TokenTotals) add(requests, prompt, completion, cached, write5m, write1h, reasoning, chunks int64) {
+	t.Requests += requests
+	t.PromptTokens += prompt
+	t.CompletionTokens += completion
+	t.CachedTokens += cached
+	t.CacheWrite5mTokens += write5m
+	t.CacheWrite1hTokens += write1h
+	t.ReasoningTokens += reasoning
+	t.EmbeddingChunks += chunks
+}
+
+// StatsSnapshot is returned by GET /_control/stats.
+type StatsSnapshot struct {
+	TokenTotals
+	ByCredential      map[string]TokenTotals            `json:"byCredential"`
+	ByModel           map[string]TokenTotals            `json:"byModel"`
+	ByCredentialModel map[string]map[string]TokenTotals `json:"byCredentialModel"`
+}
+
+type usageConfig struct {
+	costUSD              string
+	cachedTokens         int64
+	cacheWrite5mTokens   int64
+	cacheWrite1hTokens   int64
+	reasoningTokens      int64
+	embeddingChunkFaults map[int]string
+	chatFaults           map[int]string
+}
+
+type barrierState struct {
+	active    bool
+	count     int
+	held      int
+	waiting   int
+	released  bool
+	releaseCh chan struct{}
+}
 
 // Service implements OpenAI- and Anthropic/VibeProxy-compatible LLM endpoints.
 type Service struct {
@@ -28,6 +87,17 @@ type Service struct {
 	scenario     string
 	responseText string
 	mux          *http.ServeMux
+
+	mu                   sync.Mutex
+	cfg                  usageConfig
+	totals               TokenTotals
+	byCredential         map[string]TokenTotals
+	byModel              map[string]TokenTotals
+	byCredentialModel    map[string]map[string]TokenTotals
+	chatSeq              int
+	embeddingSeq         int
+	embeddingChunkCursor int
+	barrier              *barrierState
 }
 
 // New constructs an LLM protocol service from config.
@@ -37,14 +107,26 @@ func New(cfg map[string]any) (pool.Service, error) {
 	responseText := getString(cfg, "responseText", "")
 
 	s := &Service{
-		apiKey:       apiKey,
-		scenario:     scenario,
-		responseText: responseText,
-		mux:          http.NewServeMux(),
+		apiKey:            apiKey,
+		scenario:          scenario,
+		responseText:      responseText,
+		mux:               http.NewServeMux(),
+		byCredential:      make(map[string]TokenTotals),
+		byModel:           make(map[string]TokenTotals),
+		byCredentialModel: make(map[string]map[string]TokenTotals),
+		cfg: usageConfig{
+			embeddingChunkFaults: make(map[int]string),
+			chatFaults:           make(map[int]string),
+		},
 	}
 	s.mux.HandleFunc("/v1/chat/completions", s.handleChatCompletions)
 	s.mux.HandleFunc("/v1/embeddings", s.handleEmbeddings)
 	s.mux.HandleFunc("/v1/messages", s.handleMessages)
+	s.mux.HandleFunc("/_control/stats", s.handleControlStats)
+	s.mux.HandleFunc("/_control/reset", s.handleControlReset)
+	s.mux.HandleFunc("/_control/barrier", s.handleControlBarrier)
+	s.mux.HandleFunc("/_control/barrier/release", s.handleControlBarrierRelease)
+	s.mux.HandleFunc("/_control/config", s.handleControlConfig)
 	return s, nil
 }
 
@@ -61,20 +143,26 @@ func (s *Service) Env(baseURL string) map[string]string {
 	}
 }
 
-func (s *Service) checkBearer(r *http.Request) bool {
+func (s *Service) bearerToken(r *http.Request) (string, bool) {
 	auth := r.Header.Get("Authorization")
 	if !strings.HasPrefix(auth, "Bearer ") {
-		return false
+		return "", false
 	}
 	tok := strings.TrimPrefix(auth, "Bearer ")
-	return subtle.ConstantTimeCompare([]byte(tok), []byte(s.apiKey)) == 1
+	if subtle.ConstantTimeCompare([]byte(tok), []byte(s.apiKey)) != 1 {
+		return "", false
+	}
+	return tok, true
 }
 
-func (s *Service) checkAnthropicAuth(r *http.Request) bool {
+func (s *Service) anthropicToken(r *http.Request) (string, bool) {
 	if key := r.Header.Get("x-api-key"); key != "" {
-		return subtle.ConstantTimeCompare([]byte(key), []byte(s.apiKey)) == 1
+		if subtle.ConstantTimeCompare([]byte(key), []byte(s.apiKey)) != 1 {
+			return "", false
+		}
+		return key, true
 	}
-	return s.checkBearer(r)
+	return s.bearerToken(r)
 }
 
 type openAIMessage struct {
@@ -82,10 +170,15 @@ type openAIMessage struct {
 	Content any    `json:"content"`
 }
 
+type openAIStreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
 type openAIChatRequest struct {
-	Model    string          `json:"model"`
-	Messages []openAIMessage `json:"messages"`
-	Stream   bool            `json:"stream"`
+	Model         string               `json:"model"`
+	Messages      []openAIMessage      `json:"messages"`
+	Stream        bool                 `json:"stream"`
+	StreamOptions *openAIStreamOptions `json:"stream_options"`
 }
 
 func (s *Service) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +186,8 @@ func (s *Service) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
 		return
 	}
-	if !s.checkBearer(r) {
+	cred, ok := s.bearerToken(r)
+	if !ok {
 		writeJSONError(w, http.StatusUnauthorized, "authentication_error", "invalid or missing API key")
 		return
 	}
@@ -128,8 +222,32 @@ func (s *Service) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 
 	isToolCallTurn := s.scenario == "tool-call-then-answer" && !hasToolResult
 	replyText := s.chooseText(hasToolResult, lastToolContent, lastUserContent)
+	const promptTokens int64 = 10
+	compTokens := int64(len(strings.Fields(replyText)))
+	if isToolCallTurn {
+		compTokens = 8
+	}
+
+	if err := s.waitBarrier(r.Context()); err != nil {
+		return
+	}
+
+	fault, snap := s.nextChatFaultAndConfig()
+	isZeroLiability := fault == faultZeroLiability429 || fault == faultZeroLiability503
+	if isZeroLiability {
+		s.recordUsage(cred, model, 1, 0, 0, 0, 0, 0, 0, 0)
+		applyFaultResponse(w, fault)
+		return
+	}
+	s.recordUsage(cred, model, 1, promptTokens, compTokens, snap.cachedTokens, snap.cacheWrite5mTokens, snap.cacheWrite1hTokens, snap.reasoningTokens, 0)
+	if fault != "" {
+		applyFaultResponse(w, fault)
+		return
+	}
+
 	created := time.Now().Unix()
 	id := fmt.Sprintf("chatcmpl-test-%d", created)
+	includeUsage := req.StreamOptions != nil && req.StreamOptions.IncludeUsage
 
 	if req.Stream {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -205,6 +323,16 @@ func (s *Service) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 				},
 			})
 		}
+		if includeUsage {
+			writeSSEData(w, fl, map[string]any{
+				"id":      id,
+				"object":  "chat.completion.chunk",
+				"created": created,
+				"model":   model,
+				"choices": []any{},
+				"usage":   buildChatUsage(promptTokens, compTokens, snap, true),
+			})
+		}
 		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 		if fl != nil {
 			fl.Flush()
@@ -238,7 +366,7 @@ func (s *Service) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 					"finish_reason": "tool_calls",
 				},
 			},
-			"usage": map[string]int{"prompt_tokens": 10, "completion_tokens": 8, "total_tokens": 18},
+			"usage": buildChatUsage(promptTokens, compTokens, snap, false),
 		})
 		return
 	}
@@ -258,7 +386,7 @@ func (s *Service) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 				"finish_reason": "stop",
 			},
 		},
-		"usage": map[string]int{"prompt_tokens": 10, "completion_tokens": len(strings.Fields(replyText)), "total_tokens": 10 + len(strings.Fields(replyText))},
+		"usage": buildChatUsage(promptTokens, compTokens, snap, false),
 	})
 }
 
@@ -281,7 +409,8 @@ func (s *Service) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
 		return
 	}
-	if !s.checkBearer(r) {
+	cred, ok := s.bearerToken(r)
+	if !ok {
 		writeJSONError(w, http.StatusUnauthorized, "authentication_error", "invalid or missing API key")
 		return
 	}
@@ -309,6 +438,24 @@ func (s *Service) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 		model = "test-embedding-model"
 	}
 
+	if err := s.waitBarrier(r.Context()); err != nil {
+		return
+	}
+
+	fault := s.nextEmbeddingFault(len(inputs))
+	promptTokens := int64(len(inputs) * 4)
+	isZeroLiability := fault == faultZeroLiability429 || fault == faultZeroLiability503
+	if isZeroLiability {
+		s.recordUsage(cred, model, 1, 0, 0, 0, 0, 0, 0, 0)
+		applyFaultResponse(w, fault)
+		return
+	}
+	s.recordUsage(cred, model, 1, promptTokens, 0, 0, 0, 0, 0, int64(len(inputs)))
+	if fault != "" {
+		applyFaultResponse(w, fault)
+		return
+	}
+
 	data := make([]map[string]any, len(inputs))
 	for i, text := range inputs {
 		vec := deterministicEmbedding(text)
@@ -327,7 +474,7 @@ func (s *Service) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 		"object": "list",
 		"model":  model,
 		"data":   data,
-		"usage":  map[string]int{"prompt_tokens": len(inputs) * 4, "total_tokens": len(inputs) * 4},
+		"usage":  map[string]int64{"prompt_tokens": promptTokens, "total_tokens": promptTokens},
 	})
 }
 
@@ -342,7 +489,8 @@ func (s *Service) handleMessages(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
 		return
 	}
-	if !s.checkAnthropicAuth(r) {
+	cred, ok := s.anthropicToken(r)
+	if !ok {
 		writeJSONError(w, http.StatusUnauthorized, "authentication_error", "invalid or missing API key")
 		return
 	}
@@ -378,6 +526,29 @@ func (s *Service) handleMessages(w http.ResponseWriter, r *http.Request) {
 
 	isToolUseTurn := s.scenario == "tool-call-then-answer" && !hasToolResult
 	replyText := s.chooseText(hasToolResult, lastToolContent, lastUserContent)
+	const promptTokens int64 = 10
+	compTokens := int64(len(strings.Fields(replyText)))
+	if isToolUseTurn {
+		compTokens = 8
+	}
+
+	if err := s.waitBarrier(r.Context()); err != nil {
+		return
+	}
+
+	fault, snap := s.nextChatFaultAndConfig()
+	isZeroLiability := fault == faultZeroLiability429 || fault == faultZeroLiability503
+	if isZeroLiability {
+		s.recordUsage(cred, model, 1, 0, 0, 0, 0, 0, 0, 0)
+		applyFaultResponse(w, fault)
+		return
+	}
+	s.recordUsage(cred, model, 1, promptTokens, compTokens, snap.cachedTokens, snap.cacheWrite5mTokens, snap.cacheWrite1hTokens, snap.reasoningTokens, 0)
+	if fault != "" {
+		applyFaultResponse(w, fault)
+		return
+	}
+
 	id := fmt.Sprintf("msg_test_%d", time.Now().Unix())
 
 	if req.Stream {
@@ -634,4 +805,377 @@ func getString(cfg map[string]any, key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func isValidFaultMode(mode string) bool {
+	switch mode {
+	case faultZeroLiability429, faultZeroLiability503, faultAmbiguous500, faultPostWriteDrop:
+		return true
+	default:
+		return false
+	}
+}
+
+func buildChatUsage(promptTokens, completionTokens int64, cfg usageConfig, alwaysIncludeDetails bool) map[string]any {
+	u := map[string]any{
+		"prompt_tokens":     promptTokens,
+		"completion_tokens": completionTokens,
+		"total_tokens":      promptTokens + completionTokens,
+	}
+	if alwaysIncludeDetails || cfg.cachedTokens != 0 || cfg.cacheWrite5mTokens != 0 || cfg.cacheWrite1hTokens != 0 {
+		u["prompt_tokens_details"] = map[string]int64{
+			"cached_tokens":            cfg.cachedTokens,
+			"cache_creation_5m_tokens": cfg.cacheWrite5mTokens,
+			"cache_creation_1h_tokens": cfg.cacheWrite1hTokens,
+		}
+	}
+	if alwaysIncludeDetails || cfg.reasoningTokens != 0 {
+		u["completion_tokens_details"] = map[string]int64{
+			"reasoning_tokens": cfg.reasoningTokens,
+		}
+	}
+	if cfg.costUSD != "" {
+		u["cost_usd"] = cfg.costUSD
+	}
+	return u
+}
+
+func applyFaultResponse(w http.ResponseWriter, mode string) {
+	switch mode {
+	case faultZeroLiability429:
+		w.Header().Set("Retry-After", "1")
+		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_error", "injected zero_liability_429")
+	case faultZeroLiability503:
+		w.Header().Set("Retry-After", "1")
+		writeJSONError(w, http.StatusServiceUnavailable, "service_unavailable_error", "injected zero_liability_503")
+	case faultAmbiguous500:
+		writeJSONError(w, http.StatusInternalServerError, "server_error", "injected ambiguous_500")
+	case faultPostWriteDrop:
+		if hj, ok := w.(http.Hijacker); ok {
+			conn, _, err := hj.Hijack()
+			if err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		panic(http.ErrAbortHandler)
+	}
+}
+
+func (s *Service) nextChatFaultAndConfig() (string, usageConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	seq := s.chatSeq
+	s.chatSeq++
+	fault := s.cfg.chatFaults[seq]
+	if fault != "" {
+		delete(s.cfg.chatFaults, seq)
+	}
+	snap := usageConfig{
+		costUSD:            s.cfg.costUSD,
+		cachedTokens:       s.cfg.cachedTokens,
+		cacheWrite5mTokens: s.cfg.cacheWrite5mTokens,
+		cacheWrite1hTokens: s.cfg.cacheWrite1hTokens,
+		reasoningTokens:    s.cfg.reasoningTokens,
+	}
+	return fault, snap
+}
+
+func (s *Service) nextEmbeddingFault(chunkCount int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	seq := s.embeddingSeq
+	s.embeddingSeq++
+	chunkStart := s.embeddingChunkCursor
+	s.embeddingChunkCursor += chunkCount
+
+	if fault, ok := s.cfg.embeddingChunkFaults[seq]; ok {
+		delete(s.cfg.embeddingChunkFaults, seq)
+		return fault
+	}
+	for idx := chunkStart; idx < chunkStart+chunkCount; idx++ {
+		if fault, ok := s.cfg.embeddingChunkFaults[idx]; ok {
+			delete(s.cfg.embeddingChunkFaults, idx)
+			return fault
+		}
+	}
+	return ""
+}
+
+func (s *Service) recordUsage(cred, model string, requests, prompt, completion, cached, write5m, write1h, reasoning, chunks int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.totals.add(requests, prompt, completion, cached, write5m, write1h, reasoning, chunks)
+
+	ct := s.byCredential[cred]
+	ct.add(requests, prompt, completion, cached, write5m, write1h, reasoning, chunks)
+	s.byCredential[cred] = ct
+
+	mt := s.byModel[model]
+	mt.add(requests, prompt, completion, cached, write5m, write1h, reasoning, chunks)
+	s.byModel[model] = mt
+
+	perModel, ok := s.byCredentialModel[cred]
+	if !ok {
+		perModel = make(map[string]TokenTotals)
+		s.byCredentialModel[cred] = perModel
+	}
+	cmt := perModel[model]
+	cmt.add(requests, prompt, completion, cached, write5m, write1h, reasoning, chunks)
+	perModel[model] = cmt
+}
+
+func (s *Service) waitBarrier(ctx context.Context) error {
+	s.mu.Lock()
+	b := s.barrier
+	if b == nil || !b.active || b.released || b.held >= b.count {
+		s.mu.Unlock()
+		return nil
+	}
+	b.held++
+	b.waiting++
+	ch := b.releaseCh
+	s.mu.Unlock()
+
+	var err error
+	select {
+	case <-ch:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+
+	s.mu.Lock()
+	b.waiting--
+	s.mu.Unlock()
+	return err
+}
+
+func (s *Service) releaseBarrierLocked() (released bool, waiting int) {
+	b := s.barrier
+	if b == nil || !b.active || b.released {
+		return false, 0
+	}
+	waiting = b.waiting
+	b.released = true
+	b.active = false
+	close(b.releaseCh)
+	return true, waiting
+}
+
+func (s *Service) handleControlStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
+		return
+	}
+	s.mu.Lock()
+	byCred := make(map[string]TokenTotals, len(s.byCredential))
+	maps.Copy(byCred, s.byCredential)
+	byModel := make(map[string]TokenTotals, len(s.byModel))
+	maps.Copy(byModel, s.byModel)
+	byCredModel := make(map[string]map[string]TokenTotals, len(s.byCredentialModel))
+	for c, mm := range s.byCredentialModel {
+		cp := make(map[string]TokenTotals, len(mm))
+		maps.Copy(cp, mm)
+		byCredModel[c] = cp
+	}
+	snap := StatsSnapshot{
+		TokenTotals:       s.totals,
+		ByCredential:      byCred,
+		ByModel:           byModel,
+		ByCredentialModel: byCredModel,
+	}
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Service) handleControlReset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
+		return
+	}
+	s.mu.Lock()
+	s.releaseBarrierLocked()
+	s.barrier = nil
+	s.totals = TokenTotals{}
+	s.byCredential = make(map[string]TokenTotals)
+	s.byModel = make(map[string]TokenTotals)
+	s.byCredentialModel = make(map[string]map[string]TokenTotals)
+	s.chatSeq = 0
+	s.embeddingSeq = 0
+	s.embeddingChunkCursor = 0
+	s.cfg = usageConfig{
+		embeddingChunkFaults: make(map[int]string),
+		chatFaults:           make(map[int]string),
+	}
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]bool{"reset": true})
+}
+
+func (s *Service) handleControlBarrier(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.mu.Lock()
+		resp := map[string]any{
+			"active":   false,
+			"count":    0,
+			"waiting":  0,
+			"released": false,
+		}
+		if s.barrier != nil {
+			resp["active"] = s.barrier.active
+			resp["count"] = s.barrier.count
+			resp["waiting"] = s.barrier.waiting
+			resp["released"] = s.barrier.released
+		}
+		s.mu.Unlock()
+		writeJSON(w, http.StatusOK, resp)
+
+	case http.MethodPost:
+		var body struct {
+			Count int `json:"count"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON body")
+			return
+		}
+		if body.Count <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "invalid_request_error", "count must be > 0")
+			return
+		}
+		s.mu.Lock()
+		s.releaseBarrierLocked()
+		s.barrier = &barrierState{
+			active:    true,
+			count:     body.Count,
+			releaseCh: make(chan struct{}),
+		}
+		s.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"active":   true,
+			"count":    body.Count,
+			"waiting":  0,
+			"released": false,
+		})
+
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
+	}
+}
+
+func (s *Service) handleControlBarrierRelease(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
+		return
+	}
+	s.mu.Lock()
+	released, waiting := s.releaseBarrierLocked()
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"released": released,
+		"waiting":  waiting,
+	})
+}
+
+type controlConfigRequest struct {
+	CostUSD              *string        `json:"costUsd"`
+	CachedTokens         *int64         `json:"cachedTokens"`
+	CacheWrite5mTokens   *int64         `json:"cacheWrite5mTokens"`
+	CacheWrite1hTokens   *int64         `json:"cacheWrite1hTokens"`
+	ReasoningTokens      *int64         `json:"reasoningTokens"`
+	EmbeddingChunkFaults map[int]string `json:"embeddingChunkFaults"`
+	ChatFaults           map[int]string `json:"chatFaults"`
+}
+
+func validateFaultMap(name string, m map[int]string) error {
+	for idx, mode := range m {
+		if idx < 0 {
+			return fmt.Errorf("%s index must be >= 0, got %d", name, idx)
+		}
+		if !isValidFaultMode(mode) {
+			return fmt.Errorf("invalid %s mode %q", name, mode)
+		}
+	}
+	return nil
+}
+
+func (s *Service) handleControlConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
+		return
+	}
+	var req controlConfigRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON body")
+		return
+	}
+	if req.EmbeddingChunkFaults != nil {
+		if err := validateFaultMap("embeddingChunkFaults", req.EmbeddingChunkFaults); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return
+		}
+	}
+	if req.ChatFaults != nil {
+		if err := validateFaultMap("chatFaults", req.ChatFaults); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return
+		}
+	}
+	if req.CachedTokens != nil && *req.CachedTokens < 0 ||
+		req.CacheWrite5mTokens != nil && *req.CacheWrite5mTokens < 0 ||
+		req.CacheWrite1hTokens != nil && *req.CacheWrite1hTokens < 0 ||
+		req.ReasoningTokens != nil && *req.ReasoningTokens < 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request_error", errors.New("token overrides must be >= 0").Error())
+		return
+	}
+
+	s.mu.Lock()
+	if req.CostUSD != nil {
+		s.cfg.costUSD = *req.CostUSD
+	}
+	if req.CachedTokens != nil {
+		s.cfg.cachedTokens = *req.CachedTokens
+	}
+	if req.CacheWrite5mTokens != nil {
+		s.cfg.cacheWrite5mTokens = *req.CacheWrite5mTokens
+	}
+	if req.CacheWrite1hTokens != nil {
+		s.cfg.cacheWrite1hTokens = *req.CacheWrite1hTokens
+	}
+	if req.ReasoningTokens != nil {
+		s.cfg.reasoningTokens = *req.ReasoningTokens
+	}
+	if req.EmbeddingChunkFaults != nil {
+		cp := make(map[int]string, len(req.EmbeddingChunkFaults))
+		maps.Copy(cp, req.EmbeddingChunkFaults)
+		s.cfg.embeddingChunkFaults = cp
+		s.embeddingSeq = 0
+		s.embeddingChunkCursor = 0
+	}
+	if req.ChatFaults != nil {
+		cp := make(map[int]string, len(req.ChatFaults))
+		maps.Copy(cp, req.ChatFaults)
+		s.cfg.chatFaults = cp
+		s.chatSeq = 0
+	}
+	embFaults := make(map[int]string, len(s.cfg.embeddingChunkFaults))
+	maps.Copy(embFaults, s.cfg.embeddingChunkFaults)
+	chatFaults := make(map[int]string, len(s.cfg.chatFaults))
+	maps.Copy(chatFaults, s.cfg.chatFaults)
+	resp := map[string]any{
+		"costUsd":              s.cfg.costUSD,
+		"cachedTokens":         s.cfg.cachedTokens,
+		"cacheWrite5mTokens":   s.cfg.cacheWrite5mTokens,
+		"cacheWrite1hTokens":   s.cfg.cacheWrite1hTokens,
+		"reasoningTokens":      s.cfg.reasoningTokens,
+		"embeddingChunkFaults": embFaults,
+		"chatFaults":           chatFaults,
+	}
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, resp)
 }

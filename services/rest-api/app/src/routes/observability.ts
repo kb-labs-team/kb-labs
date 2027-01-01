@@ -14,6 +14,7 @@ import type { HistoricalMetricsCollector } from '../daemon/metrics';
 import type { SystemMetrics } from '../daemon/metrics';
 import { metricsCollector } from '../middleware/metrics.js';
 import { requireRestOperatorWhenSecured } from './operator-authorization.js';
+import { runGovernedLlmComplete } from './governed-llm.js';
 
 
 /**
@@ -565,10 +566,16 @@ Be concise but thorough. Use markdown formatting.`;
 
         fastify.log.debug({ question: body.question, contextLength: contextText.length }, 'Calling LLM for insights');
 
-        const result = await platform.llm.complete(prompt, {
-          systemPrompt: 'You are a DevOps and SRE expert assistant. Analyze system metrics and provide actionable insights. Be concise, technical, and helpful.',
-          temperature: 0.7,
-          maxTokens: 1000,
+        const result = await runGovernedLlmComplete({
+          prompt,
+          operation: 'observability.insights',
+          headers: request.headers,
+          llm: platform.llm,
+          options: {
+            systemPrompt: 'You are a DevOps and SRE expert assistant. Analyze system metrics and provide actionable insights. Be concise, technical, and helpful.',
+            temperature: 0.7,
+            maxTokens: 1000,
+          },
         });
 
         const totalTokens = result.usage.promptTokens + result.usage.completionTokens;

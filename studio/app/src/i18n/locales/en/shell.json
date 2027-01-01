@@ -340,6 +340,7 @@
       "sessions": "Sessions",
       "changePassword": "Password",
       "password": "Password",
+      "usageAndLimits": "My usage & limits",
       "projectAccess": "Project access"
     },
     "observabilityTabs": {

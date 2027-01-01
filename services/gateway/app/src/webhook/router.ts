@@ -25,6 +25,7 @@ import { DEFAULT_PERMISSIONS, type ManifestV3, type PermissionSpec, type Webhook
 import { createErrorEnvelope, normalizeHttpFailure, toErrorEnvelope, type ICache, type ILogger } from '@kb-labs/core-platform';
 import type { IResourceBroker } from '@kb-labs/core-resource-broker';
 import { globalDispatcher } from '../hosts/dispatcher.js';
+import { executionRegistry } from '../execute/execution-registry.js';
 import { WebhookSecretStore } from './secret-store.js';
 import { WebhookIdempotencyStore } from './idempotency-store.js';
 import { verifyWebhookAuth, type WebhookAuthRequest } from './auth.js';
@@ -1027,7 +1028,30 @@ async function handleWebhook({
       },
     }];
 
-    // Step 8: Dispatch
+    // Step 8: Dispatch (register automation billing in executionRegistry for adapter:call, P1-D)
+    executionRegistry.register({
+      executionId: webhookId,
+      requestId: webhookId,
+      namespaceId,
+      hostId,
+      pluginId,
+      handlerRef: `${pluginId}:${decl.event}`,
+      billing: {
+        installationId: process.env.KB_INSTALLATION_ID ?? 'default',
+        mode: 'secured',
+        tenantId: namespaceId,
+        projectId: '_org',
+        subjectKind: 'automation',
+        subjectId: `${pluginId}:${decl.event}`,
+        credentialKind: 'webhook',
+        credentialId: instanceId ?? 'default',
+        executingPluginId: pluginId,
+        executionId: webhookId,
+        operationId: webhookId,
+        fundingClass: 'caller',
+        settlementOwner: true,
+      },
+    });
     if (decl.async) {
       reply.code(202).send({ status: 'accepted', webhookId });
       void globalDispatcher.call(namespaceId, hostId, 'execution', 'execute', dispatchArgs).then(
@@ -1041,6 +1065,8 @@ async function handleWebhook({
         },
       ).catch((err: unknown) => {
         logger.error('Webhook async history write failed', err instanceof Error ? err : new Error(String(err)), { pluginId, event: decl.event, webhookId });
+      }).finally(() => {
+        executionRegistry.remove(webhookId);
       });
       return;
     }
@@ -1060,6 +1086,8 @@ async function handleWebhook({
         { pluginId, event: decl.event, webhookId },
       );
       return reply.code(500).send({ error: 'Dispatch failed' });
+    } finally {
+      executionRegistry.remove(webhookId);
     }
   } finally {
     await acquired?.release();

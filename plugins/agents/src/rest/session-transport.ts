@@ -43,9 +43,12 @@ export class SessionTransport {
   publish(root: string, sessionId: string, payload: SessionBroadcastPayload, relay?: PluginContextV3['publishWebSocketFrames']): Promise<void> {
     const topic = this.topic(root, sessionId);
     const previous = this.publications.get(topic) ?? Promise.resolve();
-    const operation = previous.catch(() => undefined).then(() => relay
-      ? relay(AGENTS_WS_CHANNELS.SESSION_STREAM, sessionId, sessionFrames(sessionId, payload))
-      : this.bus.publish(topic, payload));
+    const operation = previous.catch(() => undefined).then(() => {
+      const detachedPayload = JSON.parse(JSON.stringify(payload)) as SessionBroadcastPayload;
+      return relay
+        ? relay(AGENTS_WS_CHANNELS.SESSION_STREAM, sessionId, sessionFrames(sessionId, detachedPayload))
+        : this.bus.publish(topic, detachedPayload);
+    });
     this.publications.set(topic, operation);
     void operation.finally(() => {
       if (this.publications.get(topic) === operation) { this.publications.delete(topic); }
@@ -116,8 +119,24 @@ export function sessionFrames(sessionId: string, update: SessionBroadcastPayload
     case 'deltas':
       return update.deltas.map(delta => ({ type: 'turn:delta', payload: { sessionId, delta }, timestamp }));
     case 'run:completed': {
-      const { runId, success, summary, durationMs, stopped, seq, turn } = update;
-      return [{ type: 'run:completed', payload: { runId, success, summary, durationMs, stopped, seq, turn }, timestamp }];
+      const { runId, success, summary, durationMs, stopped, seq, turn, stopReasonCode, errorEnvelope, resumable, tracePersisted } = update;
+      return [{
+        type: 'run:completed',
+        payload: {
+          runId,
+          success,
+          summary,
+          durationMs,
+          stopped,
+          seq,
+          turn,
+          ...(stopReasonCode !== undefined ? { stopReasonCode } : {}),
+          ...(errorEnvelope !== undefined ? { errorEnvelope } : {}),
+          ...(resumable !== undefined ? { resumable } : {}),
+          ...(tracePersisted !== undefined ? { tracePersisted } : {}),
+        },
+        timestamp,
+      }];
     }
   }
 }

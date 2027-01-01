@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { platform } from '@kb-labs/core-runtime';
 import type { ILogReader, LogRecord } from '@kb-labs/core-platform';
+import { InMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { forwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
 import type { RestApiConfig } from '@kb-labs/rest-api-core';
 import { registerEnvelopeMiddleware } from '../../middleware/envelope.js';
@@ -415,6 +416,9 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
     const llmSpy = vi.fn().mockResolvedValue({
       content: `Echoed ${syntheticKbToken} and ${syntheticJwt} and ${syntheticDbUri}`,
     });
+    vi.spyOn(platform, 'documentDatabase', 'get').mockReturnValue(
+      new InMemoryDocumentDatabase() as unknown as typeof platform.documentDatabase,
+    );
     vi.spyOn(platform, 'llm', 'get').mockReturnValue({ complete: llmSpy } as unknown as typeof platform.llm);
 
     const llmRes = await app.inject({

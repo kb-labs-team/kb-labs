@@ -813,3 +813,190 @@ export async function assertIamImpactAllowed<TResult = void>(
     throw error;
   }
 }
+
+/**
+ * Optional host-level installation operator flag attached on multi-tenant
+ * installations (ADR-0076 §8). Intentionally outside tenant `PERMISSIONS`
+ * and never conferred by `system:owner` wildcard `'*'`.
+ */
+export type InstallationOperatorCandidate = AuthenticatedPrincipal & {
+  readonly isInstallationOperator?: boolean;
+};
+
+export interface InstallationOperatorOptions {
+  readonly multiTenant: boolean;
+  readonly installationOperatorIds?: readonly string[];
+  /**
+   * Authoritative bootstrap tenant ID for single-tenant installations.
+   * When set on a single-tenant host, a tenant `isOwner` from any other
+   * tenant MUST NOT gain installation-operator authority unless explicitly
+   * listed in `installationOperatorIds` or flagged `isInstallationOperator`.
+   */
+  readonly bootstrapTenantId?: string;
+}
+
+export type StorageCleanupPdpInput =
+  | { readonly permissions: readonly string[] }
+  | { readonly effectivePermissions: readonly string[] };
+
+export interface StorageCleanupAccessDecision {
+  readonly canViewBreakdown: boolean;
+  readonly canDeletePrefixes: boolean;
+}
+
+/**
+ * Verify human operator assurance (`browser-operator` / `owner-reauthenticated`,
+ * or interactive `cli-session`). Always denies machine credentials (`kbl_pat_*`,
+ * `kbl_app_*`, `kbl_host_*`, `automation`, and `machine`).
+ */
+export function hasHumanAssurance(principal: AuthenticatedPrincipal): boolean {
+  switch (principal.kind) {
+    case 'pat':
+    case 'platform-app':
+    case 'host-runner':
+    case 'automation':
+    case 'machine':
+      return false;
+
+    case 'local': {
+      const level = principal.assurance ?? 'owner-reauthenticated';
+      return level === 'browser-operator' || level === 'owner-reauthenticated';
+    }
+
+    case 'proxy-session':
+      return (
+        principal.assurance === 'browser-operator' ||
+        principal.assurance === 'owner-reauthenticated'
+      );
+
+    case 'human':
+      if (principal.source === 'cli-session') {
+        return principal.assurance !== 'none';
+      }
+      return (
+        principal.assurance === 'browser-operator' ||
+        principal.assurance === 'owner-reauthenticated'
+      );
+  }
+}
+
+function isListedInInstallationOperatorIds(
+  userId: string,
+  installationOperatorIds?: readonly string[],
+): boolean {
+  const normalized = userId.trim();
+  if (!normalized || !installationOperatorIds || installationOperatorIds.length === 0) {
+    return false;
+  }
+  return installationOperatorIds.some((id) => id.trim() === normalized);
+}
+
+/**
+ * Independent host-level installation operator check evaluated BEFORE tenant
+ * wildcard `'*'` matching (ADR-0076 §8).
+ *
+ * - Always denies non-human/machine principals (`pat`, `platform-app`,
+ *   `host-runner`, `automation`, `machine`) and callers lacking human assurance.
+ * - On `local` mode or single-tenant hosts (`multiTenant === false`): allows
+ *   human local/owner operators (as well as explicitly flagged/listed operators).
+ * - On `multiTenant === true` hosts: allows ONLY human operators explicitly
+ *   flagged `isInstallationOperator === true` OR listed in
+ *   `installationOperatorIds`; tenant `system:owner` (`'*'`) and `org-admin`
+ *   are denied.
+ */
+export function isInstallationOperator(
+  principal: InstallationOperatorCandidate,
+  opts: InstallationOperatorOptions,
+): boolean {
+  if (!hasHumanAssurance(principal)) {
+    return false;
+  }
+
+  if (principal.kind === 'local') {
+    if (opts.multiTenant) {
+      return false;
+    }
+    if (
+      opts.bootstrapTenantId !== undefined &&
+      principal.tenantId !== undefined &&
+      principal.tenantId !== opts.bootstrapTenantId
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  if (principal.kind !== 'human' && principal.kind !== 'proxy-session') {
+    return false;
+  }
+
+  const explicitlyAuthorized =
+    principal.isInstallationOperator === true ||
+    isListedInInstallationOperatorIds(principal.userId, opts.installationOperatorIds);
+
+  if (opts.multiTenant) {
+    return explicitlyAuthorized;
+  }
+
+  if (
+    opts.bootstrapTenantId !== undefined &&
+    principal.tenantId !== opts.bootstrapTenantId
+  ) {
+    return explicitlyAuthorized;
+  }
+
+  if (principal.kind === 'human' && principal.isOwner === true) {
+    return true;
+  }
+
+  return explicitlyAuthorized;
+}
+
+/**
+ * Enforce independent host-level installation operator authority before any
+ * tenant wildcard `'*'` matching (ADR-0076 §8). Throws `403 KB_AUTH_FORBIDDEN`
+ * when denied.
+ */
+export function requireInstallationOperator(
+  principal: InstallationOperatorCandidate,
+  opts: InstallationOperatorOptions,
+): void {
+  if (!isInstallationOperator(principal, opts)) {
+    throw new GatewayAuthError(
+      'KB_AUTH_FORBIDDEN',
+      `Operation requires host-level installation operator authority (multiTenant=${String(opts.multiTenant)}, principalKind="${principal.kind}").`,
+      {
+        details: {
+          principalKind: principal.kind,
+          reason: opts.multiTenant
+            ? 'installation_operator_required'
+            : 'human_local_or_owner_operator_required',
+        },
+      },
+    );
+  }
+}
+
+/**
+ * Evaluate project Storage Cleanup access strictly from effective PDP
+ * permissions on `:projectId` (ADR-0076 Rev 10 §8), never from role slugs alone.
+ *
+ * - `canViewBreakdown`: effective `projects:read` OR `quotas:read` (`quotas:write` alone -> `false`)
+ * - `canDeletePrefixes`: effective `projects:write` (`quotas:write` alone or `viewer` -> `false`;
+ *   `developer` and `org-member` inheriting default `developer` on an org-visible project -> `true`)
+ */
+export function evaluateStorageCleanupAccess(
+  pdpResult: StorageCleanupPdpInput,
+): StorageCleanupAccessDecision {
+  const effectivePermissions =
+    'effectivePermissions' in pdpResult
+      ? pdpResult.effectivePermissions
+      : pdpResult.permissions;
+
+  return {
+    canViewBreakdown:
+      permissionSetAllows(effectivePermissions, PERMISSIONS.PROJECTS_READ) ||
+      permissionSetAllows(effectivePermissions, PERMISSIONS.QUOTAS_READ),
+    canDeletePrefixes: permissionSetAllows(effectivePermissions, PERMISSIONS.PROJECTS_WRITE),
+  };
+}

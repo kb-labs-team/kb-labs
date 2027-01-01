@@ -57,6 +57,8 @@ import {
   type StudioSurfaceDescriptor,
 } from '@kb-labs/sdk/studio';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
+import { QuotaRecoveryCard } from './QuotaRecoveryCard';
+import { extractQuotaExceededInfo } from '../quota-display.js';
 import styles from './ConversationView.module.css';
 
 type Token = ReturnType<typeof useUITheme>['token'];
@@ -97,7 +99,10 @@ interface ConversationViewProps {
   onOpenSurface?: (descriptor: StudioSurfaceDescriptor) => void;
   onInspectRun?: (runId: string) => void;
   sessionId?: string | null;
+  projectId?: string | null;
   onBranch?: (id: string) => void;
+  onResumeQuota?: () => void;
+  onQuotaRefresh?: () => void;
 }
 
 export function ConversationView({
@@ -105,12 +110,15 @@ export function ConversationView({
   isLoading,
   isError,
   onRetry,
+  sessionId,
+  projectId,
+  onBranch,
+  onResumeQuota,
+  onQuotaRefresh,
   onRetryTurn,
   onInsertDraft,
   onOpenSurface,
   onInspectRun,
-  sessionId,
-  onBranch,
 }: ConversationViewProps) {
   const { token } = useUITheme();
   const { t, locale } = usePluginI18n('@kb-labs/agents');
@@ -144,10 +152,13 @@ export function ConversationView({
           key={turn.id}
           turn={turn}
           sessionId={sessionId}
+          projectId={projectId}
           token={token}
           t={t}
           locale={locale}
           onBranch={onBranch}
+          onResumeQuota={onResumeQuota}
+          onQuotaRefresh={onQuotaRefresh}
           onRetryTurn={onRetryTurn}
           onInsertDraft={onInsertDraft}
           onOpenSurface={onOpenSurface}
@@ -163,10 +174,13 @@ export function ConversationView({
 const TurnView = React.memo(function TurnView({
   turn,
   sessionId,
+  projectId,
   token,
   t,
   locale,
   onBranch,
+  onResumeQuota,
+  onQuotaRefresh,
   onRetryTurn,
   onInsertDraft,
   onOpenSurface,
@@ -174,10 +188,13 @@ const TurnView = React.memo(function TurnView({
 }: {
   turn: Turn;
   sessionId?: string | null;
+  projectId?: string | null;
   token: Token;
   t: TranslateFn;
   locale: string;
   onBranch?: (id: string) => void;
+  onResumeQuota?: () => void;
+  onQuotaRefresh?: () => void;
   onRetryTurn?: (turn: Turn) => void;
   onInsertDraft?: (text: string) => void;
   onOpenSurface?: (descriptor: StudioSurfaceDescriptor) => void;
@@ -192,9 +209,10 @@ const TurnView = React.memo(function TurnView({
   const answer = !isUser ? unstreamedReportAnswer(turn, visibleTextSteps.map(s => s.content.trim())) : undefined;
   const message = [...visibleTextSteps.map(s => s.content), ...(answer ? [answer] : [])].join('\n\n');
   const copyMessage = isUser ? message : publicAssistantText(turn);
+  const quotaInfo = !isUser ? extractQuotaExceededInfo(turn) : null;
   const errorSteps = turn.steps.filter(s => s.type === 'error');
   const failureMessage = turn.error?.message ?? errorSteps[0]?.message;
-  const showFailure = turn.status === 'failed' || !!turn.error;
+  const showFailure = !quotaInfo && (turn.status === 'failed' || !!turn.error);
   const actionSteps = turn.steps.filter(
     (s) => s.type !== 'text' && s.type !== 'thinking' && !(s.type === 'tool_use' && s.toolName === 'report')
       && !(showFailure && s.type === 'error' && s.message === failureMessage)
@@ -264,6 +282,14 @@ const TurnView = React.memo(function TurnView({
           )}
           {toolSteps.length > 0 && (
             <ToolGroup steps={toolSteps} isStreaming={isStreaming} token={token} t={t} />
+          )}
+          {quotaInfo && (
+            <QuotaRecoveryCard
+              projectId={projectId}
+              info={quotaInfo}
+              onResume={onResumeQuota}
+              onQuotaRefresh={onQuotaRefresh}
+            />
           )}
           {showFailure && <div
             role="alert"

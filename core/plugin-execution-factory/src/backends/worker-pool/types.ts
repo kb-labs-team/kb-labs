@@ -147,6 +147,7 @@ export type WorkerMessageType =
   | 'execute'         // Pool -> Worker: execute request
   | 'accepted'        // Worker -> Pool: REST response ready, execution still active
   | 'result'          // Worker -> Pool: execution result
+  | 'backgroundComplete' // Worker -> Pool: waitUntil background work settled
   | 'error'           // Worker -> Pool: execution error
   | 'log'             // Worker -> Pool: ui/shell log entry (log.line events)
   | 'loggerLog'       // Worker -> Pool: ctx.logger.* log entry (logger.line events). See ADR-0019.
@@ -186,6 +187,18 @@ export interface ResultMessage extends BaseWorkerMessage {
   type: 'result' | 'accepted';
   requestId: string;
   result: ExecutionResult;
+  hasBackgroundWork?: boolean;
+}
+
+/**
+ * Background work completion notification (Worker -> Pool).
+ * Signals that all `ctx.api.lifecycle.waitUntil(...)` tasks and deferred
+ * cleanups for `requestId` have finished, so the host may revoke its
+ * per-execution IPC session token.
+ */
+export interface BackgroundCompleteMessage extends BaseWorkerMessage {
+  type: 'backgroundComplete';
+  requestId: string;
 }
 
 /**
@@ -323,6 +336,7 @@ export interface MiddlewaresInitMessage extends BaseWorkerMessage {
 export type WorkerMessage =
   | ExecuteMessage
   | ResultMessage
+  | BackgroundCompleteMessage
   | ErrorMessage
   | LogWorkerMessage
   | LoggerLogWorkerMessage

@@ -15,6 +15,7 @@ import type {
   IDocumentDatabase,
   IInvoke,
   IKVStore,
+  INotifier,
   IVectorStore,
   IWebSocketHostOperations,
 } from '@kb-labs/core-platform/adapters';
@@ -29,6 +30,7 @@ import { createCacheProxy } from '../proxy/cache-proxy.js';
 import { createConfigProxy } from '../proxy/config-proxy.js';
 import { createVectorStoreProxy } from '../proxy/vector-store-proxy.js';
 import { createInvokeProxy } from '../proxy/invoke-proxy.js';
+import { createNotifierProxy } from '../proxy/notifier-proxy.js';
 import { WebSocketProxy } from '../proxy/websocket-proxy.js';
 
 export type IPCOperationMode = 'unary' | 'stream' | 'interactive' | 'local';
@@ -135,6 +137,14 @@ export const invokeIPCOperations = defineIPCOperations<IInvoke>()({
 });
 
 export type InvokeIPCOperation = keyof typeof invokeIPCOperations;
+
+/** Complete wire inventory for `INotifier` (`subscribe` is host-only). */
+export const notifierIPCOperations = defineIPCOperations<INotifier>()({
+  notify: 'unary',
+  subscribe: 'local',
+});
+
+export type NotifierIPCOperation = keyof typeof notifierIPCOperations;
 
 /** Complete wire inventory for host WebSocket operations. */
 export const websocketIPCOperations = defineIPCOperations<IWebSocketHostOperations>()({
@@ -299,8 +309,10 @@ export const platformAdapterTransportPolicy = {
     reason: 'Snapshot lifecycle is owned by the execution host.',
   },
   notifier: {
-    mode: 'local-only',
-    reason: 'Notifications are emitted by the host after worker execution.',
+    mode: 'ipc',
+    adapter: 'notifier' as unknown as AdapterType,
+    operations: notifierIPCOperations,
+    proxy: createNotifierProxy,
   },
   processExecutor: {
     mode: 'local-only',

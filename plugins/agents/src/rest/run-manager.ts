@@ -31,6 +31,10 @@ export interface RunState {
   durationMs?: number;
   summary?: string;
   error?: string;
+  stopReasonCode?: string;
+  errorEnvelope?: import('@kb-labs/sdk').ErrorEnvelope;
+  resumable?: boolean;
+  tracePersisted?: boolean;
 }
 
 /**
@@ -65,6 +69,10 @@ export type SessionBroadcastPayload = (
       durationMs: number;
       seq: number;
       turn?: Turn;
+      stopReasonCode?: string;
+      errorEnvelope?: import('@kb-labs/sdk').ErrorEnvelope;
+      resumable?: boolean;
+      tracePersisted?: boolean;
     }) & { projectRoot?: string };
 
 type SessionListenerCallback = (payload: SessionBroadcastPayload) => void;

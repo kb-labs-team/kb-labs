@@ -1,0 +1,815 @@
+/* Shared styles for Quotas & Limits Hub, Project Quotas Tab, and Account Quotas */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.rootWithTabs {
+  margin-top: 20px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.revisionText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* L1 Inset hairline grouped surface */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.groupHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.groupList {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.policyRow {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(328px, 1.85fr) 128px;
+  align-items: center;
+  gap: 14px;
+  min-height: 68px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-primary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
+  min-width: 0;
+}
+
+.policyRow:last-child {
+  border-bottom: none;
+}
+
+.policyRow:hover {
+  background: var(--bg-hover);
+}
+
+.policyRow:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -2px;
+}
+
+.policyRowReadonly {
+  cursor: default;
+}
+
+.policyRowReadonly:hover {
+  background: transparent;
+}
+
+.rowMain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rowTitleLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rowTitle {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.rowSubline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.rowSublineStacked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
+.rowTechKey {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.rowMeter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.barTrack {
+  display: flex;
+  width: 100%;
+  height: 8px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-primary);
+}
+
+.barSettled {
+  height: 100%;
+  background: var(--info);
+  transition: width var(--motion-fast) var(--ease-out);
+}
+
+.barSettledWarning {
+  background: var(--warning);
+}
+
+.barSettledError {
+  background: var(--error);
+}
+
+.barHeld {
+  height: 100%;
+  background: var(--warning);
+  opacity: 0.72;
+  transition: width var(--motion-fast) var(--ease-out);
+}
+
+.barLegend {
+  display: grid;
+  grid-template-columns: minmax(98px, 1fr) minmax(108px, 1.05fr) minmax(112px, 1.15fr);
+  align-items: baseline;
+  gap: 6px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.barLegend > span {
+  white-space: nowrap;
+}
+
+.barLegend > span:nth-child(2) {
+  justify-self: center;
+}
+
+.barLegendItemEnd {
+  justify-self: end;
+  text-align: right;
+}
+
+.barLegendPrimary {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.barDot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.dotSettled {
+  background: var(--info);
+}
+
+.dotHeld {
+  background: var(--warning);
+}
+
+.dotAvailable {
+  background: var(--border-secondary);
+}
+
+.dotMuted {
+  background: var(--border-secondary);
+}
+
+.compactEmptyRow {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 14px 16px;
+}
+
+.compactEmptyTitle {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.compactEmptyDesc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-tertiary);
+}
+
+.rowMetaRight {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.rowPct {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rowReset {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+/* Calm local empty state */
+.calmEmptyCard {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 12px;
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.calmEmptyHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 560px;
+}
+
+.calmEmptyTitle {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.calmEmptyDesc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
+.observedGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 560px;
+}
+
+.observedItem {
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: var(--bg-tertiary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.observedLabel {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.observedValue {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.observedSub {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.calmActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Effective bottleneck summary */
+.bottleneckLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.bottleneckText {
+  min-width: 0;
+  flex: 1;
+}
+
+.bottleneckStrong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+/* Drawer editor */
+.drawerBody {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.drawerSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-primary);
+}
+
+.drawerSectionFirst {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.drawerSectionTitle {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.unitRow {
+  display: grid;
+  grid-template-columns: 1fr 110px;
+  gap: 8px;
+}
+
+.backtestPanel {
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  background: var(--bg-tertiary);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.backtestGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.backtestStat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.backtestLabel {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.backtestVal {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.drawerActionsGrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.drawerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.drawerFooterActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.drawerTechMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+}
+
+/* Preset diff preview modal */
+.diffList {
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-secondary);
+}
+
+.diffRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-primary);
+  font-size: 13px;
+}
+
+.diffRow:last-child {
+  border-bottom: none;
+}
+
+.diffInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.diffValues {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.diffBefore {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+  margin-right: 6px;
+}
+
+/* Parent health card on /account/quotas */
+.healthBanner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+}
+
+.healthBanner > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.healthTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.healthDesc {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Boost request row */
+.boostRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.boostRow:last-child {
+  border-bottom: none;
+}
+
+.boostActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Tablet & Mobile responsiveness */
+@media (max-width: 834px) {
+  .policyRow {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .rowMetaRight {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .observedGrid,
+  .backtestGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .headerActions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .policyRow {
+    padding: 14px;
+  }
+
+  .barLegend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px 12px;
+  }
+
+  .barLegendItemEnd {
+    text-align: left;
+  }
+
+  .groupHeader {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .calmActions button,
+  .boostActions button {
+    min-height: 44px;
+  }
+
+  .diffRow {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .diffValues {
+    justify-content: flex-start;
+    text-align: left;
+    white-space: normal;
+  }
+}
+
+/* ── Model & Embedding Pricing Catalog (S-505) ──────────────────────────── */
+
+.pricingFilterBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pricingSearch {
+  flex: 1 1 220px;
+  min-width: 180px;
+  max-width: 340px;
+}
+
+.pricingFilterSelect {
+  flex: 0 0 auto;
+  min-width: 156px;
+}
+
+.pricingUnpricedCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+}
+
+.pricingUnpricedRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-primary);
+}
+
+.pricingUnpricedRow:first-of-type {
+  border-top: none;
+  padding-top: 4px;
+}
+
+.pricingTableRowLlm {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) minmax(100px, 1fr) minmax(96px, 0.85fr) minmax(96px, 0.85fr) minmax(120px, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--border-primary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
+  min-width: 0;
+}
+
+.pricingTableRowEmb {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) minmax(100px, 1fr) minmax(120px, 1fr) minmax(120px, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--border-primary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
+  min-width: 0;
+}
+
+.pricingTableHeader {
+  cursor: default;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.pricingTableRowLlm:last-child,
+.pricingTableRowEmb:last-child {
+  border-bottom: none;
+}
+
+.pricingTableRowLlm:not(.pricingTableHeader):hover,
+.pricingTableRowEmb:not(.pricingTableHeader):hover {
+  background: var(--bg-hover);
+}
+
+.pricingTableRowQuiet {
+  color: var(--text-secondary);
+}
+
+.pricingModelCell {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.pricingProviderCell {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pricingRateCell {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.pricingSourceCell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.pricingTwoColGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pricingSubgridField {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pricingPreviewBox {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-tertiary);
+}
+
+.pricingPreviewAmount {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .pricingTableRowLlm,
+  .pricingTableRowEmb {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+  }
+
+  .pricingTableHeader {
+    display: none;
+  }
+
+  .pricingTwoColGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

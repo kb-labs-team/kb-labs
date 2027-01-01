@@ -91,7 +91,7 @@ function flattenLogDoc(doc: LogDoc): Record<string, unknown> {
     timestamp: doc.timestamp,
     ...(doc.expiresAt !== undefined ? { expiresAt: doc.expiresAt } : {}),
     level: doc.level,
-    msg: doc.message,
+    msg: typeof doc.message === 'string' ? doc.message : (typeof f.event === 'string' ? f.event : ''),
     source: doc.source,
     ...(f.origin !== undefined ? { origin: f.origin } : {}),
     ...(f.event !== undefined ? { event: f.event } : {}),

@@ -52,14 +52,18 @@ export function registerGatewayUxErrorResponses(
     if (typeof payload === 'string') {
       try { body = JSON.parse(payload); } catch { body = undefined; }
     }
-    const result = normalizeHttpFailure(body, {
+    const failureCandidate = body && typeof body === 'object' && 'kbErrorEnvelope' in body
+      && body.kbErrorEnvelope && typeof body.kbErrorEnvelope === 'object'
+      ? { ok: false as const, error: (body as { kbErrorEnvelope: unknown }).kbErrorEnvelope }
+      : body;
+    const result = normalizeHttpFailure(failureCandidate, {
       correlationId: String(request.id || randomUUID()),
       statusCode: reply.statusCode,
       ...(reply.statusCode === 413 && options.bodyLimitBytes !== undefined
         ? { limitBytes: options.bodyLimitBytes }
         : {}),
     });
-    reply.code(statusForHttpFailure(body, reply.statusCode));
+    reply.code(statusForHttpFailure(failureCandidate, reply.statusCode));
     return JSON.stringify(result);
   });
 }

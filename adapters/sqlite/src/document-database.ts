@@ -26,6 +26,14 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { acquireHandle, type SharedHandle } from './shared-handle.js';
+import type { AdapterAccountingCapabilities } from '@kb-labs/sdk/adapters';
+import {
+  getDocumentAccountingCapabilities,
+  isExemptDocumentCollection,
+  utf8ByteLength,
+  type QuotaBeforeCommitHook,
+  type QuotaOnBytesFreedHook,
+} from './quota-enforcer.js';
 import type {
   IDocumentDatabase,
   IDocumentTransaction,
@@ -328,6 +336,10 @@ export interface SqliteDocumentConfig {
   wal?: boolean;
   /** TTL sweeper interval in ms (default 30_000). Set to 0 to disable. */
   ttlSweepIntervalMs?: number;
+  /** Optional synchronous pre-commit capacity enforcer invoked inside BEGIN IMMEDIATE. */
+  beforeCommit?: QuotaBeforeCommitHook;
+  /** Optional hook invoked inside the TTL sweeper tx with exact freed bytes per collection. */
+  onBytesFreed?: QuotaOnBytesFreedHook;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -338,6 +350,8 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   private readonly db: Database.Database;
   private readonly handle: SharedHandle;
   private readonly meta = new Map<string, CollectionMeta>();
+  private readonly beforeCommit?: QuotaBeforeCommitHook;
+  private readonly onBytesFreed?: QuotaOnBytesFreedHook;
 
   private runWithTxLock<T>(fn: () => Promise<T>): Promise<T> {
     return this.handle.runWithTxLock(fn);
@@ -352,6 +366,8 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
       wal: config.wal,
     });
     this.db = this.handle.handle;
+    this.beforeCommit = config.beforeCommit;
+    this.onBytesFreed = config.onBytesFreed;
 
     this.db.exec(
       `CREATE TABLE IF NOT EXISTS ${META_TABLE} (
@@ -636,6 +652,22 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     return this.runWithTxLock(() => this.applyInsertOne(collection, doc, options));
   }
 
+  getAccountingCapabilities(): AdapterAccountingCapabilities[] {
+    return getDocumentAccountingCapabilities(this.handle, this.beforeCommit !== undefined);
+  }
+
+  private notifyBeforeCommit(collection: string, netByteDelta: number, operation: string): void {
+    if (!this.beforeCommit || isExemptDocumentCollection(collection)) {
+      return;
+    }
+    this.beforeCommit({
+      store: 'document',
+      collection,
+      netByteDelta,
+      operation,
+    });
+  }
+
   private async applyInsertOne<T extends BaseDocument>(
     collection: string,
     doc: Omit<T, 'id' | 'createdAt' | 'updatedAt'>,
@@ -643,17 +675,20 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   ): Promise<T> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const ts = now();
-    const id = randomUUID();
-    const body = JSON.stringify(doc ?? {});
-    const expiresAt = this.computeExpiresAt(collection, doc);
-    this.db
-      .prepare(
-        `INSERT INTO ${tableFor(collection)}(id, data, created_at, updated_at, expires_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run(id, body, ts, ts, expiresAt);
-    return { ...(doc as object), id, createdAt: ts, updatedAt: ts } as T;
+    return this.runAtomic(() => {
+      const ts = now();
+      const id = randomUUID();
+      const body = JSON.stringify(doc ?? {});
+      const expiresAt = this.computeExpiresAt(collection, doc);
+      this.db
+        .prepare(
+          `INSERT INTO ${tableFor(collection)}(id, data, created_at, updated_at, expires_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(id, body, ts, ts, expiresAt);
+      this.notifyBeforeCommit(collection, utf8ByteLength(body), 'insertOne');
+      return { ...(doc as object), id, createdAt: ts, updatedAt: ts } as T;
+    });
   }
 
   async insertMany<T extends BaseDocument>(
@@ -674,6 +709,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     if (docs.length === 0) {return [];}
     return this.runAtomic(() => {
       const out: T[] = [];
+      let netByteDelta = 0;
       const stmt = this.db.prepare(
         `INSERT INTO ${tableFor(collection)}(id, data, created_at, updated_at, expires_at)
          VALUES (?, ?, ?, ?, ?)`,
@@ -684,8 +720,10 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
         const body = JSON.stringify(doc ?? {});
         const expiresAt = this.computeExpiresAt(collection, doc);
         stmt.run(id, body, ts, ts, expiresAt);
+        netByteDelta += utf8ByteLength(body);
         out.push({ ...(doc as object), id, createdAt: ts, updatedAt: ts } as T);
       }
+      this.notifyBeforeCommit(collection, netByteDelta, 'insertMany');
       return out;
     });
   }
@@ -708,20 +746,10 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     this.checkOpen();
     throwIfAborted(options?.signal);
     return this.runAtomic(() => {
-      const current = this.getRowForUpdate<T>(collection, id);
-      if (!current) {return null;}
-      const next = applyUpdate(current, update);
-      const ts = now();
-      const expiresAt = this.computeExpiresAt(collection, next);
-      const { id: _i, createdAt: _c, updatedAt: _u, ...body } = next;
-      this.db
-        .prepare(
-          `UPDATE ${tableFor(collection)}
-           SET data = ?, updated_at = ?, expires_at = ?
-           WHERE id = ?`,
-        )
-        .run(JSON.stringify(body), ts, expiresAt, id);
-      return { ...next, updatedAt: ts } as T;
+      const updated = this.applyUpdateByIdWithDelta<T>(collection, id, update);
+      if (!updated) {return null;}
+      this.notifyBeforeCommit(collection, updated.netByteDelta, 'updateById');
+      return updated.doc;
     });
   }
 
@@ -747,20 +775,25 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     return this.runAtomic(() => {
       const match = this.findFirstId(collection, filter);
       if (match) {
-        return this.applyUpdateById<T>(collection, match, update);
+        const updated = this.applyUpdateByIdWithDelta<T>(collection, match, update);
+        if (!updated) {return null;}
+        this.notifyBeforeCommit(collection, updated.netByteDelta, 'updateOne');
+        return updated.doc;
       }
       if (!options?.upsert) {return null;}
       // Upsert: synthesise a base document from the filter equalities and apply $set/$unset/$inc.
       const synthesised = synthesiseUpsertDoc<T>(filter, update);
       const ts = now();
       const id = randomUUID();
+      const encoded = JSON.stringify(synthesised);
       const expiresAt = this.computeExpiresAt(collection, synthesised);
       this.db
         .prepare(
           `INSERT INTO ${tableFor(collection)}(id, data, created_at, updated_at, expires_at)
            VALUES (?, ?, ?, ?, ?)`,
         )
-        .run(id, JSON.stringify(synthesised), ts, ts, expiresAt);
+        .run(id, encoded, ts, ts, expiresAt);
+      this.notifyBeforeCommit(collection, utf8ByteLength(encoded), 'updateOne');
       return { ...(synthesised as object), id, createdAt: ts, updatedAt: ts } as T;
     });
   }
@@ -784,10 +817,19 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     throwIfAborted(options?.signal);
     return this.runAtomic(() => {
       const ids = this.findAllIds(collection, filter);
+      let netByteDelta = 0;
+      let count = 0;
       for (const id of ids) {
-        this.applyUpdateById<T>(collection, id, update);
+        const updated = this.applyUpdateByIdWithDelta<T>(collection, id, update);
+        if (updated) {
+          netByteDelta += updated.netByteDelta;
+          count++;
+        }
       }
-      return ids.length;
+      if (count > 0) {
+        this.notifyBeforeCommit(collection, netByteDelta, 'updateMany');
+      }
+      return count;
     });
   }
 
@@ -798,8 +840,17 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   private async applyDeleteById(collection: string, id: string, options?: SignalOpts): Promise<boolean> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const info = this.db.prepare(`DELETE FROM ${tableFor(collection)} WHERE id = ?`).run(id);
-    return info.changes > 0;
+    return this.runAtomic(() => {
+      const table = tableFor(collection);
+      const row = this.db
+        .prepare(`SELECT LENGTH(CAST(data AS BLOB)) AS bytes FROM ${table} WHERE id = ?`)
+        .get(id) as { bytes: number } | undefined;
+      const info = this.db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
+      if (info.changes > 0 && row) {
+        this.notifyBeforeCommit(collection, -row.bytes, 'deleteById');
+      }
+      return info.changes > 0;
+    });
   }
 
   async deleteMany<T extends BaseDocument>(
@@ -817,14 +868,25 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   ): Promise<number> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const meta = this.meta.get(collection);
-    const ttlActive = meta?.ttlPath !== undefined;
-    const compiled = compileFilter<T>(filter);
-    const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
-    const info = this.db
-      .prepare(`DELETE FROM ${tableFor(collection)} WHERE ${where || '1=1'}`)
-      .run(...compiled.params, ...liveParams(ttlActive));
-    return info.changes;
+    return this.runAtomic(() => {
+      const table = tableFor(collection);
+      const meta = this.meta.get(collection);
+      const ttlActive = meta?.ttlPath !== undefined;
+      const compiled = compileFilter<T>(filter);
+      const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
+      const whereSql = where || '1=1';
+      const params = [...compiled.params, ...liveParams(ttlActive)];
+      const freed = this.db
+        .prepare(`SELECT COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) AS bytes FROM ${table} WHERE ${whereSql}`)
+        .get(...params) as { bytes: number };
+      const info = this.db
+        .prepare(`DELETE FROM ${table} WHERE ${whereSql}`)
+        .run(...params);
+      if (info.changes > 0) {
+        this.notifyBeforeCommit(collection, -freed.bytes, 'deleteMany');
+      }
+      return info.changes;
+    });
   }
 
   async bulkWrite<T extends BaseDocument>(
@@ -844,34 +906,47 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     throwIfAborted(options?.signal);
     return this.runAtomic(() => {
       const result: BulkResult = { inserted: 0, updated: 0, deleted: 0 };
+      let netByteDelta = 0;
+      let mutated = false;
+      const table = tableFor(collection);
       for (const op of ops) {
         if (op.type === 'insert') {
           const ts = now();
           const id = randomUUID();
+          const encoded = JSON.stringify(op.doc ?? {});
           const expiresAt = this.computeExpiresAt(collection, op.doc);
           this.db
             .prepare(
-              `INSERT INTO ${tableFor(collection)}(id, data, created_at, updated_at, expires_at)
+              `INSERT INTO ${table}(id, data, created_at, updated_at, expires_at)
                VALUES (?, ?, ?, ?, ?)`,
             )
-            .run(id, JSON.stringify(op.doc ?? {}), ts, ts, expiresAt);
+            .run(id, encoded, ts, ts, expiresAt);
+          netByteDelta += utf8ByteLength(encoded);
+          mutated = true;
           result.inserted++;
         } else if (op.type === 'update') {
           const id = this.findFirstId<T>(collection, op.filter);
           if (id) {
-            this.applyUpdateById<T>(collection, id, op.update);
-            result.updated++;
+            const updated = this.applyUpdateByIdWithDelta<T>(collection, id, op.update);
+            if (updated) {
+              netByteDelta += updated.netByteDelta;
+              mutated = true;
+              result.updated++;
+            }
           } else if (op.upsert) {
             const ts = now();
             const id = randomUUID();
             const synthesised = synthesiseUpsertDoc<T>(op.filter, op.update);
+            const encoded = JSON.stringify(synthesised);
             const expiresAt = this.computeExpiresAt(collection, synthesised);
             this.db
               .prepare(
-                `INSERT INTO ${tableFor(collection)}(id, data, created_at, updated_at, expires_at)
+                `INSERT INTO ${table}(id, data, created_at, updated_at, expires_at)
                  VALUES (?, ?, ?, ?, ?)`,
               )
-              .run(id, JSON.stringify(synthesised), ts, ts, expiresAt);
+              .run(id, encoded, ts, ts, expiresAt);
+            netByteDelta += utf8ByteLength(encoded);
+            mutated = true;
             result.inserted++;
           }
         } else if (op.type === 'delete') {
@@ -879,11 +954,23 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
           const ttlActive = meta?.ttlPath !== undefined;
           const compiled = compileFilter<T>(op.filter);
           const where = [compiled.where, liveFilter(ttlActive)].filter(Boolean).join(' AND ');
+          const whereSql = where || '1=1';
+          const params = [...compiled.params, ...liveParams(ttlActive)];
+          const freed = this.db
+            .prepare(`SELECT COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) AS bytes FROM ${table} WHERE ${whereSql}`)
+            .get(...params) as { bytes: number };
           const info = this.db
-            .prepare(`DELETE FROM ${tableFor(collection)} WHERE ${where || '1=1'}`)
-            .run(...compiled.params, ...liveParams(ttlActive));
+            .prepare(`DELETE FROM ${table} WHERE ${whereSql}`)
+            .run(...params);
+          if (info.changes > 0) {
+            netByteDelta -= freed.bytes;
+            mutated = true;
+          }
           result.deleted += info.changes;
         }
+      }
+      if (mutated) {
+        this.notifyBeforeCommit(collection, netByteDelta, 'bulkWrite');
       }
       return result;
     });
@@ -987,7 +1074,10 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     if (this.closed) {throw new Error('Document database is closed');}
   }
 
-  private getRowForUpdate<T extends BaseDocument>(collection: string, id: string): T | null {
+  private getRowForUpdateWithSize<T extends BaseDocument>(
+    collection: string,
+    id: string,
+  ): { doc: T; byteLength: number } | null {
     const meta = this.meta.get(collection);
     const ttlActive = meta?.ttlPath !== undefined;
     const where = ttlActive ? `id = ? AND ${liveFilter(true)}` : 'id = ?';
@@ -998,28 +1088,36 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
       .get(id, ...liveParams(ttlActive)) as
       | { id: string; data: string; created_at: number; updated_at: number }
       | undefined;
-    return row ? decodeRow<T>(row) : null;
+    if (!row) {return null;}
+    return {
+      doc: decodeRow<T>(row),
+      byteLength: utf8ByteLength(row.data),
+    };
   }
 
-  private applyUpdateById<T extends BaseDocument>(
+  private applyUpdateByIdWithDelta<T extends BaseDocument>(
     collection: string,
     id: string,
     update: DocumentUpdate<T>,
-  ): T | null {
-    const current = this.getRowForUpdate<T>(collection, id);
+  ): { doc: T; netByteDelta: number } | null {
+    const current = this.getRowForUpdateWithSize<T>(collection, id);
     if (!current) {return null;}
-    const next = applyUpdate(current, update);
+    const next = applyUpdate(current.doc, update);
     const ts = now();
     const expiresAt = this.computeExpiresAt(collection, next);
     const { id: _i, createdAt: _c, updatedAt: _u, ...body } = next;
+    const encoded = JSON.stringify(body);
     this.db
       .prepare(
         `UPDATE ${tableFor(collection)}
          SET data = ?, updated_at = ?, expires_at = ?
          WHERE id = ?`,
       )
-      .run(JSON.stringify(body), ts, expiresAt, id);
-    return { ...next, updatedAt: ts } as T;
+      .run(encoded, ts, expiresAt, id);
+    return {
+      doc: { ...next, updatedAt: ts } as T,
+      netByteDelta: utf8ByteLength(encoded) - current.byteLength,
+    };
   }
 
   private findFirstId<T>(collection: string, filter: DocumentFilter<T>): string | null {
@@ -1052,18 +1150,40 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     return value + meta.ttlMs;
   }
 
-  private sweepTTL(): void {
-    if (this.closed || this.db.inTransaction) {return;}
+  sweepTTL(): number {
+    if (this.closed || this.db.inTransaction) {return 0;}
     const t = now();
+    let totalBytesFreed = 0;
     for (const [name] of this.meta) {
       try {
-        this.db
-          .prepare(`DELETE FROM ${tableFor(name)} WHERE expires_at IS NOT NULL AND expires_at <= ?`)
-          .run(t);
+        const table = tableFor(name);
+        const freed = this.runAtomic(() => {
+          const row = this.db
+            .prepare(
+              `SELECT COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) AS bytes_freed
+               FROM ${table}
+               WHERE expires_at IS NOT NULL AND expires_at <= ?`,
+            )
+            .get(t) as { bytes_freed: number };
+          const info = this.db
+            .prepare(`DELETE FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ?`)
+            .run(t);
+          if (info.changes > 0 && row.bytes_freed > 0 && !isExemptDocumentCollection(name)) {
+            this.onBytesFreed?.({
+              store: 'document',
+              collection: name,
+              bytesFreed: row.bytes_freed,
+            });
+            return row.bytes_freed;
+          }
+          return 0;
+        });
+        totalBytesFreed += freed;
       } catch {
         /* table may have been dropped externally — ignore */
       }
     }
+    return totalBytesFreed;
   }
 
 }

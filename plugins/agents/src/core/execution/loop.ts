@@ -15,10 +15,12 @@
  * This class is built and tested in isolation first, then wired in.
  */
 
+import type { CallerQuotaStatus, ErrorEnvelope, QuotaExceededDetails } from '@kb-labs/sdk';
 import type { LoopResult, StopConditionResult } from '../../contracts/index.js';
 import { StopPriority } from '../../contracts/index.js';
 import { StopConditionEvaluator } from './stop-conditions.js';
 import type { StopEvalContext } from './stop-conditions.js';
+import { createApproachingQuotaTracker, extractQuotaExceededPayload } from './quota-helpers.js';
 
 // ═══════════════════════════════════════════════════════════════════════
 // Public interfaces
@@ -91,6 +93,7 @@ export interface LoopContext<TResult> {
     answer: string,
     ctx: IterationContext,
     reasonCode: string,
+    meta?: { errorEnvelope?: ErrorEnvelope; resumable?: boolean },
   ): Promise<TResult>;
 
   // ── Stop condition inputs ───────────────────────────────────────────
@@ -144,6 +147,21 @@ export interface LoopContext<TResult> {
 
   /** Called when token count updates after LLM response. */
   onTokensConsumed?(delta: number, total: number): void;
+
+  /** Optional read-only quota status getter (zero reservations). */
+  getQuotaStatus?(): Promise<CallerQuotaStatus | null>;
+
+  /** Called once per newly crossed (resource, metric) when usage reaches >= 80%. */
+  onApproachingQuota?(
+    status: CallerQuotaStatus,
+    ctx: IterationContext,
+  ): Promise<void> | void;
+
+  /** Called when execution stops due to KB_QUOTA_EXCEEDED. */
+  onQuotaExceeded?(
+    quota: QuotaExceededDetails & { envelope: ErrorEnvelope },
+    ctx: IterationContext,
+  ): Promise<void> | void;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -168,6 +186,21 @@ export class ExecutionLoop<TResult> {
   async run(): Promise<LoopResult<TResult>> {
     let maxIterations = this.ctx.maxIterations;
     let totalTokens = 0;
+    const approachingQuotaTracker = createApproachingQuotaTracker(80);
+
+    const checkApproachingQuota = async (iterCtx: IterationContext): Promise<void> => {
+      if (!this.ctx.getQuotaStatus || !this.ctx.onApproachingQuota) {
+        return;
+      }
+      try {
+        const status = await this.ctx.getQuotaStatus();
+        if (approachingQuotaTracker.shouldNotify(status) && status) {
+          await this.ctx.onApproachingQuota(status, iterCtx);
+        }
+      } catch {
+        // Quota status polling is advisory and must not fail normal execution.
+      }
+    };
 
     for (let iteration = 1; iteration <= maxIterations; iteration++) {
       const iterCtx: IterationContext = {
@@ -204,6 +237,9 @@ export class ExecutionLoop<TResult> {
           const result = await this.ctx.buildResult('Execution aborted', iterCtx, 'abort_signal');
           return { outcome: 'complete', result };
         }
+
+        // ── Pre-LLM: approaching-quota check (deduplicated per resource/metric) ─
+        await checkApproachingQuota(iterCtx);
 
         // ── LLM call ─────────────────────────────────────────────────
         const response = await this.ctx.callLLM(iterCtx);
@@ -310,11 +346,41 @@ export class ExecutionLoop<TResult> {
           return { outcome: 'complete', result };
         }
 
+        await checkApproachingQuota(iterCtx);
         this.ctx.onIterationEnd?.(iterCtx, true);
 
         // Suppress unused variable warning (toolResults consumed by agent via callbacks)
         void toolResults;
       } catch (error) {
+        const quotaPayload = extractQuotaExceededPayload(error);
+        if (quotaPayload) {
+          const condition: StopConditionResult = {
+            priority: StopPriority.QUOTA_EXCEEDED,
+            reason: quotaPayload.envelope.message,
+            reasonCode: 'quota_exceeded',
+            errorEnvelope: quotaPayload.envelope,
+            metadata: { resumable: true, quota: quotaPayload },
+          };
+          await this.ctx.onQuotaExceeded?.(quotaPayload, iterCtx);
+          this.ctx.onStop?.(condition, iterCtx);
+          const result = await this.ctx.buildResult(
+            quotaPayload.envelope.message,
+            { ...iterCtx, isLastIteration: true },
+            'quota_exceeded',
+            { errorEnvelope: quotaPayload.envelope, resumable: true },
+          );
+          const enrichedResult =
+            result && typeof result === 'object'
+              ? ({
+                  ...(result as Record<string, unknown>),
+                  stopReasonCode: 'quota_exceeded',
+                  errorEnvelope: quotaPayload.envelope,
+                  resumable: true,
+                } as TResult)
+              : result;
+          return { outcome: 'complete', result: enrichedResult };
+        }
+
         // Errors in iteration don't escape — return failure result
         const msg = error instanceof Error ? error.message : String(error);
         const result = await this.ctx.buildResult(

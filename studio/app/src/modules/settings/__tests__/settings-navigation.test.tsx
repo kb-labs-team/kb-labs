@@ -50,6 +50,7 @@ describe('Settings & Account navigation', () => {
     expect(account?.children?.map(c => [c.label, c.path])).toEqual([
       ['API tokens', '/account/tokens'],
       ['Personal MCP servers', '/account/connections'],
+      ['My usage & limits', '/account/quotas'],
       ['Sessions', '/account/sessions'],
       ['Password', '/account/password'],
     ]);

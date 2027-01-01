@@ -17,11 +17,45 @@ import type { IResourceBroker, ResourcePriority } from '../types.js';
 import { estimateTokens } from '../rate-limit/presets.js';
 
 /**
- * Extended LLM options with priority.
+ * Pre-I/O callback invoked after acquiring the broker permit and strictly
+ * before starting an upstream provider attempt (1-indexed attempt number).
+ */
+export type BeforeUpstreamAttempt = (attempt: number) => Promise<void>;
+
+/**
+ * Extended LLM options with priority and optional quota dispatch fence.
  */
 export interface QueuedLLMOptions extends LLMOptions {
   /** Request priority (default: 'normal') */
   priority?: ResourcePriority;
+  /** Pre-attempt hook invoked after acquiring the broker permit and before upstream I/O. */
+  beforeUpstreamAttempt?: BeforeUpstreamAttempt;
+  /** When true, only retry errors confirmed to have zero upstream billing liability. */
+  requireZeroLiabilityForRetry?: boolean;
+}
+
+/**
+ * Extended tool-call options with optional quota dispatch fence.
+ */
+export interface QueuedLLMToolCallOptions extends LLMToolCallOptions {
+  /** Pre-attempt hook invoked after acquiring the broker permit and before upstream I/O. */
+  beforeUpstreamAttempt?: BeforeUpstreamAttempt;
+}
+
+function resolveBeforeUpstreamAttempt(
+  options?: QueuedLLMOptions | QueuedLLMToolCallOptions
+): BeforeUpstreamAttempt | undefined {
+  if (typeof options?.beforeUpstreamAttempt === 'function') {
+    return options.beforeUpstreamAttempt;
+  }
+  const metadata = options?.metadata;
+  if (metadata && typeof metadata === 'object' && 'beforeUpstreamAttempt' in metadata) {
+    const candidate = (metadata as { beforeUpstreamAttempt?: unknown }).beforeUpstreamAttempt;
+    if (typeof candidate === 'function') {
+      return candidate as BeforeUpstreamAttempt;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -52,6 +86,8 @@ export interface QueuedLLMOptions extends LLMOptions {
  * ```
  */
 export class QueuedLLM implements ILLM {
+  readonly hasQueuedBroker = true as const;
+
   constructor(
     private broker: IResourceBroker,
     private realLLM: ILLM
@@ -75,6 +111,9 @@ export class QueuedLLM implements ILLM {
     const priority: ResourcePriority = options?.priority ?? 'normal';
     const estimatedTokens = estimateTokens(prompt);
     const resource = this.resolveResource(options);
+    const beforeUpstreamAttempt = resolveBeforeUpstreamAttempt(options);
+    const requireZeroLiabilityForRetry =
+      options?.requireZeroLiabilityForRetry === true || Boolean(beforeUpstreamAttempt);
 
     const response = await this.broker.enqueue<LLMResponse>({
       resource,
@@ -82,6 +121,8 @@ export class QueuedLLM implements ILLM {
       args: [prompt, options],
       priority,
       estimatedTokens,
+      ...(beforeUpstreamAttempt ? { beforeUpstreamAttempt } : {}),
+      ...(requireZeroLiabilityForRetry ? { requireZeroLiabilityForRetry } : {}),
     });
 
     if (!response.success) {
@@ -112,9 +153,10 @@ export class QueuedLLM implements ILLM {
    * @param options - Optional generation options
    * @returns Async iterable of text chunks
    */
-  async *stream(prompt: string, options?: LLMOptions): AsyncIterable<string> {
+  async *stream(prompt: string, options?: QueuedLLMOptions): AsyncIterable<string> {
     const resource = this.resolveResource(options);
     const estimatedTokens = estimateTokens(prompt);
+    const beforeUpstreamAttempt = resolveBeforeUpstreamAttempt(options);
     const permit = await this.broker.tryAcquire(resource, { tokens: estimatedTokens });
 
     if (!permit.allowed) {
@@ -129,6 +171,9 @@ export class QueuedLLM implements ILLM {
     };
 
     try {
+      if (beforeUpstreamAttempt) {
+        await beforeUpstreamAttempt(1);
+      }
       for await (const chunk of this.realLLM.stream(prompt, options)) {
         yield chunk;
       }
@@ -143,7 +188,7 @@ export class QueuedLLM implements ILLM {
    */
   async chatWithTools(
     messages: LLMMessage[],
-    options: LLMToolCallOptions
+    options: QueuedLLMToolCallOptions
   ): Promise<LLMToolCallResponse> {
     // Check if underlying LLM supports chatWithTools
     if (!this.realLLM.chatWithTools) {
@@ -151,6 +196,7 @@ export class QueuedLLM implements ILLM {
     }
 
     const resource = this.resolveResource(options);
+    const beforeUpstreamAttempt = resolveBeforeUpstreamAttempt(options);
     const estimatedTokens = estimateTokens(
       messages.map(m => (typeof m.content === 'string' ? m.content : '')).join('\n')
     );
@@ -161,6 +207,9 @@ export class QueuedLLM implements ILLM {
     }
 
     try {
+      if (beforeUpstreamAttempt) {
+        await beforeUpstreamAttempt(1);
+      }
       return await this.realLLM.chatWithTools(messages, options);
     } finally {
       await permit.release();

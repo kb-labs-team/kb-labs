@@ -56,6 +56,18 @@
   color: var(--text-secondary);
 }
 
+.memberRolesSelect {
+  min-width: 168px;
+  max-width: 210px;
+}
+
+.memberActionsStack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
 @media (max-width: 768px) {
   .addMemberForm {
     grid-template-columns: 1fr;

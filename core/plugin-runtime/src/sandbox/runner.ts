@@ -112,7 +112,7 @@ export async function runInProcess<T = unknown>(
     : inputPlatform;
 
   // Create context
-  const { context, cleanupStack } = createPluginContextV3({
+  const { context, cleanupStack, waitUntilPromises } = createPluginContextV3({
     descriptor,
     platform,
     ui,
@@ -127,6 +127,14 @@ export async function runInProcess<T = unknown>(
     alreadyGoverned,
   });
 
+  const drainWaitUntil = async (): Promise<void> => {
+    let idx = 0;
+    while (idx < waitUntilPromises.length) {
+      const batch = waitUntilPromises.slice(idx);
+      idx = waitUntilPromises.length;
+      await Promise.allSettled(batch);
+    }
+  };
   const events = descriptor.permissions.platform?.events;
   if (options.onBackgroundResponse && events && (descriptor.hostType === 'rest' || descriptor.hostType === 'ws')) {
     Object.assign(context, {
@@ -155,6 +163,7 @@ export async function runInProcess<T = unknown>(
   // Analytics scope injection for plugin execution
   // Save original source before overriding (for in-process mode)
   let originalSource: { product: string; version: string } | undefined;
+  let deferCleanup = false;
 
   try {
     // Override analytics source with plugin-specific source
@@ -226,7 +235,24 @@ export async function runInProcess<T = unknown>(
       )
     ) as T;
 
-    if (continuations.size) { acknowledge?.(data); }
+    if (continuations.size) {
+      acknowledge?.(data);
+    } else if (waitUntilPromises.length > 0) {
+      deferCleanup = true;
+      const backgroundCompletion = (async (): Promise<void> => {
+        try {
+          await drainWaitUntil();
+        } finally {
+          await executeCleanup(cleanupStack, platform.logger);
+        }
+      })();
+      return {
+        ok: true,
+        data,
+        executionMeta: buildExecutionMeta(descriptor, startTime),
+        backgroundCompletion,
+      };
+    }
     // Return raw result with execution metadata
     return {
       ok: true,
@@ -251,8 +277,11 @@ export async function runInProcess<T = unknown>(
       }
     }
 
-    // Execute cleanups
-    await executeCleanup(cleanupStack, platform.logger);
+    // Execute cleanups synchronously unless handed off to backgroundCompletion
+    if (!deferCleanup) {
+      await drainWaitUntil();
+      await executeCleanup(cleanupStack, platform.logger);
+    }
   }
 }
 

@@ -86,6 +86,48 @@ class VibeProxyHttpError extends Error {
 }
 
 /**
+ * Usage payload reported by streaming VibeProxy completions when usage events arrive.
+ */
+export interface VibeProxyStreamUsage {
+  model?: string;
+  promptTokens: number;
+  completionTokens: number;
+  uncachedInputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  cacheWrite5mTokens?: number;
+  cacheWrite1hTokens?: number;
+  reasoningTokens?: number;
+  promptIncludesCacheRead?: boolean;
+  promptIncludesCacheWrite?: boolean;
+  costUsd?: string;
+  providerUsage?: Record<string, unknown>;
+}
+
+type VibeProxyStreamUsageCallback = (usage: VibeProxyStreamUsage) => void;
+
+interface VibeProxyMessagesUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_creation_input_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_5m_tokens?: number;
+  cache_creation_1h_tokens?: number;
+  cache_creation?: {
+    ephemeral_5m_input_tokens?: number;
+    ephemeral_1h_input_tokens?: number;
+  };
+  reasoning_tokens?: number;
+  reasoning_output_tokens?: number;
+  output_tokens_details?: {
+    reasoning_tokens?: number;
+  };
+  cost?: string | number;
+  cost_usd?: string | number;
+  costUsd?: string | number;
+}
+
+/**
  * VibeProxy Messages API response format.
  */
 interface VibeProxyMessagesResponse {
@@ -99,26 +141,155 @@ interface VibeProxyMessagesResponse {
   >;
   stop_reason: "end_turn" | "max_tokens" | "stop_sequence" | "tool_use";
   stop_sequence: string | null;
-  usage: {
-    input_tokens: number;
-    output_tokens: number;
-    cache_creation_input_tokens?: number;
-    cache_read_input_tokens?: number;
+  usage: VibeProxyMessagesUsage;
+  cost?: string | number;
+  cost_usd?: string | number;
+  costUsd?: string | number;
+}
+
+const EXACT_COST_USD_RE = /^\d+(?:\.\d{1,15})?$/;
+
+function asNonNegativeFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function extractCostUsd(raw: unknown): { costUsdString?: string; costUsdNumber?: number } {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!EXACT_COST_USD_RE.test(trimmed)) {
+      return {};
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      return {};
+    }
+    return { costUsdString: trimmed, costUsdNumber: parsed };
+  }
+  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) {
+    const asString = raw.toString();
+    return EXACT_COST_USD_RE.test(asString)
+      ? { costUsdString: asString, costUsdNumber: raw }
+      : { costUsdNumber: raw };
+  }
+  return {};
+}
+
+function mergeVibeProxyUsage(
+  target: VibeProxyMessagesUsage,
+  incoming?: Partial<VibeProxyMessagesUsage>,
+): void {
+  if (!incoming) {
+    return;
+  }
+  if (incoming.input_tokens !== undefined) { target.input_tokens = incoming.input_tokens; }
+  if (incoming.output_tokens !== undefined) { target.output_tokens = incoming.output_tokens; }
+  if (incoming.cache_creation_input_tokens !== undefined) {
+    target.cache_creation_input_tokens = incoming.cache_creation_input_tokens;
+  }
+  if (incoming.cache_read_input_tokens !== undefined) {
+    target.cache_read_input_tokens = incoming.cache_read_input_tokens;
+  }
+  if (incoming.cache_creation_5m_tokens !== undefined) {
+    target.cache_creation_5m_tokens = incoming.cache_creation_5m_tokens;
+  }
+  if (incoming.cache_creation_1h_tokens !== undefined) {
+    target.cache_creation_1h_tokens = incoming.cache_creation_1h_tokens;
+  }
+  if (incoming.cache_creation !== undefined) {
+    target.cache_creation = {
+      ...target.cache_creation,
+      ...incoming.cache_creation,
+    };
+  }
+  if (incoming.reasoning_tokens !== undefined) { target.reasoning_tokens = incoming.reasoning_tokens; }
+  if (incoming.reasoning_output_tokens !== undefined) {
+    target.reasoning_output_tokens = incoming.reasoning_output_tokens;
+  }
+  if (incoming.output_tokens_details !== undefined) {
+    target.output_tokens_details = {
+      ...target.output_tokens_details,
+      ...incoming.output_tokens_details,
+    };
+  }
+  if (incoming.cost !== undefined) { target.cost = incoming.cost; }
+  if (incoming.cost_usd !== undefined) { target.cost_usd = incoming.cost_usd; }
+  if (incoming.costUsd !== undefined) { target.costUsd = incoming.costUsd; }
+}
+
+function extractVibeProxyUsage(
+  rawUsage: VibeProxyMessagesUsage,
+  rootCostRaw?: unknown,
+  stopReason?: string,
+): {
+  usage: LLMResponse["usage"];
+  uncachedInputTokens: number;
+  costUsdNumber?: number;
+  costUsdString?: string;
+  cacheWrite5mTokens?: number;
+  cacheWrite1hTokens?: number;
+  reasoningTokens?: number;
+} {
+  const uncachedInputTokens = asNonNegativeFiniteNumber(rawUsage.input_tokens) ?? 0;
+  const cacheReadTokens = asNonNegativeFiniteNumber(rawUsage.cache_read_input_tokens);
+  const cacheWrite5mTokens =
+    asNonNegativeFiniteNumber(rawUsage.cache_creation?.ephemeral_5m_input_tokens) ??
+    asNonNegativeFiniteNumber(rawUsage.cache_creation_5m_tokens);
+  const cacheWrite1hTokens =
+    asNonNegativeFiniteNumber(rawUsage.cache_creation?.ephemeral_1h_input_tokens) ??
+    asNonNegativeFiniteNumber(rawUsage.cache_creation_1h_tokens);
+  const cacheWriteTokens =
+    cacheWrite5mTokens !== undefined || cacheWrite1hTokens !== undefined
+      ? (cacheWrite5mTokens ?? 0) + (cacheWrite1hTokens ?? 0)
+      : asNonNegativeFiniteNumber(rawUsage.cache_creation_input_tokens) ?? 0;
+  const reasoningTokens =
+    asNonNegativeFiniteNumber(rawUsage.output_tokens_details?.reasoning_tokens) ??
+    asNonNegativeFiniteNumber(rawUsage.reasoning_tokens) ??
+    asNonNegativeFiniteNumber(rawUsage.reasoning_output_tokens);
+  const { costUsdString, costUsdNumber } = extractCostUsd(
+    rawUsage.cost_usd ?? rawUsage.costUsd ?? rawUsage.cost ?? rootCostRaw,
+  );
+
+  return {
+    usage: {
+      promptTokens: uncachedInputTokens + cacheWriteTokens + (cacheReadTokens ?? 0),
+      completionTokens: rawUsage.output_tokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      providerUsage: {
+        uncachedInputTokens,
+        promptIncludesCacheRead: true,
+        promptIncludesCacheWrite: true,
+        ...(stopReason !== undefined ? { stopReason } : {}),
+        ...(cacheWrite5mTokens !== undefined ? { cacheWrite5mTokens } : {}),
+        ...(cacheWrite1hTokens !== undefined ? { cacheWrite1hTokens } : {}),
+        ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+        ...(costUsdString !== undefined ? { costUsd: costUsdString } : {}),
+      },
+    },
+    uncachedInputTokens,
+    costUsdNumber,
+    costUsdString,
+    cacheWrite5mTokens,
+    cacheWrite1hTokens,
+    reasoningTokens,
   };
 }
 
-// Messages separates fresh input, cache creation and cache reads.
-// The platform uses total prompt size and a separate cache breakdown.
-function messagesUsage({ usage, stop_reason }: VibeProxyMessagesResponse) {
-  const writes = usage.cache_creation_input_tokens ?? 0;
-  const reads = usage.cache_read_input_tokens ?? undefined;
-  return {
-    promptTokens: usage.input_tokens + writes + (reads ?? 0),
-    completionTokens: usage.output_tokens,
-    cacheReadTokens: reads,
-    cacheWriteTokens: writes,
-    providerUsage: { stopReason: stop_reason },
-  };
+function resolveOnUsage(options?: LLMOptions): VibeProxyStreamUsageCallback | undefined {
+  if (options && "onUsage" in options) {
+    const candidate = (options as { onUsage?: unknown }).onUsage;
+    if (typeof candidate === "function") {
+      return candidate as VibeProxyStreamUsageCallback;
+    }
+  }
+  const metadata = options?.metadata;
+  if (metadata && typeof metadata === "object" && "onUsage" in metadata) {
+    const candidate = (metadata as { onUsage?: unknown }).onUsage;
+    if (typeof candidate === "function") {
+      return candidate as VibeProxyStreamUsageCallback;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -126,12 +297,21 @@ function messagesUsage({ usage, stop_reason }: VibeProxyMessagesResponse) {
  * Supports multiple model providers through local VibeProxy server.
  */
 export class VibeProxyLLM implements ILLM {
+  readonly provider = 'vibeproxy';
   private baseURL: string;
   private apiKey: string;
   private configuredModel: string;
   private timeout: number;
   private defaultMaxTokens: number;
   private readonly effortModels = new Set<string>();
+
+  get model(): string {
+    return this.configuredModel;
+  }
+
+  getModel(): string {
+    return this.configuredModel;
+  }
 
   constructor(config: VibeProxyLLMConfig = {}) {
     this.baseURL =
@@ -433,9 +613,16 @@ export class VibeProxyLLM implements ILLM {
       options?.signal,
     );
 
+    const extracted = extractVibeProxyUsage(
+      response.usage,
+      response.cost_usd ?? response.costUsd ?? response.cost,
+      response.stop_reason,
+    );
+
     return {
+      ...(extracted.costUsdNumber !== undefined ? { costUsd: extracted.costUsdNumber } : {}),
       content: this.extractTextContent(response),
-      usage: messagesUsage(response),
+      usage: extracted.usage,
       model: response.model,
     };
   }
@@ -497,17 +684,66 @@ export class VibeProxyLLM implements ILLM {
       const decoder = new TextDecoder();
       let pending = "";
       let stopped = false;
+      const onUsage = resolveOnUsage(options);
+      const accumulatedUsage: VibeProxyMessagesUsage = { input_tokens: 0, output_tokens: 0 };
+      let hasUsage = false;
+      let hasStartOutputUsage = false;
+      let hasDeltaOutputUsage = false;
+      let yieldedChars = 0;
+      let streamModel: string | undefined;
+      let streamStopReason: string | undefined;
+      let streamRootCost: unknown;
 
       const processFrame = (rawFrame: string): string | undefined => {
         const { event, data } = this.parseSseFrame(rawFrame);
         if (!data) { return undefined; }
         const payload = this.parseSseJson<{
           type?: string;
-          delta?: { type?: string; text?: string };
+          model?: string;
+          message?: {
+            model?: string;
+            usage?: Partial<VibeProxyMessagesUsage>;
+            cost?: string | number;
+            cost_usd?: string | number;
+            costUsd?: string | number;
+          };
+          usage?: Partial<VibeProxyMessagesUsage>;
+          delta?: { type?: string; text?: string; stop_reason?: string };
+          cost?: string | number;
+          cost_usd?: string | number;
+          costUsd?: string | number;
           error?: { message?: string };
         }>(data);
         if (event === "error" || payload.type === "error") {
           throw new Error(payload.error?.message ?? "VibeProxy stream failed.");
+        }
+        if (event === "message_start" || payload.type === "message_start") {
+          streamModel = payload.message?.model ?? streamModel;
+          if (payload.message?.usage) {
+            mergeVibeProxyUsage(accumulatedUsage, payload.message.usage);
+            hasUsage = true;
+            if (typeof payload.message.usage.output_tokens === "number" && Number.isFinite(payload.message.usage.output_tokens)) {
+              hasStartOutputUsage = true;
+            }
+          }
+          const msgCost = payload.message?.cost_usd ?? payload.message?.costUsd ?? payload.message?.cost;
+          if (msgCost !== undefined) {
+            streamRootCost = msgCost;
+          }
+        }
+        if (event === "message_delta" || payload.type === "message_delta") {
+          streamStopReason = payload.delta?.stop_reason ?? streamStopReason;
+          if (payload.usage) {
+            mergeVibeProxyUsage(accumulatedUsage, payload.usage);
+            hasUsage = true;
+            if (typeof payload.usage.output_tokens === "number" && Number.isFinite(payload.usage.output_tokens)) {
+              hasDeltaOutputUsage = true;
+            }
+          }
+          const deltaCost = payload.cost_usd ?? payload.costUsd ?? payload.cost;
+          if (deltaCost !== undefined) {
+            streamRootCost = deltaCost;
+          }
         }
         if (event === "message_stop" || payload.type === "message_stop") {
           stopped = true;
@@ -530,19 +766,38 @@ export class VibeProxyLLM implements ILLM {
           const frame = pending.slice(0, boundary.index);
           pending = pending.slice(boundary.index + boundary[0].length);
           const text = processFrame(frame);
-          if (text !== undefined) { yield text; }
+          if (text !== undefined) { yieldedChars += text.length; yield text; }
           boundary = /\r?\n\r?\n/.exec(pending);
         }
         if (result.done) {
           if (pending.trim()) {
             const text = processFrame(pending);
-            if (text !== undefined) { yield text; }
+            if (text !== undefined) { yieldedChars += text.length; yield text; }
           }
           break;
         }
       }
       if (!stopped) {
         throw new Error("VibeProxy stream ended before message_stop.");
+      }
+      const hasVerifiedCompletion = hasDeltaOutputUsage || (yieldedChars === 0 && hasStartOutputUsage);
+      if (hasUsage && hasVerifiedCompletion && onUsage) {
+        const extracted = extractVibeProxyUsage(accumulatedUsage, streamRootCost, streamStopReason);
+        onUsage({
+          model: streamModel ?? requestBody.model,
+          promptTokens: extracted.usage.promptTokens,
+          completionTokens: extracted.usage.completionTokens,
+          uncachedInputTokens: extracted.uncachedInputTokens,
+          promptIncludesCacheRead: true,
+          promptIncludesCacheWrite: true,
+          ...(extracted.usage.cacheReadTokens !== undefined ? { cacheReadTokens: extracted.usage.cacheReadTokens } : {}),
+          ...(extracted.usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: extracted.usage.cacheWriteTokens } : {}),
+          ...(extracted.cacheWrite5mTokens !== undefined ? { cacheWrite5mTokens: extracted.cacheWrite5mTokens } : {}),
+          ...(extracted.cacheWrite1hTokens !== undefined ? { cacheWrite1hTokens: extracted.cacheWrite1hTokens } : {}),
+          ...(extracted.reasoningTokens !== undefined ? { reasoningTokens: extracted.reasoningTokens } : {}),
+          ...(extracted.costUsdString !== undefined ? { costUsd: extracted.costUsdString } : {}),
+          ...(extracted.usage.providerUsage !== undefined ? { providerUsage: extracted.usage.providerUsage } : {}),
+        });
       }
       streamCompleted = true;
     } finally {
@@ -584,10 +839,20 @@ export class VibeProxyLLM implements ILLM {
       const accept = (data: string) => {
         const event = this.parseSseJson<{
           type: string; index?: number;
-          message?: { id?: string; model?: string; usage?: Partial<VibeProxyMessagesResponse['usage']> };
+          message?: {
+            id?: string;
+            model?: string;
+            usage?: Partial<VibeProxyMessagesUsage>;
+            cost?: string | number;
+            cost_usd?: string | number;
+            costUsd?: string | number;
+          };
           content_block?: { type: string; text?: string; id?: string; name?: string; input?: unknown };
           delta?: { type?: string; text?: string; partial_json?: string; stop_reason?: VibeProxyMessagesResponse['stop_reason'] };
-          usage?: Partial<VibeProxyMessagesResponse['usage']>;
+          usage?: Partial<VibeProxyMessagesUsage>;
+          cost?: string | number;
+          cost_usd?: string | number;
+          costUsd?: string | number;
           error?: { message?: string };
         }>(data);
         if (event.type === 'error') { throw new Error(event.error?.message ?? 'VibeProxy stream failed.'); }
@@ -595,11 +860,19 @@ export class VibeProxyLLM implements ILLM {
         if (event.type === 'message_start') {
           result.id = event.message?.id ?? result.id;
           result.model = event.message?.model ?? result.model;
-          Object.assign(result.usage, event.message?.usage);
+          mergeVibeProxyUsage(result.usage, event.message?.usage);
+          const msgCost = event.message?.cost_usd ?? event.message?.costUsd ?? event.message?.cost;
+          if (msgCost !== undefined) {
+            result.cost_usd = msgCost;
+          }
         }
         if (event.type === 'message_delta') {
           result.stop_reason = event.delta?.stop_reason ?? result.stop_reason;
-          Object.assign(result.usage, event.usage);
+          mergeVibeProxyUsage(result.usage, event.usage);
+          const deltaCost = event.cost_usd ?? event.costUsd ?? event.cost;
+          if (deltaCost !== undefined) {
+            result.cost_usd = deltaCost;
+          }
         }
         const index = event.index ?? 0;
         if (event.type === 'content_block_start' && event.content_block) {
@@ -734,10 +1007,16 @@ export class VibeProxyLLM implements ILLM {
     );
     const textContent = this.extractTextContent(response);
     const toolCalls = this.extractToolCalls(response);
+    const extracted = extractVibeProxyUsage(
+      response.usage,
+      response.cost_usd ?? response.costUsd ?? response.cost,
+      response.stop_reason,
+    );
 
     return {
+      ...(extracted.costUsdNumber !== undefined ? { costUsd: extracted.costUsdNumber } : {}),
       content: textContent,
-      usage: messagesUsage(response),
+      usage: extracted.usage,
       model: response.model,
       toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
       stopReason: response.stop_reason,

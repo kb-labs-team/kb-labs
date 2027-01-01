@@ -77,6 +77,14 @@
               "kind": "type"
             },
             {
+              "name": "CallerQuotaStatus",
+              "kind": "type"
+            },
+            {
+              "name": "CallerQuotaStatusItem",
+              "kind": "type"
+            },
+            {
               "name": "ciEnvironmentPreset",
               "kind": "value"
             },
@@ -166,6 +174,10 @@
             },
             {
               "name": "createManifest",
+              "kind": "value"
+            },
+            {
+              "name": "createQuotaExceededEnvelope",
               "kind": "value"
             },
             {
@@ -319,6 +331,14 @@
             {
               "name": "ErrorDefinitions",
               "kind": "type"
+            },
+            {
+              "name": "ErrorEnvelope",
+              "kind": "type"
+            },
+            {
+              "name": "ErrorEnvelopeError",
+              "kind": "value"
             },
             {
               "name": "errorResult",
@@ -589,6 +609,10 @@
               "kind": "type"
             },
             {
+              "name": "IQuotasClient",
+              "kind": "type"
+            },
+            {
               "name": "isCacheAvailable",
               "kind": "value"
             },
@@ -618,6 +642,10 @@
             },
             {
               "name": "isPlatformConfigured",
+              "kind": "value"
+            },
+            {
+              "name": "isQuotaExceededError",
               "kind": "value"
             },
             {
@@ -853,6 +881,10 @@
               "kind": "type"
             },
             {
+              "name": "ParentQuotaHealth",
+              "kind": "type"
+            },
+            {
               "name": "parseEnvFromRuntime",
               "kind": "value"
             },
@@ -935,6 +967,14 @@
             {
               "name": "PUT",
               "kind": "value"
+            },
+            {
+              "name": "QuotaExceededDetails",
+              "kind": "type"
+            },
+            {
+              "name": "QuotaResource",
+              "kind": "type"
             },
             {
               "name": "renderDestructiveMessage",
@@ -1201,6 +1241,14 @@
               "kind": "value"
             },
             {
+              "name": "useQuotas",
+              "kind": "value"
+            },
+            {
+              "name": "UseQuotasClient",
+              "kind": "type"
+            },
+            {
               "name": "useStorage",
               "kind": "value"
             },
@@ -1282,6 +1330,10 @@
           "subpath": "./adapters",
           "source": "sdk/sdk/src/adapters/index.ts",
           "exports": [
+            {
+              "name": "AdapterAccountingCapabilities",
+              "kind": "type"
+            },
             {
               "name": "AdapterCapabilities",
               "kind": "type"
@@ -1369,6 +1421,14 @@
             {
               "name": "CreateEnvironmentRequest",
               "kind": "type"
+            },
+            {
+              "name": "createErrorEnvelope",
+              "kind": "value"
+            },
+            {
+              "name": "createQuotaExceededEnvelope",
+              "kind": "value"
             },
             {
               "name": "DailyStats",
@@ -1459,6 +1519,10 @@
               "kind": "value"
             },
             {
+              "name": "ErrorEnvelopeError",
+              "kind": "value"
+            },
+            {
               "name": "EventHandler",
               "kind": "type"
             },
@@ -1484,6 +1548,10 @@
             },
             {
               "name": "generateLogId",
+              "kind": "value"
+            },
+            {
+              "name": "getCatalogEntry",
               "kind": "value"
             },
             {
@@ -1605,6 +1673,10 @@
             {
               "name": "ISnapshotProvider",
               "kind": "type"
+            },
+            {
+              "name": "isQuotaExceededError",
+              "kind": "value"
             },
             {
               "name": "isTierHigher",
@@ -1823,6 +1895,10 @@
               "kind": "type"
             },
             {
+              "name": "ParentQuotaHealth",
+              "kind": "type"
+            },
+            {
               "name": "PlatformDataContext",
               "kind": "type"
             },
@@ -1836,6 +1912,30 @@
             },
             {
               "name": "ProjectOpts",
+              "kind": "type"
+            },
+            {
+              "name": "QuotaExceededDetails",
+              "kind": "type"
+            },
+            {
+              "name": "QuotaMetric",
+              "kind": "type"
+            },
+            {
+              "name": "QuotaResource",
+              "kind": "type"
+            },
+            {
+              "name": "QuotaScopeType",
+              "kind": "type"
+            },
+            {
+              "name": "QuotaStorageIntentPhase",
+              "kind": "type"
+            },
+            {
+              "name": "QuotaWindow",
               "kind": "type"
             },
             {

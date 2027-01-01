@@ -27,6 +27,28 @@ Cases: S-413.7. See [ADR-0075](../adr/0075-agent-ecosystem-surfaces-and-harness-
 
 Cases: S-369, S-413. See [ADR-0058](../adr/0058-agent-execution-policy.md).
 
+### Platform-owned hierarchical adapter quotas, budgets, and alerts (`ADR-0076`, `S-499`–`S-504`)
+
+- **Platform owns quotas and accounting across all 10 governed resource surfaces:** `llm`, `embeddings`, `vectorStore`, `storage`, `runtime.fs`, `documentDatabase`, `kvStore`, `notifier`, `eventBus`, and `cache` are metered and enforced inside KB Labs (`QuotaGovernanceEngine` + `plugin-runtime` wrappers + stateless adapter accounting capabilities). Adapters stay policy-blind and tenant-blind; `logger`, `audit`, `auth`, `config`, and `policy` are permanently exempt.
+- **Mode-honest defaults:** `local` mode ships unlimited with zero setup and calm empty UI while offering opt-in personal guardrails. `secured` mode enforces a tightening-only shared-pool hierarchy (`installation ∩ tenant ∩ project ∩ subject`), retires legacy hidden `$25`/`$50` daily traps, and provides presets (`Monitor only`, `Balanced Team`, `Strict Sandbox`) with diff preview and monotonic `policyRevision` undo.
+- **Exact `bigint` `femto_usd`→`nano_usd` financial ledger with 3-commit fencing:** Every billable AI call uses three short `<1ms` transactions (`tx1` `reserved` → `ResourceBroker` permit wait → `tx_dispatch` `dispatched` before socket open → `tx2` settlement + outbox) with `ownerEpoch`/`activeAttemptEpoch` late-packet fencing, `90d` receipt-based `adjusted` CAS, disjoint token accounting, OpenAI SDK `maxRetries: 0`, and fail-closed unknown pricing.
+- **Principal attribution parity:** `BillingContext` propagates across execution planes; `kbl_app_*` Platform App Gateway routes use a method-exact allowlist and atomic `initialQuotas` rollback on `POST /auth/apps` (`quotaSummary` on `GET /auth/apps`); `kbl_pat_*` remains denied on `/api/v1/llm/chat/completions`; `/api/v1/internal/adapter-call` fails closed on `executionRequestId`.
+- **SDK, Agents, Studio Hub & Spokes, and CLI parity:** `@kb-labs/sdk` exposes `isQuotaExceededError` and `useQuotas()`; `@kb-labs/agents` adds `onApproachingQuota`, `onQuotaExceeded`, `onStop` 3rd `meta`, `'quota_exceeded'` checkpoint pause/resume, storage-full safe terminal completion, and chat quota UX (`QuotaComposerPill`, `QuotaRecoveryCard`, `StorageCleanupDrawer`); Studio delivers `/admin/platform/quotas`, `/projects/:projectId/access?tab=quotas`, `/account/quotas` (linked under `Settings → Account` in `secured` mode), and Platform Apps/Adapters/People spokes alongside CLI `kb quotas`.
+- **Post-Release-1 seam (`S-504`):** `IQuotaEntitlementProvider`, `WalletAuthority`, and transactional `quota_metering_outbox` projections into `ExecutionMeteringJournal` remain `status: planned` / `release: false` / `scope: post-r1` for SaaS PAYG and distributed `kb-node` billing.
+
+See [ADR-0076](../adr/0076-hierarchical-adapter-quotas-budgets-and-metering.md). Cases: S-499, S-500, S-501, S-502, S-503, S-504.
+
+### Configurable model and embedding pricing catalog (`ADR-0076` Rev 11, `S-505`)
+
+- **One authoritative pricing decision across all execution planes:** Precedence is strictly `override > config > trusted provider costUsd > builtin > fallback_max > unknown`. Admin overrides (paid or explicit free) supersede provider-reported `costUsd`; original provider observations remain preserved as `reportedProviderCostFemto`.
+- **Provider-aware identity and revision-validated admission:** Tariff keys are `(installationId, resource, providerKey, modelPattern)` with `'*'` global fallback. `tx1` verifies `pricingDecision.catalogRevision` against `pricing:${installationId}` in `quota_policy_revisions` (retrying on `409 KB_QUOTA_PRICING_REVISION_CONFLICT`) and pins an immutable `PricingDecision` onto `QuotaReservationRecord` and `QuotaUsageReceiptRecord`.
+- **Explicit free vs exhausted monetary budget:** Explicitly free models (`isFree: true`, `0n` hold) pass exhausted `ai.cost_nano_usd` ceilings while `llm.tokens`, `llm.rpm`, and `per_call` limits continue to enforce independently.
+- **Disjoint 6-bucket accounting and truthful SSE streaming:** One shared normalizer handles `input`, `cachedInput`, `cacheWrite5m`, `cacheWrite1h`, `output`, and `reasoningOutput` across Gateway, REST, Plugin Runtime, and Host IPC. Gateway SSE streaming consumes terminal `onUsage` tokens for `verified` settlement (and emits OpenAI `usage` chunks when requested) and marks streams lacking terminal usage `pending_reconciliation` instead of charging UTF-8 byte counts as tokens.
+- **Dedicated installation authority and scoped observations:** Pricing mutations require `requireInstallationOperator` on multi-tenant hosts and human `platform-settings:write` + CSRF on single-tenant hosts (`project-admin`, `developer`, `viewer`, `kbl_pat_*`, and `kbl_app_*` denied `403` + audited). Effective read access (`GET /api/v1/quotas/pricing/effective`) stays open to authenticated users, while `quota_unpriced_observations` remains strictly `tenantId`-scoped.
+- **Distinct reset semantics over `platform.core.pricing`:** Config seeds import from `platform.core.pricing` (legacy fallback `platform.pricing`) without overwriting overrides or `restore_builtin_tombstone` records; mutations use `If-Match` / `expectedRevision` CAS (`412`) and never reprice historical receipts (fenced receipt corrections preserve original `pricingDecision`).
+
+Cases: S-505 (reconciles S-500.2).
+
 ## 2026-12-31
 
 ### Wave 2 EventBus coalescing, workflow artifact storage, and `doc_logs` index hygiene (`S-481`)

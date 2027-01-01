@@ -23,6 +23,14 @@ import type {
 } from '@kb-labs/sdk';
 import { acquireHandle, type SharedHandle } from './shared-handle.js';
 import type { PlatformDataContext } from '@kb-labs/sdk/adapters';
+import type { AdapterAccountingCapabilities } from '@kb-labs/sdk/adapters';
+import {
+  getKVAccountingCapabilities,
+  isExemptKVKey,
+  utf8ByteLength,
+  type QuotaBeforeCommitHook,
+  type QuotaOnBytesFreedHook,
+} from './quota-enforcer.js';
 
 const TABLE = '_kb_kv';
 const SQL_CHUNK_SIZE = 500;
@@ -52,11 +60,20 @@ export interface SqliteKVConfig {
   wal?: boolean;
   /** TTL sweeper interval in ms (default 30_000). Set to 0 to disable. */
   ttlSweepIntervalMs?: number;
+  /** Optional document database filename used to verify physical SQLite co-location. */
+  docFilename?: string;
+  /** Optional synchronous pre-commit capacity enforcer invoked inside BEGIN IMMEDIATE. */
+  beforeCommit?: QuotaBeforeCommitHook;
+  /** Optional hook invoked inside the TTL sweeper tx with exact freed bytes. */
+  onBytesFreed?: QuotaOnBytesFreedHook;
 }
 
 export class SqliteKVStore implements IKVStore {
   private readonly db: Database.Database;
   private readonly handle: SharedHandle;
+  private readonly docFilename?: string;
+  private readonly beforeCommit?: QuotaBeforeCommitHook;
+  private readonly onBytesFreed?: QuotaOnBytesFreedHook;
   private sweepHandle: NodeJS.Timeout | null = null;
   private sweepInFlight = false;
   private closed = false;
@@ -68,6 +85,9 @@ export class SqliteKVStore implements IKVStore {
       wal: config.wal,
     });
     this.db = this.handle.handle;
+    this.docFilename = config.docFilename;
+    this.beforeCommit = config.beforeCommit;
+    this.onBytesFreed = config.onBytesFreed;
 
     this.db.exec(
       `CREATE TABLE IF NOT EXISTS ${TABLE} (
@@ -81,8 +101,41 @@ export class SqliteKVStore implements IKVStore {
 
     const interval = config.ttlSweepIntervalMs ?? 30_000;
     if (interval > 0) {
-      this.sweepHandle = setInterval(() => this.sweep(), interval).unref();
+      this.sweepHandle = setInterval(() => { void this.sweep(); }, interval).unref();
     }
+  }
+
+  getAccountingCapabilities(docFilename?: string): AdapterAccountingCapabilities[] {
+    return getKVAccountingCapabilities(
+      this.handle,
+      docFilename ?? this.docFilename,
+      this.beforeCommit !== undefined,
+    );
+  }
+
+  private notifyBeforeCommit(key: string | undefined, netByteDelta: number, operation: string): void {
+    if (!this.beforeCommit) {
+      return;
+    }
+    if (key !== undefined && isExemptKVKey(key)) {
+      return;
+    }
+    this.beforeCommit({
+      store: 'kv',
+      ...(key !== undefined ? { key } : {}),
+      netByteDelta,
+      operation,
+    });
+  }
+
+  private getExistingRowBytes(key: string): number {
+    // Intentionally does NOT filter by expires_at: overwriting or deleting an
+    // expired unswept row must subtract expiredOldBytes in the same tx so the
+    // later TTL sweeper never double-subtracts.
+    const row = this.db
+      .prepare(`SELECT LENGTH(CAST(value AS BLOB)) AS bytes FROM ${TABLE} WHERE key = ?`)
+      .get(key) as { bytes: number } | undefined;
+    return row?.bytes ?? 0;
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -165,42 +218,61 @@ export class SqliteKVStore implements IKVStore {
       const ts = now();
       const expiresAt = options?.ttlMs !== undefined ? ts + options.ttlMs : null;
       const encoded = encode(value);
+      const newBytes = utf8ByteLength(encoded);
 
       if (options?.ifNotExists) {
-        // Replace if expired so callers can reclaim expired keys via ifNotExists.
-        const info = this.db
+        return this.runAtomic(() => {
+          const oldBytes = this.getExistingRowBytes(key);
+          // Replace if expired so callers can reclaim expired keys via ifNotExists.
+          const info = this.db
+            .prepare(
+              `INSERT INTO ${TABLE}(key, value, expires_at, version) VALUES (?, ?, ?, 1)
+               ON CONFLICT(key) DO UPDATE SET
+                 value = excluded.value,
+                 expires_at = excluded.expires_at,
+                 version = ${TABLE}.version + 1
+               WHERE ${TABLE}.expires_at IS NOT NULL AND ${TABLE}.expires_at <= ?`,
+            )
+            .run(key, encoded, expiresAt, ts);
+          if (info.changes > 0) {
+            this.notifyBeforeCommit(key, newBytes - oldBytes, 'setIfNotExists');
+            return true;
+          }
+          return false;
+        });
+      }
+
+      if (options?.ifExists) {
+        return this.runAtomic(() => {
+          const oldBytes = this.getExistingRowBytes(key);
+          const info = this.db
+            .prepare(
+              `UPDATE ${TABLE} SET value = ?, expires_at = ?, version = version + 1
+               WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+            )
+            .run(encoded, expiresAt, key, ts);
+          if (info.changes > 0) {
+            this.notifyBeforeCommit(key, newBytes - oldBytes, 'set');
+            return true;
+          }
+          return false;
+        });
+      }
+
+      return this.runAtomic(() => {
+        const oldBytes = this.getExistingRowBytes(key);
+        this.db
           .prepare(
             `INSERT INTO ${TABLE}(key, value, expires_at, version) VALUES (?, ?, ?, 1)
              ON CONFLICT(key) DO UPDATE SET
                value = excluded.value,
                expires_at = excluded.expires_at,
-               version = ${TABLE}.version + 1
-             WHERE ${TABLE}.expires_at IS NOT NULL AND ${TABLE}.expires_at <= ?`,
+               version = ${TABLE}.version + 1`,
           )
-          .run(key, encoded, expiresAt, ts);
-        return info.changes > 0;
-      }
-
-      if (options?.ifExists) {
-        const info = this.db
-          .prepare(
-            `UPDATE ${TABLE} SET value = ?, expires_at = ?, version = version + 1
-             WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-          )
-          .run(encoded, expiresAt, key, ts);
-        return info.changes > 0;
-      }
-
-      this.db
-        .prepare(
-          `INSERT INTO ${TABLE}(key, value, expires_at, version) VALUES (?, ?, ?, 1)
-           ON CONFLICT(key) DO UPDATE SET
-             value = excluded.value,
-             expires_at = excluded.expires_at,
-             version = ${TABLE}.version + 1`,
-        )
-        .run(key, encoded, expiresAt);
-      return true;
+          .run(key, encoded, expiresAt);
+        this.notifyBeforeCommit(key, newBytes - oldBytes, 'set');
+        return true;
+      });
     });
   }
 
@@ -226,9 +298,26 @@ export class SqliteKVStore implements IKVStore {
            version = ${TABLE}.version + 1`,
       );
       this.runAtomic(() => {
+        const currentBytesByKey = new Map<string, number>();
+        let netByteDelta = 0;
+        let hasGovernedEntry = false;
         for (const { key, value, ttlMs } of entries) {
+          const encoded = encode(value);
           const expiresAt = ttlMs !== undefined ? ts + ttlMs : null;
-          stmt.run(key, encode(value), expiresAt);
+          if (!isExemptKVKey(key)) {
+            let oldBytes = currentBytesByKey.get(key);
+            if (oldBytes === undefined) {
+              oldBytes = this.getExistingRowBytes(key);
+            }
+            const newBytes = utf8ByteLength(encoded);
+            netByteDelta += newBytes - oldBytes;
+            currentBytesByKey.set(key, newBytes);
+            hasGovernedEntry = true;
+          }
+          stmt.run(key, encoded, expiresAt);
+        }
+        if (hasGovernedEntry) {
+          this.notifyBeforeCommit(undefined, netByteDelta, 'setMany');
         }
       });
     });
@@ -252,8 +341,14 @@ export class SqliteKVStore implements IKVStore {
     return this.handle.runWithTxLock(async () => {
       this.checkOpen();
       throwIfAborted(options?.signal);
-      const info = this.db.prepare(`DELETE FROM ${TABLE} WHERE key = ?`).run(key);
-      return info.changes > 0;
+      return this.runAtomic(() => {
+        const oldBytes = this.getExistingRowBytes(key);
+        const info = this.db.prepare(`DELETE FROM ${TABLE} WHERE key = ?`).run(key);
+        if (info.changes > 0 && oldBytes > 0) {
+          this.notifyBeforeCommit(key, -oldBytes, 'delete');
+        }
+        return info.changes > 0;
+      });
     });
   }
 
@@ -284,20 +379,24 @@ export class SqliteKVStore implements IKVStore {
         if (!deepEqual(JSON.parse(row.value) as unknown, expected as unknown)) {
           return false;
         }
+        const encodedNext = encode(next);
+        const oldBytes = utf8ByteLength(row.value);
+        const newBytes = utf8ByteLength(encodedNext);
         // Only update expires_at when caller explicitly passed one — otherwise preserve existing TTL.
         if (options?.ttlMs !== undefined) {
           this.db
             .prepare(
               `UPDATE ${TABLE} SET value = ?, expires_at = ?, version = version + 1 WHERE key = ?`,
             )
-            .run(encode(next), expiresAt, key);
+            .run(encodedNext, expiresAt, key);
         } else {
           this.db
             .prepare(
               `UPDATE ${TABLE} SET value = ?, version = version + 1 WHERE key = ?`,
             )
-            .run(encode(next), key);
+            .run(encodedNext, key);
         }
+        this.notifyBeforeCommit(key, newBytes - oldBytes, 'cas');
         return true;
       });
     });
@@ -324,31 +423,38 @@ export class SqliteKVStore implements IKVStore {
           )
           .get(key, ts) as { value: string } | undefined;
         let nextValue: number;
+        let oldBytes: number;
+        let encodedNext: string;
         if (!row) {
           nextValue = delta;
+          encodedNext = encode(nextValue);
+          oldBytes = this.getExistingRowBytes(key);
           this.db
             .prepare(
               `INSERT INTO ${TABLE}(key, value, expires_at, version) VALUES (?, ?, ?, 1)
                ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, version = ${TABLE}.version + 1`,
             )
-            .run(key, encode(nextValue), expiresAt);
+            .run(key, encodedNext, expiresAt);
         } else {
           const current = JSON.parse(row.value) as unknown;
           if (typeof current !== 'number' || !Number.isFinite(current)) {
             throw new Error(`incr: existing value at '${key}' is not a number`);
           }
           nextValue = current + delta;
+          encodedNext = encode(nextValue);
+          oldBytes = utf8ByteLength(row.value);
           // Only update expires_at when caller explicitly passed one — otherwise leave existing TTL alone.
           if (options?.ttlMs !== undefined) {
             this.db
               .prepare(`UPDATE ${TABLE} SET value = ?, expires_at = ?, version = version + 1 WHERE key = ?`)
-              .run(encode(nextValue), expiresAt, key);
+              .run(encodedNext, expiresAt, key);
           } else {
             this.db
               .prepare(`UPDATE ${TABLE} SET value = ?, version = version + 1 WHERE key = ?`)
-              .run(encode(nextValue), key);
+              .run(encodedNext, key);
           }
         }
+        this.notifyBeforeCommit(key, utf8ByteLength(encodedNext) - oldBytes, 'incr');
         return nextValue;
       });
     });
@@ -375,12 +481,18 @@ export class SqliteKVStore implements IKVStore {
     return this.handle.runWithTxLock(async () => {
       this.checkOpen();
       const ts = now();
-      const info = this.db
-        .prepare(
-          `UPDATE ${TABLE} SET expires_at = ? WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-        )
-        .run(ts + ttlMs, key, ts);
-      return info.changes > 0;
+      return this.runAtomic(() => {
+        const info = this.db
+          .prepare(
+            `UPDATE ${TABLE} SET expires_at = ? WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+          )
+          .run(ts + ttlMs, key, ts);
+        if (info.changes > 0) {
+          this.notifyBeforeCommit(key, 0, 'expire');
+          return true;
+        }
+        return false;
+      });
     });
   }
 
@@ -389,12 +501,18 @@ export class SqliteKVStore implements IKVStore {
     return this.handle.runWithTxLock(async () => {
       this.checkOpen();
       const ts = now();
-      const info = this.db
-        .prepare(
-          `UPDATE ${TABLE} SET expires_at = NULL WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-        )
-        .run(key, ts);
-      return info.changes > 0;
+      return this.runAtomic(() => {
+        const info = this.db
+          .prepare(
+            `UPDATE ${TABLE} SET expires_at = NULL WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+          )
+          .run(key, ts);
+        if (info.changes > 0) {
+          this.notifyBeforeCommit(key, 0, 'persist');
+          return true;
+        }
+        return false;
+      });
     });
   }
 
@@ -466,21 +584,44 @@ export class SqliteKVStore implements IKVStore {
     if (this.closed) {throw new Error('KV store is closed');}
   }
 
-  private sweep(): void {
-    if (this.closed || this.db.inTransaction || this.sweepInFlight) {return;}
+  async sweep(): Promise<number> {
+    if (this.closed || this.db.inTransaction || this.sweepInFlight) {return 0;}
     this.sweepInFlight = true;
-    void this.handle.mutex.runExclusive(async () => {
-      if (this.closed || this.db.inTransaction) {return;}
-      try {
-        this.db
-          .prepare(`DELETE FROM ${TABLE} WHERE expires_at IS NOT NULL AND expires_at <= ?`)
-          .run(now());
-      } catch {
-        /* table dropped externally — ignore */
-      }
-    }).finally(() => {
+    let bytesFreed = 0;
+    try {
+      await this.handle.mutex.runExclusive(async () => {
+        if (this.closed || this.db.inTransaction) {return;}
+        try {
+          const ts = now();
+          bytesFreed = this.runAtomic(() => {
+            const row = this.db
+              .prepare(
+                `SELECT COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0) AS bytes_freed
+                 FROM ${TABLE}
+                 WHERE expires_at IS NOT NULL AND expires_at <= ?
+                   AND key NOT LIKE 'auth:%' AND key NOT LIKE 'sys:%'`,
+              )
+              .get(ts) as { bytes_freed: number };
+            const info = this.db
+              .prepare(`DELETE FROM ${TABLE} WHERE expires_at IS NOT NULL AND expires_at <= ?`)
+              .run(ts);
+            if (info.changes > 0 && row.bytes_freed > 0) {
+              this.onBytesFreed?.({
+                store: 'kv',
+                bytesFreed: row.bytes_freed,
+              });
+              return row.bytes_freed;
+            }
+            return 0;
+          });
+        } catch {
+          /* table dropped externally — ignore */
+        }
+      });
+    } finally {
       this.sweepInFlight = false;
-    });
+    }
+    return bytesFreed;
   }
 }
 

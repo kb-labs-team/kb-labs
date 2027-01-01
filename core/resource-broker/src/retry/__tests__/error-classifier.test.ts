@@ -192,6 +192,15 @@ describe('isRetryableError', () => {
     expect(isRetryableError(err, ['network'])).toBe(false);
     expect(isRetryableError(new Error('ECONNRESET'), ['network'])).toBe(true);
   });
+
+  it('KB_QUOTA_* → NEVER retryable even with 429 status, quota exceeded message, or broad retryableTypes', () => {
+    const err = Object.assign(new Error('429 quota exceeded'), {
+      code: 'KB_QUOTA_EXCEEDED',
+      status: 429,
+    });
+    expect(isRetryableError(err)).toBe(false);
+    expect(isRetryableError(err, ['rate_limit', 'server_error', 'timeout', 'network', 'client_error', 'unknown'])).toBe(false);
+  });
 });
 
 describe('extractRetryAfter', () => {

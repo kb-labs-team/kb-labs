@@ -27,6 +27,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import type { BillingContext, QuotaGovernanceEngine } from '@kb-labs/core-platform';
 import { PermissionError } from '@kb-labs/plugin-contracts';
 import type {
   IDocumentDatabase,
@@ -45,6 +46,79 @@ import type {
 } from '@kb-labs/core-platform/adapters';
 import type { PermissionSpec } from '@kb-labs/plugin-contracts';
 import { encodeScopeSegment, encodeSqlIdentifierToken, type ExecutionScope } from './execution-scope.js';
+import {
+  DEFAULT_DOCUMENT_MAX_DOC_BYTES,
+  DEFAULT_KV_MAX_VALUE_BYTES,
+  assertHardCapabilitySupported,
+  enforceByteLimit,
+  isSameEngineDocs,
+  measureCanonicalJsonBytes,
+  runWithQuotaReservation,
+  type AccountingCapabilityLike,
+} from './quota-binding.js';
+
+export interface DatabaseQuotaOptions {
+  readonly billing?: BillingContext;
+  readonly quotaEngine?: QuotaGovernanceEngine;
+  readonly maxDocBytes?: bigint;
+  readonly maxValueBytes?: bigint;
+  readonly writeOpsPerMin?: number;
+}
+
+const EXEMPT_DOCUMENT_COLLECTIONS = new Set([
+  'logs',
+  'execution_metering_events',
+]);
+
+function isExemptDocumentCollection(name: string): boolean {
+  return (
+    EXEMPT_DOCUMENT_COLLECTIONS.has(name) ||
+    name.startsWith('sys__') ||
+    name.startsWith('quota_')
+  );
+}
+
+function isExemptKVKey(key: string): boolean {
+  return key.startsWith('auth:') || key.startsWith('sys:');
+}
+
+type AccountingCapableAdapter = {
+  getAccountingCapabilities?: () => readonly AccountingCapabilityLike[];
+};
+
+async function checkKvHardCapabilities(
+  raw: IKVStore,
+  engine: QuotaGovernanceEngine,
+  billing: BillingContext,
+): Promise<void> {
+  const capable = raw as IKVStore & AccountingCapableAdapter;
+  if (typeof capable.getAccountingCapabilities !== 'function') {
+    return;
+  }
+  const status = await engine.getCallerStatus({ billing, resource: 'kvStore' });
+  for (const item of status.items) {
+    if (item.mode === 'hard' && item.metric === 'kvStore.stored_bytes') {
+      assertHardCapabilitySupported(capable, 'kvStore', 'kvStore.stored_bytes');
+    }
+  }
+}
+
+async function checkDocHardCapabilities(
+  raw: IDocumentDatabase,
+  engine: QuotaGovernanceEngine,
+  billing: BillingContext,
+): Promise<void> {
+  const capable = raw as IDocumentDatabase & AccountingCapableAdapter;
+  if (typeof capable.getAccountingCapabilities !== 'function') {
+    return;
+  }
+  const status = await engine.getCallerStatus({ billing, resource: 'documentDatabase' });
+  for (const item of status.items) {
+    if (item.mode === 'hard' && item.metric === 'documentDatabase.stored_bytes') {
+      assertHardCapabilitySupported(capable, 'documentDatabase', 'documentDatabase.stored_bytes');
+    }
+  }
+}
 
 const NAMESPACE_SEPARATOR = '__';
 const KV_NAMESPACE_SEPARATOR = ':';
@@ -186,6 +260,7 @@ export function wrapDocumentDatabase(
   pluginId: string,
   permissions: PermissionSpec,
   scope?: ExecutionScope,
+  quotaOptions?: DatabaseQuotaOptions,
 ): IDocumentDatabase {
   const docPerm = permissions.platform?.database?.document;
   if (!docPerm) {
@@ -196,6 +271,93 @@ export function wrapDocumentDatabase(
   const resolveRead = (c: string): string => resolveCollection(pluginId, acl, allowDDL, c, 'read');
   const resolveWrite = (c: string): string => resolveCollection(pluginId, acl, allowDDL, c, 'write');
   const resolveDdl = (c: string): string => resolveCollection(pluginId, acl, allowDDL, c, 'ddl');
+
+  const billing = quotaOptions?.billing;
+  const engine = quotaOptions?.quotaEngine;
+  const maxDocBytes = quotaOptions?.maxDocBytes ?? DEFAULT_DOCUMENT_MAX_DOC_BYTES;
+  const writeOpsPerMin = quotaOptions?.writeOpsPerMin;
+  const activeQuota = Boolean(engine && billing && billing.fundingClass !== 'platform_system');
+
+  const isExempt = (visible: string, resolved: string): boolean =>
+    isExemptDocumentCollection(visible) || isExemptDocumentCollection(resolved);
+
+  const checkDocSize = async (visible: string, resolved: string, payload: unknown): Promise<bigint> => {
+    const bytes = measureCanonicalJsonBytes(payload);
+    if (!isExempt(visible, resolved)) {
+      if (engine && billing) {
+        await engine.enforceMatchingPerCallLimits({
+          billing,
+          resource: 'documentDatabase',
+          metric: 'documentDatabase.max_doc_bytes',
+          value: bytes,
+          explicitLimit: maxDocBytes,
+          recoveryActions: ['reduce_payload_size', 'request_limit_increase'],
+        });
+      } else {
+        enforceByteLimit({
+          resource: 'documentDatabase',
+          metric: 'documentDatabase.max_doc_bytes',
+          bytes,
+          limit: maxDocBytes,
+          billing,
+        });
+      }
+    }
+    return bytes;
+  };
+
+  const runDocWriteQuota = async <T>(
+    visible: string,
+    resolved: string,
+    opsCount: bigint,
+    storedDeltaBytes: bigint,
+    execute: () => Promise<T>,
+  ): Promise<{ result: T; storedReceipt: { receiptId: string; correctionEpoch: number } | null }> => {
+    if (!activeQuota || !engine || !billing || isExempt(visible, resolved)) {
+      return { result: await execute(), storedReceipt: null };
+    }
+
+    await checkDocHardCapabilities(raw, engine, billing);
+
+    if (opsCount > 0n) {
+      await engine.enforceMatchingBurstLimits({
+        billing,
+        resource: 'documentDatabase',
+        metric: 'documentDatabase.write_ops_per_min',
+        cost: Number(opsCount),
+        explicitLimit: writeOpsPerMin,
+      });
+    }
+
+    const runOps = async (): Promise<T> => {
+      if (opsCount <= 0n) {
+        return execute();
+      }
+      const opsRes = await runWithQuotaReservation({
+        engine,
+        billing,
+        resource: 'documentDatabase',
+        metric: 'documentDatabase.write_ops',
+        requestedHoldFemto: opsCount,
+        execute,
+      });
+      return opsRes.result;
+    };
+
+    if (storedDeltaBytes > 0n) {
+      const { result, receipt } = await runWithQuotaReservation({
+        engine,
+        billing,
+        resource: 'documentDatabase',
+        metric: 'documentDatabase.stored_bytes',
+        requestedHoldFemto: storedDeltaBytes,
+        execute: runOps,
+      });
+      return { result, storedReceipt: receipt };
+    }
+
+    return { result: await runOps(), storedReceipt: null };
+  };
 
   // Every async method is declared with the `async` keyword so a sync
   // `PermissionError` from resolve*() is converted into a rejected Promise,
@@ -224,34 +386,471 @@ export function wrapDocumentDatabase(
     },
 
     async insertOne<T extends BaseDocument>(c: string, doc: Omit<T, 'id' | 'createdAt' | 'updatedAt'>, o?: SignalOpts): Promise<T> {
-      return raw.insertOne<T>(resolveWrite(c), doc, o);
+      const resolved = resolveWrite(c);
+      const bytes = await checkDocSize(c, resolved, doc);
+      if (!activeQuota || !engine || !billing || isExempt(c, resolved)) {
+        return raw.insertOne<T>(resolved, doc, o);
+      }
+      await checkDocHardCapabilities(raw, engine, billing);
+      await engine.enforceMatchingBurstLimits({
+        billing,
+        resource: 'documentDatabase',
+        metric: 'documentDatabase.write_ops_per_min',
+        cost: 1,
+        explicitLimit: writeOpsPerMin,
+      });
+      const sameDb = isSameEngineDocs(engine, raw);
+      if (sameDb) {
+        await engine.ensureCollections();
+        return raw.transaction(async (innerTx) => {
+          await engine.admitFlowInTx(innerTx, {
+            billing,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.write_ops',
+            amountCanonical: 1n,
+          });
+          const inserted = await innerTx.insertOne<T>(resolved, doc, o);
+          if (inserted?.id) {
+            await engine.applyGaugeObjectWrite({
+              billing,
+              resource: 'documentDatabase',
+              metric: 'documentDatabase.stored_bytes',
+              objectKey: `${resolved}\0${inserted.id}`,
+              newSizeCanonical: bytes,
+              tx: innerTx,
+            });
+          }
+          return inserted;
+        });
+      }
+      const { result } = await runWithQuotaReservation({
+        engine,
+        billing,
+        resource: 'documentDatabase',
+        metric: 'documentDatabase.write_ops',
+        requestedHoldFemto: 1n,
+        execute: () => raw.insertOne<T>(resolved, doc, o),
+      });
+      if (result?.id) {
+        try {
+          await engine.applyGaugeObjectWrite({
+            billing,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.stored_bytes',
+            objectKey: `${resolved}\0${result.id}`,
+            newSizeCanonical: bytes,
+          });
+        } catch (err) {
+          await raw.deleteById(resolved, result.id, o).catch(() => {});
+          throw err;
+        }
+      }
+      return result;
     },
     async insertMany<T extends BaseDocument>(c: string, docs: Array<Omit<T, 'id' | 'createdAt' | 'updatedAt'>>, o?: SignalOpts): Promise<T[]> {
-      return raw.insertMany<T>(resolveWrite(c), docs, o);
+      const resolved = resolveWrite(c);
+      const docBytes: bigint[] = [];
+      let totalBytes = 0n;
+      for (const doc of docs) {
+        const b = await checkDocSize(c, resolved, doc);
+        docBytes.push(b);
+        totalBytes += b;
+      }
+      if (docs.length === 0) {
+        return raw.insertMany<T>(resolved, docs, o);
+      }
+      if (!activeQuota || !engine || !billing || isExempt(c, resolved)) {
+        return raw.insertMany<T>(resolved, docs, o);
+      }
+      await checkDocHardCapabilities(raw, engine, billing);
+      const sameDb = isSameEngineDocs(engine, raw);
+      if (sameDb) {
+        await engine.enforceMatchingBurstLimits({
+          billing,
+          resource: 'documentDatabase',
+          metric: 'documentDatabase.write_ops_per_min',
+          cost: docs.length,
+          explicitLimit: writeOpsPerMin,
+        });
+        await engine.ensureCollections();
+        return raw.transaction(async (innerTx) => {
+          await engine.admitFlowInTx(innerTx, {
+            billing,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.write_ops',
+            amountCanonical: BigInt(docs.length),
+          });
+          const inserted = await innerTx.insertMany<T>(resolved, docs, o);
+          for (let i = 0; i < inserted.length; i += 1) {
+            const d = inserted[i]!;
+            if (d?.id) {
+              await engine.applyGaugeObjectWrite({
+                billing,
+                resource: 'documentDatabase',
+                metric: 'documentDatabase.stored_bytes',
+                objectKey: `${resolved}\0${d.id}`,
+                newSizeCanonical: docBytes[i] ?? 0n,
+                tx: innerTx,
+              });
+            }
+          }
+          return inserted;
+        });
+      }
+      const { result } = await runDocWriteQuota(
+        c,
+        resolved,
+        BigInt(docs.length),
+        0n,
+        () => raw.insertMany<T>(resolved, docs, o),
+      );
+      const recordedIds: string[] = [];
+      try {
+        for (let i = 0; i < result.length; i += 1) {
+          const d = result[i]!;
+          if (d?.id) {
+            await engine.applyGaugeObjectWrite({
+              billing,
+              resource: 'documentDatabase',
+              metric: 'documentDatabase.stored_bytes',
+              objectKey: `${resolved}\0${d.id}`,
+              newSizeCanonical: docBytes[i] ?? 0n,
+            });
+            recordedIds.push(d.id);
+          }
+        }
+      } catch (err) {
+        for (const id of result.map((d) => d.id).filter(Boolean)) {
+          await raw.deleteById(resolved, id, o).catch(() => {});
+        }
+        for (const id of recordedIds) {
+          await engine.creditGaugeObjectDelete({
+            installationId: billing.installationId,
+            tenantId: billing.tenantId,
+            projectId: billing.projectId,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.stored_bytes',
+            objectKey: `${resolved}\0${id}`,
+            reason: 'doc_insert_many_rollback',
+          }).catch(() => {});
+        }
+        throw err;
+      }
+      return result;
     },
     async updateOne<T extends BaseDocument>(c: string, f: DocumentFilter<T>, u: DocumentUpdate<T>, o?: SignalOpts & { upsert?: boolean }): Promise<T | null> {
-      return raw.updateOne<T>(resolveWrite(c), f, u, o);
+      const resolved = resolveWrite(c);
+      const updateBytes = await checkDocSize(c, resolved, u);
+      if (!activeQuota || !engine || !billing || isExempt(c, resolved)) {
+        return raw.updateOne<T>(resolved, f, u, o);
+      }
+      await checkDocHardCapabilities(raw, engine, billing);
+      const existingRows = await raw.find<T>(resolved, f, { limit: 1, ...(o?.signal ? { signal: o.signal } : {}) });
+      const existing = existingRows[0] ?? null;
+      if (existing) {
+        const mergedPreview = { ...existing, ...(u.$set ?? {}) };
+        await checkDocSize(c, resolved, mergedPreview);
+      }
+      const prevBytes = existing ? measureCanonicalJsonBytes(existing) : 0n;
+      const projectedBytes = existing
+        ? measureCanonicalJsonBytes({ ...existing, ...(u.$set ?? {}) })
+        : updateBytes;
+      const sameDb = isSameEngineDocs(engine, raw);
+      if (sameDb && existing?.id) {
+        await engine.ensureCollections();
+        await engine.enforceMatchingBurstLimits({
+          billing,
+          resource: 'documentDatabase',
+          metric: 'documentDatabase.write_ops_per_min',
+          cost: 1,
+          explicitLimit: writeOpsPerMin,
+        });
+        return raw.transaction(async (innerTx) => {
+          await engine.admitFlowInTx(innerTx, {
+            billing,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.write_ops',
+            amountCanonical: 1n,
+          });
+          await engine.applyGaugeObjectWrite({
+            billing,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.stored_bytes',
+            objectKey: `${resolved}\0${existing.id}`,
+            newSizeCanonical: projectedBytes,
+            tx: innerTx,
+          });
+          const updated = await innerTx.updateOne<T>(resolved, f, u, o);
+          if (updated?.id) {
+            const actualBytes = measureCanonicalJsonBytes(updated);
+            if (actualBytes !== projectedBytes) {
+              await engine.applyGaugeObjectWrite({
+                billing,
+                resource: 'documentDatabase',
+                metric: 'documentDatabase.stored_bytes',
+                objectKey: `${resolved}\0${updated.id}`,
+                newSizeCanonical: actualBytes,
+                tx: innerTx,
+              });
+            }
+          }
+          return updated;
+        });
+      }
+      if (existing?.id) {
+        const preGauge = await engine.applyGaugeObjectWrite({
+          billing,
+          resource: 'documentDatabase',
+          metric: 'documentDatabase.stored_bytes',
+          objectKey: `${resolved}\0${existing.id}`,
+          newSizeCanonical: projectedBytes,
+        });
+        try {
+          const { result } = await runDocWriteQuota(
+            c,
+            resolved,
+            1n,
+            0n,
+            () => raw.updateOne<T>(resolved, f, u, o),
+          );
+          const writeCommitted = Boolean(result?.id);
+          if (result?.id) {
+            const actualBytes = measureCanonicalJsonBytes(result);
+            if (actualBytes !== projectedBytes || result.id !== existing.id) {
+              try {
+                await engine.applyGaugeObjectWrite({
+                  billing,
+                  resource: 'documentDatabase',
+                  metric: 'documentDatabase.stored_bytes',
+                  objectKey: `${resolved}\0${result.id}`,
+                  newSizeCanonical: actualBytes,
+                });
+              } catch (gaugeErr) {
+                if (writeCommitted) {
+                  if (result.id !== existing.id) {
+                    await raw.deleteById(resolved, result.id, o).catch(() => {});
+                  }
+                  await raw
+                    .updateById(resolved, existing.id, { $set: existing } as DocumentUpdate<T>, o)
+                    .catch(() => {});
+                }
+                if (preGauge.deltaCanonical !== 0n) {
+                  await engine.applyGaugeObjectWrite({
+                    billing,
+                    resource: 'documentDatabase',
+                    metric: 'documentDatabase.stored_bytes',
+                    objectKey: `${resolved}\0${existing.id}`,
+                    newSizeCanonical: prevBytes,
+                  }).catch(() => {});
+                }
+                throw gaugeErr;
+              }
+            }
+          } else if (preGauge.deltaCanonical !== 0n) {
+            await engine.applyGaugeObjectWrite({
+              billing,
+              resource: 'documentDatabase',
+              metric: 'documentDatabase.stored_bytes',
+              objectKey: `${resolved}\0${existing.id}`,
+              newSizeCanonical: prevBytes,
+            }).catch(() => {});
+          }
+          return result;
+        } catch (err) {
+          if (preGauge.deltaCanonical !== 0n) {
+            await engine.applyGaugeObjectWrite({
+              billing,
+              resource: 'documentDatabase',
+              metric: 'documentDatabase.stored_bytes',
+              objectKey: `${resolved}\0${existing.id}`,
+              newSizeCanonical: prevBytes,
+            }).catch(() => {});
+          }
+          throw err;
+        }
+      }
+      const { result } = await runDocWriteQuota(
+        c,
+        resolved,
+        1n,
+        0n,
+        () => raw.updateOne<T>(resolved, f, u, o),
+      );
+      if (result?.id) {
+        try {
+          await engine.applyGaugeObjectWrite({
+            billing,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.stored_bytes',
+            objectKey: `${resolved}\0${result.id}`,
+            newSizeCanonical: measureCanonicalJsonBytes(result),
+          });
+        } catch (err) {
+          await raw.deleteById(resolved, result.id, o).catch(() => {});
+          throw err;
+        }
+      }
+      return result;
     },
     async updateMany<T extends BaseDocument>(c: string, f: DocumentFilter<T>, u: DocumentUpdate<T>, o?: SignalOpts): Promise<number> {
-      return raw.updateMany<T>(resolveWrite(c), f, u, o);
+      const resolved = resolveWrite(c);
+      const updateBytes = await checkDocSize(c, resolved, u);
+      const { result } = await runDocWriteQuota(
+        c,
+        resolved,
+        1n,
+        updateBytes,
+        () => raw.updateMany<T>(resolved, f, u, o),
+      );
+      return result;
     },
     async updateById<T extends BaseDocument>(c: string, id: string, u: DocumentUpdate<T>, o?: SignalOpts): Promise<T | null> {
-      return raw.updateById<T>(resolveWrite(c), id, u, o);
+      const resolved = resolveWrite(c);
+      const updateBytes = await checkDocSize(c, resolved, u);
+      if (!activeQuota || !engine || !billing || isExempt(c, resolved)) {
+        return raw.updateById<T>(resolved, id, u, o);
+      }
+      await checkDocHardCapabilities(raw, engine, billing);
+      const existing = await raw.findById<T>(resolved, id, o);
+      const nextBytes = existing
+        ? measureCanonicalJsonBytes({ ...existing, ...(u.$set ?? {}) })
+        : updateBytes;
+      const prevBytes = existing ? measureCanonicalJsonBytes(existing) : 0n;
+      const sameDb = isSameEngineDocs(engine, raw);
+      if (sameDb) {
+        await engine.ensureCollections();
+        return raw.transaction(async (innerTx) => {
+          await engine.admitFlowInTx(innerTx, {
+            billing,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.write_ops',
+            amountCanonical: 1n,
+          });
+          await engine.applyGaugeObjectWrite({
+            billing,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.stored_bytes',
+            objectKey: `${resolved}\0${id}`,
+            newSizeCanonical: nextBytes,
+            tx: innerTx,
+          });
+          return innerTx.updateById<T>(resolved, id, u, o);
+        });
+      }
+      const gaugeRes = await engine.applyGaugeObjectWrite({
+        billing,
+        resource: 'documentDatabase',
+        metric: 'documentDatabase.stored_bytes',
+        objectKey: `${resolved}\0${id}`,
+        newSizeCanonical: nextBytes,
+      });
+      try {
+        const { result } = await runDocWriteQuota(
+          c,
+          resolved,
+          1n,
+          0n,
+          () => raw.updateById<T>(resolved, id, u, o),
+        );
+        return result;
+      } catch (err) {
+        if (gaugeRes.deltaCanonical !== 0n) {
+          await engine.applyGaugeObjectWrite({
+            billing,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.stored_bytes',
+            objectKey: `${resolved}\0${id}`,
+            newSizeCanonical: prevBytes,
+          }).catch(() => {});
+        }
+        throw err;
+      }
     },
     async deleteMany<T extends BaseDocument>(c: string, f: DocumentFilter<T>, o?: SignalOpts): Promise<number> {
-      return raw.deleteMany<T>(resolveWrite(c), f, o);
+      const resolved = resolveWrite(c);
+      let idsToCredit: string[] = [];
+      if (activeQuota && !isExempt(c, resolved)) {
+        const matched = await raw.find<T>(resolved, f, o);
+        idsToCredit = matched.map((d) => d.id);
+      }
+      // NEVER block deleteMany!
+      const deleted = await raw.deleteMany<T>(resolved, f, o);
+      if (activeQuota && engine && billing && idsToCredit.length > 0) {
+        for (const id of idsToCredit) {
+          await engine.creditGaugeObjectDelete({
+            installationId: billing.installationId,
+            tenantId: billing.tenantId,
+            projectId: billing.projectId,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.stored_bytes',
+            objectKey: `${resolved}\0${id}`,
+            reason: 'doc_delete_many',
+          });
+        }
+      }
+      return deleted;
     },
     async deleteById(c: string, id: string, o?: SignalOpts): Promise<boolean> {
-      return raw.deleteById(resolveWrite(c), id, o);
+      const resolved = resolveWrite(c);
+      // NEVER block deleteById!
+      const deleted = await raw.deleteById(resolved, id, o);
+      if (deleted && activeQuota && engine && billing && !isExempt(c, resolved)) {
+        await engine.creditGaugeObjectDelete({
+          installationId: billing.installationId,
+          tenantId: billing.tenantId,
+          projectId: billing.projectId,
+          resource: 'documentDatabase',
+          metric: 'documentDatabase.stored_bytes',
+          objectKey: `${resolved}\0${id}`,
+          reason: 'doc_delete_by_id',
+        });
+      }
+      return deleted;
     },
     async bulkWrite<T extends BaseDocument>(c: string, ops: Array<BulkOp<T>>, o?: SignalOpts): Promise<BulkResult> {
       // Every op in the batch is implicitly write on the same collection.
-      return raw.bulkWrite<T>(resolveWrite(c), ops, o);
+      const resolved = resolveWrite(c);
+      let totalBytes = 0n;
+      for (const op of ops) {
+        if (op.type === 'insert') {
+          totalBytes += await checkDocSize(c, resolved, op.doc);
+        } else if (op.type === 'update') {
+          totalBytes += await checkDocSize(c, resolved, op.update);
+        }
+      }
+      if (ops.length === 0) {
+        return raw.bulkWrite<T>(resolved, ops, o);
+      }
+      const { result } = await runDocWriteQuota(
+        c,
+        resolved,
+        BigInt(ops.length),
+        totalBytes,
+        () => raw.bulkWrite<T>(resolved, ops, o),
+      );
+      return result;
     },
 
     async transaction<R>(fn: (tx: IDocumentTransaction) => Promise<R>): Promise<R> {
+      const sameDb = isSameEngineDocs(engine, raw);
+      if (sameDb && activeQuota && engine) {
+        // Ensure quota collections exist BEFORE entering raw.transaction so we never nest DDL/tx.
+        await engine.ensureCollections();
+      }
       return raw.transaction<R>(async (innerTx) =>
-        fn(makeGovernedTx(innerTx, pluginId, acl, allowDDL)),
+        fn(
+          makeGovernedTx(innerTx, pluginId, acl, allowDDL, {
+            activeQuota,
+            billing,
+            engine,
+            maxDocBytes,
+            writeOpsPerMin,
+            sameDb,
+            isExempt,
+            checkDocSize,
+            runDocWriteQuota,
+          }),
+        ),
       );
     },
 
@@ -266,6 +865,24 @@ export function wrapDocumentDatabase(
   return wrap;
 }
 
+interface GovernedTxQuotaContext {
+  readonly activeQuota: boolean;
+  readonly billing?: BillingContext;
+  readonly engine?: QuotaGovernanceEngine;
+  readonly maxDocBytes: bigint;
+  readonly writeOpsPerMin?: number;
+  readonly sameDb: boolean;
+  readonly isExempt: (visible: string, resolved: string) => boolean;
+  readonly checkDocSize: (visible: string, resolved: string, payload: unknown) => Promise<bigint>;
+  readonly runDocWriteQuota: <T>(
+    visible: string,
+    resolved: string,
+    opsCount: bigint,
+    storedDeltaBytes: bigint,
+    execute: () => Promise<T>,
+  ) => Promise<{ result: T; storedReceipt: { receiptId: string; correctionEpoch: number } | null }>;
+}
+
 /**
  * Same governance applied inside a transaction. Re-uses the parent's ACL
  * map so a plugin cannot escape its scope by opening a transaction.
@@ -275,9 +892,51 @@ function makeGovernedTx(
   pluginId: string,
   acl: Map<string, Acl>,
   allowDDL: boolean,
+  q: GovernedTxQuotaContext,
 ): IDocumentTransaction {
   const resolveRead = (c: string): string => resolveCollection(pluginId, acl, allowDDL, c, 'read');
   const resolveWrite = (c: string): string => resolveCollection(pluginId, acl, allowDDL, c, 'write');
+
+  const execTxWrite = async <T>(
+    visible: string,
+    resolved: string,
+    opsCount: bigint,
+    bytes: bigint,
+    execute: () => Promise<T>,
+    recordGauge?: (result: T) => Promise<void>,
+  ): Promise<T> => {
+    if (!q.activeQuota || !q.engine || !q.billing || q.isExempt(visible, resolved)) {
+      return execute();
+    }
+    if (q.sameDb) {
+      if (opsCount > 0n) {
+        await q.engine.enforceMatchingBurstLimits({
+          billing: q.billing,
+          resource: 'documentDatabase',
+          metric: 'documentDatabase.write_ops_per_min',
+          cost: Number(opsCount),
+          explicitLimit: q.writeOpsPerMin,
+        });
+      }
+      // Enforce flow & gauge INSIDE the active transaction before commit (P1-2).
+      // Any KB_QUOTA_EXCEEDED throws and rolls back the entire transaction atomically.
+      if (opsCount > 0n) {
+        await q.engine.admitFlowInTx(raw, {
+          billing: q.billing,
+          resource: 'documentDatabase',
+          metric: 'documentDatabase.write_ops',
+          amountCanonical: opsCount,
+        });
+      }
+      const res = await execute();
+      if (recordGauge) {
+        await recordGauge(res);
+      }
+      return res;
+    }
+    const { result } = await q.runDocWriteQuota(visible, resolved, opsCount, bytes, execute);
+    return result;
+  };
 
   return {
     find<T extends BaseDocument, P = T>(c: string, f: DocumentFilter<T>, o?: FindOptions & ProjectOpts<T, P> & SignalOpts): Promise<P[]> {
@@ -289,26 +948,157 @@ function makeGovernedTx(
     count<T extends BaseDocument>(c: string, f: DocumentFilter<T>, o?: SignalOpts): Promise<number> {
       return raw.count<T>(resolveRead(c), f, o);
     },
-    insertOne<T extends BaseDocument>(c: string, doc: Omit<T, 'id' | 'createdAt' | 'updatedAt'>, o?: SignalOpts): Promise<T> {
-      return raw.insertOne<T>(resolveWrite(c), doc, o);
+    async insertOne<T extends BaseDocument>(c: string, doc: Omit<T, 'id' | 'createdAt' | 'updatedAt'>, o?: SignalOpts): Promise<T> {
+      const resolved = resolveWrite(c);
+      const bytes = await q.checkDocSize(c, resolved, doc);
+      return execTxWrite(
+        c,
+        resolved,
+        1n,
+        bytes,
+        () => raw.insertOne<T>(resolved, doc, o),
+        async (inserted) => {
+          if (q.engine && q.billing && inserted?.id) {
+            await q.engine.applyGaugeObjectWrite({
+              billing: q.billing,
+              resource: 'documentDatabase',
+              metric: 'documentDatabase.stored_bytes',
+              objectKey: `${resolved}\0${inserted.id}`,
+              newSizeCanonical: bytes,
+              tx: raw,
+            });
+          }
+        },
+      );
     },
-    insertMany<T extends BaseDocument>(c: string, docs: Array<Omit<T, 'id' | 'createdAt' | 'updatedAt'>>, o?: SignalOpts): Promise<T[]> {
-      return raw.insertMany<T>(resolveWrite(c), docs, o);
+    async insertMany<T extends BaseDocument>(c: string, docs: Array<Omit<T, 'id' | 'createdAt' | 'updatedAt'>>, o?: SignalOpts): Promise<T[]> {
+      const resolved = resolveWrite(c);
+      const docBytes: bigint[] = [];
+      let bytes = 0n;
+      for (const d of docs) {
+        const b = await q.checkDocSize(c, resolved, d);
+        docBytes.push(b);
+        bytes += b;
+      }
+      if (docs.length === 0) {
+        return raw.insertMany<T>(resolved, docs, o);
+      }
+      return execTxWrite(
+        c,
+        resolved,
+        BigInt(docs.length),
+        bytes,
+        () => raw.insertMany<T>(resolved, docs, o),
+        async (inserted) => {
+          if (q.engine && q.billing) {
+            for (let i = 0; i < inserted.length; i += 1) {
+              const d = inserted[i]!;
+              if (d?.id) {
+                await q.engine.applyGaugeObjectWrite({
+                  billing: q.billing,
+                  resource: 'documentDatabase',
+                  metric: 'documentDatabase.stored_bytes',
+                  objectKey: `${resolved}\0${d.id}`,
+                  newSizeCanonical: docBytes[i] ?? 0n,
+                  tx: raw,
+                });
+              }
+            }
+          }
+        },
+      );
     },
-    updateOne<T extends BaseDocument>(c: string, f: DocumentFilter<T>, u: DocumentUpdate<T>, o?: SignalOpts & { upsert?: boolean }): Promise<T | null> {
-      return raw.updateOne<T>(resolveWrite(c), f, u, o);
+    async updateOne<T extends BaseDocument>(c: string, f: DocumentFilter<T>, u: DocumentUpdate<T>, o?: SignalOpts & { upsert?: boolean }): Promise<T | null> {
+      const resolved = resolveWrite(c);
+      const bytes = await q.checkDocSize(c, resolved, u);
+      return execTxWrite(
+        c,
+        resolved,
+        1n,
+        bytes,
+        () => raw.updateOne<T>(resolved, f, u, o),
+        async (updated) => {
+          if (q.engine && q.billing && updated?.id) {
+            await q.engine.applyGaugeObjectWrite({
+              billing: q.billing,
+              resource: 'documentDatabase',
+              metric: 'documentDatabase.stored_bytes',
+              objectKey: `${resolved}\0${updated.id}`,
+              newSizeCanonical: measureCanonicalJsonBytes(updated),
+              tx: raw,
+            });
+          }
+        },
+      );
     },
-    updateMany<T extends BaseDocument>(c: string, f: DocumentFilter<T>, u: DocumentUpdate<T>, o?: SignalOpts): Promise<number> {
-      return raw.updateMany<T>(resolveWrite(c), f, u, o);
+    async updateMany<T extends BaseDocument>(c: string, f: DocumentFilter<T>, u: DocumentUpdate<T>, o?: SignalOpts): Promise<number> {
+      const resolved = resolveWrite(c);
+      const bytes = await q.checkDocSize(c, resolved, u);
+      return execTxWrite(c, resolved, 1n, bytes, () => raw.updateMany<T>(resolved, f, u, o));
     },
-    updateById<T extends BaseDocument>(c: string, id: string, u: DocumentUpdate<T>, o?: SignalOpts): Promise<T | null> {
-      return raw.updateById<T>(resolveWrite(c), id, u, o);
+    async updateById<T extends BaseDocument>(c: string, id: string, u: DocumentUpdate<T>, o?: SignalOpts): Promise<T | null> {
+      const resolved = resolveWrite(c);
+      const bytes = await q.checkDocSize(c, resolved, u);
+      return execTxWrite(
+        c,
+        resolved,
+        1n,
+        bytes,
+        () => raw.updateById<T>(resolved, id, u, o),
+        async (updated) => {
+          if (q.engine && q.billing && updated?.id) {
+            await q.engine.applyGaugeObjectWrite({
+              billing: q.billing,
+              resource: 'documentDatabase',
+              metric: 'documentDatabase.stored_bytes',
+              objectKey: `${resolved}\0${updated.id}`,
+              newSizeCanonical: measureCanonicalJsonBytes(updated),
+              tx: raw,
+            });
+          }
+        },
+      );
     },
-    deleteMany<T extends BaseDocument>(c: string, f: DocumentFilter<T>, o?: SignalOpts): Promise<number> {
-      return raw.deleteMany<T>(resolveWrite(c), f, o);
+    async deleteMany<T extends BaseDocument>(c: string, f: DocumentFilter<T>, o?: SignalOpts): Promise<number> {
+      const resolved = resolveWrite(c);
+      let idsToCredit: string[] = [];
+      if (q.sameDb && q.activeQuota && !q.isExempt(c, resolved)) {
+        const matched = await raw.find<T>(resolved, f, o);
+        idsToCredit = matched.map((d) => d.id);
+      }
+      const deleted = await raw.deleteMany<T>(resolved, f, o);
+      if (q.sameDb && q.activeQuota && q.engine && q.billing && idsToCredit.length > 0) {
+        for (const id of idsToCredit) {
+          await q.engine.creditGaugeObjectDelete({
+            installationId: q.billing.installationId,
+            tenantId: q.billing.tenantId,
+            projectId: q.billing.projectId,
+            resource: 'documentDatabase',
+            metric: 'documentDatabase.stored_bytes',
+            objectKey: `${resolved}\0${id}`,
+            reason: 'doc_tx_delete_many',
+            tx: raw,
+          });
+        }
+      }
+      return deleted;
     },
-    deleteById(c: string, id: string, o?: SignalOpts): Promise<boolean> {
-      return raw.deleteById(resolveWrite(c), id, o);
+    async deleteById(c: string, id: string, o?: SignalOpts): Promise<boolean> {
+      const resolved = resolveWrite(c);
+      const deleted = await raw.deleteById(resolved, id, o);
+      if (deleted && q.sameDb && q.activeQuota && q.engine && q.billing && !q.isExempt(c, resolved)) {
+        await q.engine.creditGaugeObjectDelete({
+          installationId: q.billing.installationId,
+          tenantId: q.billing.tenantId,
+          projectId: q.billing.projectId,
+          resource: 'documentDatabase',
+          metric: 'documentDatabase.stored_bytes',
+          objectKey: `${resolved}\0${id}`,
+          reason: 'doc_tx_delete_by_id',
+          tx: raw,
+        });
+      }
+      return deleted;
     },
   };
 }
@@ -325,6 +1115,7 @@ export function wrapKVStore(
   pluginId: string,
   permissions: PermissionSpec,
   scope?: ExecutionScope,
+  quotaOptions?: DatabaseQuotaOptions,
 ): IKVStore {
   const kvPerm = permissions.platform?.database?.kvStore;
   if (!kvPerm) {
@@ -337,12 +1128,65 @@ export function wrapKVStore(
     if (!k || typeof k !== 'string') {
       throw permissionDenied(pluginId, 'platform.database.kvStore', 'KV key must be a non-empty string');
     }
-    if (k.startsWith('auth:') || k.startsWith('sys:')) {
+    if (isExemptKVKey(k)) {
       throw permissionDenied(pluginId, 'platform.database.kvStore', `KV key '${k}' uses a reserved prefix`);
     }
   };
   const prefix = (k: string): string => { validateKey(k); return ns + k; };
   const strip = (k: string): string => k.slice(ns.length);
+
+  const billing = quotaOptions?.billing;
+  const engine = quotaOptions?.quotaEngine;
+  const maxValueBytes = quotaOptions?.maxValueBytes ?? DEFAULT_KV_MAX_VALUE_BYTES;
+  const writeOpsPerMin = quotaOptions?.writeOpsPerMin;
+  const activeQuota = Boolean(engine && billing && billing.fundingClass !== 'platform_system');
+
+  const checkValueSize = async (rawKey: string, physical: string, value: unknown): Promise<bigint> => {
+    const bytes = measureCanonicalJsonBytes(value);
+    if (!isExemptKVKey(rawKey) && !isExemptKVKey(physical)) {
+      if (engine && billing) {
+        await engine.enforceMatchingPerCallLimits({
+          billing,
+          resource: 'kvStore',
+          metric: 'kvStore.max_value_bytes',
+          value: bytes,
+          explicitLimit: maxValueBytes,
+          recoveryActions: ['reduce_payload_size', 'request_limit_increase'],
+        });
+      } else {
+        enforceByteLimit({
+          resource: 'kvStore',
+          metric: 'kvStore.max_value_bytes',
+          bytes,
+          limit: maxValueBytes,
+          billing,
+        });
+      }
+    }
+    return bytes;
+  };
+
+  const runKvOps = async <T>(opsCount: bigint, execute: () => Promise<T>): Promise<T> => {
+    if (!activeQuota || !engine || !billing || opsCount <= 0n) {
+      return execute();
+    }
+    await engine.enforceMatchingBurstLimits({
+      billing,
+      resource: 'kvStore',
+      metric: 'kvStore.write_ops_per_min',
+      cost: Number(opsCount),
+      explicitLimit: writeOpsPerMin,
+    });
+    const opsRes = await runWithQuotaReservation({
+      engine,
+      billing,
+      resource: 'kvStore',
+      metric: 'kvStore.write_ops',
+      requestedHoldFemto: opsCount,
+      execute,
+    });
+    return opsRes.result;
+  };
 
   // Async wrappers convert sync `validateKey` throws into rejected promises,
   // matching the IKVStore contract (callers `await` every operation).
@@ -350,20 +1194,219 @@ export function wrapKVStore(
     get: async <T = unknown>(k: string, o?: SignalOpts) => raw.get<T>(prefix(k), o),
     getMany: async <T = unknown>(keys: string[], o?: SignalOpts) =>
       raw.getMany<T>(keys.map(prefix), o),
-    set: async <T = unknown>(k: string, v: T, o?: SetOpts) => raw.set<T>(prefix(k), v, o),
-    setMany: async <T = unknown>(entries: Array<{ key: string; value: T; ttlMs?: number }>, o?: SignalOpts) =>
-      raw.setMany<T>(entries.map((e) => ({ ...e, key: prefix(e.key) })), o),
-    setIfNotExists: async <T = unknown>(k: string, v: T, o?: { ttlMs?: number } & SignalOpts) =>
-      raw.setIfNotExists<T>(prefix(k), v, o),
-    delete: async (k: string, o?: SignalOpts) => raw.delete(prefix(k), o),
+    set: async <T = unknown>(k: string, v: T, o?: SetOpts) => {
+      const physical = prefix(k);
+      const newBytes = await checkValueSize(k, physical, v);
+      if (!activeQuota || !engine || !billing || isExemptKVKey(k) || isExemptKVKey(physical)) {
+        return raw.set<T>(physical, v, o);
+      }
+      await checkKvHardCapabilities(raw, engine, billing);
+      const prev = await raw.get(physical, o);
+      const prevBytes = prev !== null && prev !== undefined ? measureCanonicalJsonBytes(prev) : 0n;
+      const gaugeRes = await engine.applyGaugeObjectWrite({
+        billing,
+        resource: 'kvStore',
+        metric: 'kvStore.stored_bytes',
+        objectKey: physical,
+        newSizeCanonical: newBytes,
+      });
+      try {
+        const applied = await runKvOps(1n, () => raw.set<T>(physical, v, o));
+        if (!applied && gaugeRes.deltaCanonical !== 0n) {
+          await engine.applyGaugeObjectWrite({
+            billing,
+            resource: 'kvStore',
+            metric: 'kvStore.stored_bytes',
+            objectKey: physical,
+            newSizeCanonical: prevBytes,
+          }).catch(() => {});
+        }
+        return applied;
+      } catch (err) {
+        if (gaugeRes.deltaCanonical !== 0n) {
+          await engine.applyGaugeObjectWrite({
+            billing,
+            resource: 'kvStore',
+            metric: 'kvStore.stored_bytes',
+            objectKey: physical,
+            newSizeCanonical: prevBytes,
+          }).catch(() => {});
+        }
+        throw err;
+      }
+    },
+    setMany: async <T = unknown>(entries: Array<{ key: string; value: T; ttlMs?: number }>, o?: SignalOpts) => {
+      const prefixedEntries = await Promise.all(
+        entries.map(async (e) => {
+          const physical = prefix(e.key);
+          const bytes = await checkValueSize(e.key, physical, e.value);
+          return { ...e, physical, bytes };
+        }),
+      );
+      if (prefixedEntries.length === 0) {
+        return raw.setMany<T>([], o);
+      }
+      if (!activeQuota || !engine || !billing) {
+        return raw.setMany<T>(
+          prefixedEntries.map(({ key: _k, physical, value, ttlMs }) => ({
+            key: physical,
+            value,
+            ...(ttlMs !== undefined ? { ttlMs } : {}),
+          })),
+          o,
+        );
+      }
+      await checkKvHardCapabilities(raw, engine, billing);
+      const prevValues = await raw.getMany(prefixedEntries.map((e) => e.physical), o);
+      const appliedRollback: Array<{ physical: string; prevBytes: bigint }> = [];
+      try {
+        for (let i = 0; i < prefixedEntries.length; i += 1) {
+          const e = prefixedEntries[i]!;
+          const prev = prevValues[i];
+          const prevBytes = prev !== null && prev !== undefined ? measureCanonicalJsonBytes(prev) : 0n;
+          const res = await engine.applyGaugeObjectWrite({
+            billing,
+            resource: 'kvStore',
+            metric: 'kvStore.stored_bytes',
+            objectKey: e.physical,
+            newSizeCanonical: e.bytes,
+          });
+          if (res.deltaCanonical !== 0n) {
+            appliedRollback.push({ physical: e.physical, prevBytes });
+          }
+        }
+        await runKvOps(BigInt(prefixedEntries.length), () =>
+          raw.setMany<T>(
+            prefixedEntries.map(({ physical, value, ttlMs }) => ({
+              key: physical,
+              value,
+              ...(ttlMs !== undefined ? { ttlMs } : {}),
+            })),
+            o,
+          ),
+        );
+      } catch (err) {
+        for (const item of appliedRollback) {
+          await engine.applyGaugeObjectWrite({
+            billing,
+            resource: 'kvStore',
+            metric: 'kvStore.stored_bytes',
+            objectKey: item.physical,
+            newSizeCanonical: item.prevBytes,
+          }).catch(() => {});
+        }
+        throw err;
+      }
+    },
+    setIfNotExists: async <T = unknown>(k: string, v: T, o?: { ttlMs?: number } & SignalOpts) => {
+      const physical = prefix(k);
+      const newBytes = await checkValueSize(k, physical, v);
+      if (!activeQuota || !engine || !billing || isExemptKVKey(k) || isExemptKVKey(physical)) {
+        return raw.setIfNotExists<T>(physical, v, o);
+      }
+      await checkKvHardCapabilities(raw, engine, billing);
+      const existing = await raw.exists(physical, o);
+      if (existing) {
+        // Failed setIfNotExists still counts +1 write_op and 0 gauge!
+        return runKvOps(1n, () => raw.setIfNotExists<T>(physical, v, o));
+      }
+      const gaugeRes = await engine.applyGaugeObjectWrite({
+        billing,
+        resource: 'kvStore',
+        metric: 'kvStore.stored_bytes',
+        objectKey: physical,
+        newSizeCanonical: newBytes,
+      });
+      try {
+        const created = await runKvOps(1n, () => raw.setIfNotExists<T>(physical, v, o));
+        if (!created && gaugeRes.deltaCanonical > 0n) {
+          await engine.creditGaugeObjectDelete({
+            installationId: billing.installationId,
+            tenantId: billing.tenantId,
+            projectId: billing.projectId,
+            resource: 'kvStore',
+            metric: 'kvStore.stored_bytes',
+            objectKey: physical,
+            reason: 'kv_set_if_not_exists_raced',
+          }).catch(() => {});
+        }
+        return created;
+      } catch (err) {
+        if (gaugeRes.deltaCanonical > 0n) {
+          await engine.creditGaugeObjectDelete({
+            installationId: billing.installationId,
+            tenantId: billing.tenantId,
+            projectId: billing.projectId,
+            resource: 'kvStore',
+            metric: 'kvStore.stored_bytes',
+            objectKey: physical,
+            reason: 'kv_set_if_not_exists_rollback',
+          }).catch(() => {});
+        }
+        throw err;
+      }
+    },
+    delete: async (k: string, o?: SignalOpts) => {
+      const physical = prefix(k);
+      // NEVER block delete on kvStore!
+      const deleted = await raw.delete(physical, o);
+      if (deleted && activeQuota && engine && billing && !isExemptKVKey(k) && !isExemptKVKey(physical)) {
+        await engine.creditGaugeObjectDelete({
+          installationId: billing.installationId,
+          tenantId: billing.tenantId,
+          projectId: billing.projectId,
+          resource: 'kvStore',
+          metric: 'kvStore.stored_bytes',
+          objectKey: physical,
+          reason: 'kv_delete',
+        });
+      }
+      return deleted;
+    },
     exists: async (k: string, o?: SignalOpts) => raw.exists(prefix(k), o),
-    cas: async <T = unknown>(k: string, expected: T, next: T, o?: { ttlMs?: number } & SignalOpts) =>
-      raw.cas<T>(prefix(k), expected, next, o),
-    incr: async (k: string, delta?: number, o?: { ttlMs?: number } & SignalOpts) =>
-      raw.incr(prefix(k), delta, o),
+    cas: async <T = unknown>(k: string, expected: T, next: T, o?: { ttlMs?: number } & SignalOpts) => {
+      const physical = prefix(k);
+      const nextBytes = await checkValueSize(k, physical, next);
+      if (!activeQuota || !engine || !billing || isExemptKVKey(k) || isExemptKVKey(physical)) {
+        return raw.cas<T>(physical, expected, next, o);
+      }
+      await checkKvHardCapabilities(raw, engine, billing);
+      // write_ops ALWAYS counts +1 even when CAS fails!
+      const swapped = await runKvOps(1n, () => raw.cas<T>(physical, expected, next, o));
+      if (swapped) {
+        await engine.applyGaugeObjectWrite({
+          billing,
+          resource: 'kvStore',
+          metric: 'kvStore.stored_bytes',
+          objectKey: physical,
+          newSizeCanonical: nextBytes,
+        });
+      }
+      return swapped;
+    },
+    incr: async (k: string, delta?: number, o?: { ttlMs?: number } & SignalOpts) => {
+      const physical = prefix(k);
+      if (!activeQuota || !engine || !billing || isExemptKVKey(k) || isExemptKVKey(physical)) {
+        return raw.incr(physical, delta, o);
+      }
+      await checkKvHardCapabilities(raw, engine, billing);
+      return runKvOps(1n, () => raw.incr(physical, delta, o));
+    },
     ttl: async (k: string) => raw.ttl(prefix(k)),
-    expire: async (k: string, ms: number) => raw.expire(prefix(k), ms),
-    persist: async (k: string) => raw.persist(prefix(k)),
+    expire: async (k: string, ms: number) => {
+      const physical = prefix(k);
+      if (!activeQuota || !engine || !billing || isExemptKVKey(k) || isExemptKVKey(physical)) {
+        return raw.expire(physical, ms);
+      }
+      return runKvOps(1n, () => raw.expire(physical, ms));
+    },
+    persist: async (k: string) => {
+      const physical = prefix(k);
+      if (!activeQuota || !engine || !billing || isExemptKVKey(k) || isExemptKVKey(physical)) {
+        return raw.persist(physical);
+      }
+      return runKvOps(1n, () => raw.persist(physical));
+    },
     scan: async function* (prefixArg?: string, o?: { batchSize?: number } & SignalOpts) {
       const scanPrefix = prefixArg === undefined ? ns : ns + prefixArg;
       for await (const { key, value } of raw.scan(scanPrefix, o)) {

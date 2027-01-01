@@ -1176,6 +1176,67 @@ export class SessionManager {
   }
 
   /**
+   * Persist terminal run outcome metadata (stopReasonCode, errorEnvelope, resumable)
+   * onto the assistant turn for a given runId so sessions paused by quota exhaustion
+   * can be resumed cleanly after a boost.
+   */
+  async attachRunOutcomeToTurn(
+    sessionId: string,
+    runId: string,
+    outcome: {
+      stopReasonCode?: string;
+      errorEnvelope?: import('@kb-labs/sdk').ErrorEnvelope;
+      resumable?: boolean;
+    },
+  ): Promise<void> {
+    const key = this.stateKey(sessionId);
+    const prev = this.writeQueues.get(key) ?? Promise.resolve();
+    const next = prev.then(() => this._attachRunOutcomeToTurn(sessionId, runId, outcome));
+    this.writeQueues.set(key, next.catch(() => {}));
+    return next;
+  }
+
+  private async _attachRunOutcomeToTurn(
+    sessionId: string,
+    runId: string,
+    outcome: {
+      stopReasonCode?: string;
+      errorEnvelope?: import('@kb-labs/sdk').ErrorEnvelope;
+      resumable?: boolean;
+    },
+  ): Promise<void> {
+    const turnsPath = this.getTurnsPath(sessionId);
+
+    let turns: Turn[] = [];
+    try {
+      const content = await fs.readFile(turnsPath, 'utf-8');
+      turns = JSON.parse(content);
+    } catch {
+      return;
+    }
+
+    const turnIndex = turns.findIndex(
+      (t) => t.type === 'assistant' && t.metadata?.runId === runId,
+    );
+    if (turnIndex < 0) {
+      return;
+    }
+
+    const turn = turns[turnIndex]!;
+    if (outcome.stopReasonCode !== undefined) {
+      turn.metadata.stopReasonCode = outcome.stopReasonCode;
+    }
+    if (outcome.errorEnvelope !== undefined) {
+      turn.metadata.errorEnvelope = outcome.errorEnvelope;
+    }
+    if (outcome.resumable !== undefined) {
+      turn.metadata.resumable = outcome.resumable;
+    }
+    await publishTurns(turnsPath, turns);
+    await this.persistTurnToDb(sessionId, turn);
+  }
+
+  /**
    * Update fileChanges metadata on a turn (e.g. after approve/rollback).
    * Patches individual change entries by changeId.
    */

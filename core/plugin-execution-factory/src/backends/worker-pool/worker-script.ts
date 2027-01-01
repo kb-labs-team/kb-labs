@@ -14,6 +14,7 @@ import type {
   ExecuteMessage,
   MiddlewaresInitMessage,
   ResultMessage,
+  BackgroundCompleteMessage,
   ErrorMessage,
   LogWorkerMessage,
   HealthOkMessage,
@@ -167,6 +168,49 @@ function createStdoutUI(currentRequestId?: string): UIFacade {
   });
 }
 
+function createExecutionScopedTransport(
+  base: ITransport,
+  executionToken: string,
+): ITransport & { revoke: () => void } {
+  let revoked = false;
+  return {
+    send(call, signal) {
+      if (revoked) {
+        return Promise.reject(new Error('Unauthorized IPC call: execution session has ended'));
+      }
+      return base.send(
+        {
+          ...call,
+          context: { ...call.context, authToken: executionToken },
+        },
+        signal,
+      );
+    },
+    sendMessage(msg) {
+      if (revoked) {
+        return;
+      }
+      if (typeof msg !== 'object' || msg === null) {
+        base.sendMessage(msg);
+        return;
+      }
+      const existingContext = 'context' in msg && typeof (msg as { context?: unknown }).context === 'object' && (msg as { context?: unknown }).context !== null
+        ? (msg as { context: Record<string, unknown> }).context
+        : undefined;
+      base.sendMessage({
+        ...msg,
+        context: { ...existingContext, authToken: executionToken },
+      });
+    },
+    close: () => Promise.resolve(),
+    isClosed: () => revoked || base.isClosed(),
+    onPushMessage: (handler) => base.onPushMessage(handler),
+    revoke() {
+      revoked = true;
+    },
+  };
+}
+
 /**
  * Handle execute message.
  */
@@ -177,10 +221,13 @@ async function handleExecute(message: ExecuteMessage): Promise<void> {
     : [];
   const startMs = Date.now();
   const hasExecutionToken = typeof message.executionToken === 'string' && message.executionToken.length > 0;
-  const socketTransport = hasExecutionToken && transport instanceof UnixSocketTransport ? transport : undefined;
-  if (socketTransport) {
-    socketTransport.setAuthToken(message.executionToken);
-  }
+  const scopedTransport = hasExecutionToken && transport instanceof UnixSocketTransport
+    ? createExecutionScopedTransport(transport, message.executionToken!)
+    : undefined;
+  const executionProxyPlatform = scopedTransport
+    ? createProxyPlatform({ transport: scopedTransport })
+    : rawProxyPlatform;
+  let backgroundHandedOff = false;
   try {
     // Dynamic import to avoid loading at startup
     const { runInProcess, createStreamingUI } = await import('@kb-labs/plugin-runtime');
@@ -214,15 +261,16 @@ async function handleExecute(message: ExecuteMessage): Promise<void> {
 
     // Pre-initialize EmbeddingsProxy dimensions via IPC (cached after first call).
     // Required before any handler accesses platform.embeddings.dimensions synchronously.
-    const embProxy = rawProxyPlatform.embeddings as unknown as { getDimensions?: () => Promise<number> };
+    const embProxy = executionProxyPlatform.embeddings as unknown as { getDimensions?: () => Promise<number> };
     if (typeof embProxy.getDimensions === 'function') {
       await embProxy.getDimensions().catch(() => {});
     }
 
-    // Platform proxy: rawProxyPlatform forwards adapter calls to parent via IPC.
+    // Platform proxy: executionProxyPlatform forwards adapter calls to parent via IPC
+    // using a per-execution authToken so concurrent background work never clobbers tokens.
     // Governance (permissions + adapter middlewares) is applied inside runInProcess()
     // via applyPluginGovernance — do NOT pre-govern here to avoid double-wrapping.
-    const platform = rawProxyPlatform as PlatformServices;
+    const platform = executionProxyPlatform as PlatformServices;
 
     // cwd = workspace root, not plugin dir
     const cwd = request.workspace?.cwd ?? process.cwd();
@@ -319,6 +367,7 @@ async function handleExecute(message: ExecuteMessage): Promise<void> {
       })));
 
     const elapsedMs = Date.now() - startMs;
+    const hasBackgroundWork = Boolean(result.backgroundCompletion);
 
     const resultMessage: ResultMessage = {
       type: 'result',
@@ -333,13 +382,28 @@ async function handleExecute(message: ExecuteMessage): Promise<void> {
           executionMeta: result.executionMeta,
         },
       },
+      ...(hasBackgroundWork ? { hasBackgroundWork: true } : {}),
     };
+
+    if (result.backgroundCompletion) {
+      backgroundHandedOff = true;
+      void result.backgroundCompletion.finally(() => {
+        scopedTransport?.revoke();
+        try {
+          process.send?.({ type: 'backgroundComplete', requestId } satisfies BackgroundCompleteMessage);
+        } catch {
+          // Parent IPC channel already closed during shutdown.
+        }
+      });
+    }
 
     process.send!(resultMessage);
   } catch (error) {
     sendError(requestId, normalizeExecutionFailure(error, request).error, sensitiveValues);
   } finally {
-    socketTransport?.setAuthToken(undefined);
+    if (!backgroundHandedOff) {
+      scopedTransport?.revoke();
+    }
     setJsonMode(false);
   }
 }

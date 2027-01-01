@@ -13,6 +13,7 @@ import {
   mcpGroup,
   workspaceGroup,
   marketplaceGroup,
+  quotasGroup,
   scaffoldGroup,
 } from "../commands/system/groups";
 import { workflowGroup } from "../commands/system/workflow";
@@ -156,6 +157,7 @@ export function registerBuiltinSystemCommands(): void {
   registry.registerGroup(mcpGroup);
   registry.registerGroup(workspaceGroup);
   registry.registerGroup(marketplaceGroup);
+  registry.registerGroup(quotasGroup);
   registry.registerGroup(scaffoldGroup);
   registry.registerGroup(workflowGroup);
   registry.registerGroup(activityGroup);

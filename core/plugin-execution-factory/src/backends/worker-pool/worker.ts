@@ -14,6 +14,7 @@ import type {
   WorkerMessage,
   ExecuteMessage,
   ResultMessage,
+  BackgroundCompleteMessage,
   ErrorMessage,
   LogWorkerMessage,
   ReadyMessage,
@@ -116,6 +117,13 @@ export class Worker extends EventEmitter<WorkerEvents> {
     logRedactors: Record<'stdout' | 'stderr', ReturnType<typeof createSensitiveTextStream>>;
     logLineNo: number;
     flushLogs: () => void;
+    deferRelease?: () => void;
+  }>();
+
+  // Background execution session tokens kept alive until backgroundComplete or TTL
+  private activeBackgroundExecutions = new Map<string, {
+    release: () => void;
+    timer: ReturnType<typeof setTimeout>;
   }>();
 
   // Health check tracking
@@ -341,10 +349,16 @@ export class Worker extends EventEmitter<WorkerEvents> {
     return new Promise<ExecutionResult>((resolve, reject) => {
       let executionToken: string | undefined;
       let sessionReleased = false;
+      let backgroundDeferred = false;
       const releaseExecution = () => {
         if (sessionReleased || !executionToken) { return; }
         sessionReleased = true;
         this.options.platformTransport?.endExecution?.(executionToken);
+      };
+      const deferRelease = () => {
+        if (sessionReleased || !executionToken) { return; }
+        backgroundDeferred = true;
+        this.deferBackgroundExecution(executionId, releaseExecution, Math.max(timeoutMs, 30 * 60_000));
       };
       try {
         executionToken = this.options.platformTransport?.beginExecution?.(request.descriptor);
@@ -437,7 +451,9 @@ export class Worker extends EventEmitter<WorkerEvents> {
           const pending = this.pendingRequests.get(executionId);
           if (pending?.abortHandler) { signal?.removeEventListener('abort', pending.abortHandler); }
           this.pendingRequests.delete(executionId);
-          releaseExecution();
+          if (!backgroundDeferred) {
+            releaseExecution();
+          }
           this._state = 'idle';
           this._info.currentExecutionId = undefined;
           this._info.requestCount++;
@@ -449,7 +465,9 @@ export class Worker extends EventEmitter<WorkerEvents> {
           const pending = this.pendingRequests.get(executionId);
           if (pending?.abortHandler) { signal?.removeEventListener('abort', pending.abortHandler); }
           this.pendingRequests.delete(executionId);
-          releaseExecution();
+          if (!backgroundDeferred) {
+            releaseExecution();
+          }
           this._state = 'idle';
           this._info.currentExecutionId = undefined;
           reject(error);
@@ -466,6 +484,7 @@ export class Worker extends EventEmitter<WorkerEvents> {
         logRedactors,
         logLineNo: 0,
         flushLogs,
+        deferRelease,
         ...(signal ? { abortHandler: () => {
           const pending = this.pendingRequests.get(executionId);
           pending?.reject(new AbortError('Execution aborted'));
@@ -643,11 +662,38 @@ export class Worker extends EventEmitter<WorkerEvents> {
       pending.reject(new WorkerCrashedError(this.id));
     }
     this.pendingRequests.clear();
+    this.releaseAllBackgroundExecutions();
 
     // Keep the worker unavailable until ChildProcess emits exit. The lifecycle
     // manager removes it and restores min capacity from that event.
     this._state = 'stopped';
     this._info.healthy = false;
+  }
+
+  private deferBackgroundExecution(requestId: string, release: () => void, ttlMs: number): void {
+    const existing = this.activeBackgroundExecutions.get(requestId);
+    if (existing) {
+      clearTimeout(existing.timer);
+    }
+    const timer = setTimeout(() => {
+      this.completeBackgroundExecution(requestId);
+    }, ttlMs);
+    timer.unref?.();
+    this.activeBackgroundExecutions.set(requestId, { release, timer });
+  }
+
+  private completeBackgroundExecution(requestId: string): void {
+    const entry = this.activeBackgroundExecutions.get(requestId);
+    if (!entry) { return; }
+    clearTimeout(entry.timer);
+    this.activeBackgroundExecutions.delete(requestId);
+    entry.release();
+  }
+
+  private releaseAllBackgroundExecutions(): void {
+    for (const [requestId] of this.activeBackgroundExecutions) {
+      this.completeBackgroundExecution(requestId);
+    }
   }
 
   private stopTransportServer(): void {
@@ -659,6 +705,10 @@ export class Worker extends EventEmitter<WorkerEvents> {
    * Check if worker should be recycled.
    */
   shouldRecycle(maxRequests: number, maxUptimeMs: number): boolean {
+    if (this.activeBackgroundExecutions.size > 0) {
+      return false;
+    }
+
     if (this._info.requestCount >= maxRequests) {
       return true;
     }
@@ -689,8 +739,17 @@ export class Worker extends EventEmitter<WorkerEvents> {
         const msg = message as ResultMessage;
         const pending = this.pendingRequests.get(msg.requestId);
         if (pending) {
+          if (msg.hasBackgroundWork) {
+            pending.deferRelease?.();
+          }
           pending.resolve(msg.result);
         }
+        break;
+      }
+
+      case 'backgroundComplete': {
+        const msg = message as BackgroundCompleteMessage;
+        this.completeBackgroundExecution(msg.requestId);
         break;
       }
 
@@ -810,6 +869,7 @@ export class Worker extends EventEmitter<WorkerEvents> {
       pending.reject(new WorkerCrashedError(this.id, code ?? undefined, signal ?? undefined));
     }
     this.pendingRequests.clear();
+    this.releaseAllBackgroundExecutions();
 
     if (wasRunning) {
       this.emit('exit', this, code, signal);

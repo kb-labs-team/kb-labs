@@ -3,7 +3,7 @@
     "cli/commands/src/commands/system",
     "services/workflow/contracts/src/service-commands.ts"
   ],
-  "totalCommands": 89,
+  "totalCommands": 99,
   "groups": [
     {
       "group": "auth",
@@ -1524,6 +1524,379 @@
           ],
           "examples": [],
           "source": "cli/commands/src/commands/system/project/show.ts"
+        }
+      ]
+    },
+    {
+      "group": "quotas",
+      "commands": [
+        {
+          "name": "quotas apply",
+          "description": "Preview or apply a quota preset",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Preview preset changes without applying"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [
+            "kb quotas preset apply balanced-team --dry-run",
+            "kb quotas preset apply balanced-team",
+            "kb quotas preset apply strict-sandbox --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/preset.ts"
+        },
+        {
+          "name": "quotas boost",
+          "description": "Grant a temporary boost for the current window",
+          "flags": [
+            {
+              "name": "amount",
+              "type": "string",
+              "description": "Absolute boost amount ($10, 5GiB, 50k, or canonical integer)"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "percent",
+              "type": "string",
+              "description": "Percentage boost for the current window (e.g. 25)"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Project ID (routes to /api/v1/projects/:projectId/quotas)"
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "description": "Audit reason for granting the boost"
+            }
+          ],
+          "examples": [
+            "kb quotas boost pol-123 --percent 25 --reason \"release burst\"",
+            "kb quotas boost pol-123 --amount \"$10\" --reason \"incident recovery\"",
+            "kb quotas boost pol-123 --percent 25 --project proj-alpha --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/boost.ts"
+        },
+        {
+          "name": "quotas explain",
+          "description": "Explain effective pricing resolution for a model and provider",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "model",
+              "type": "string",
+              "description": "Concrete model identifier"
+            },
+            {
+              "name": "provider",
+              "type": "string",
+              "description": "Provider key (default: *)"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "description": "Resource: llm or embeddings"
+            }
+          ],
+          "examples": [
+            "kb quotas pricing explain --resource llm --provider openai --model gpt-4o-mini",
+            "kb quotas pricing explain --resource embeddings --model text-embedding-3-small --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/pricing.ts"
+        },
+        {
+          "name": "quotas list",
+          "description": "List configured quota policies",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "List policies for this project ID"
+            },
+            {
+              "name": "scope",
+              "type": "string",
+              "description": "Filter policies by scope type"
+            }
+          ],
+          "examples": [
+            "kb quotas list",
+            "kb quotas list --scope tenant",
+            "kb quotas list --project proj-alpha --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/list.ts"
+        },
+        {
+          "name": "quotas reconcile",
+          "description": "Reconcile quota balances against durable receipts and live gauges",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Project ID (routes to /api/v1/projects/:projectId/quotas/reconcile)"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "description": "Limit reconciliation to a specific adapter resource"
+            },
+            {
+              "name": "scope",
+              "type": "string",
+              "description": "Limit reconciliation to a scope type"
+            }
+          ],
+          "examples": [
+            "kb quotas reconcile",
+            "kb quotas reconcile --scope project --project proj-alpha --resource storage",
+            "kb quotas reconcile --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/reconcile.ts"
+        },
+        {
+          "name": "quotas reset",
+          "description": "Reset or delete pricing override(s)",
+          "flags": [
+            {
+              "name": "all",
+              "type": "boolean",
+              "description": "Reset all operator pricing overrides atomically"
+            },
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Preview reset impact without applying"
+            },
+            {
+              "name": "expected-revision",
+              "type": "string",
+              "description": "Optimistic concurrency catalog revision"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "mode",
+              "type": "string",
+              "description": "remove_override | restore_builtin | delete"
+            },
+            {
+              "name": "model",
+              "type": "string",
+              "description": "Exact model identifier"
+            },
+            {
+              "name": "pattern",
+              "type": "string",
+              "description": "Prefix pattern"
+            },
+            {
+              "name": "provider",
+              "type": "string",
+              "description": "Provider key (default: *)"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "description": "Resource: llm or embeddings"
+            },
+            {
+              "name": "yes",
+              "type": "boolean",
+              "description": "Confirm --all non-interactively"
+            }
+          ],
+          "examples": [
+            "kb quotas pricing reset --resource llm --provider openai --model gpt-4o-mini",
+            "kb quotas pricing reset --resource llm --model gpt-4o --mode restore_builtin",
+            "kb quotas pricing reset --all --dry-run",
+            "kb quotas pricing reset --all --yes"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/pricing.ts"
+        },
+        {
+          "name": "quotas reset-window",
+          "description": "Reset the active accounting window for a quota policy",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Project ID (routes to /api/v1/projects/:projectId/quotas)"
+            }
+          ],
+          "examples": [
+            "kb quotas reset-window pol-123",
+            "kb quotas reset-window pol-123 --project proj-alpha --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/reset-window.ts"
+        },
+        {
+          "name": "quotas set",
+          "description": "Set or override a model or embedding tariff (USD per 1M tokens)",
+          "flags": [
+            {
+              "name": "cache-write-1h",
+              "type": "string",
+              "description": "1h cache write rate (USD per 1M)"
+            },
+            {
+              "name": "cache-write-5m",
+              "type": "string",
+              "description": "5m cache write rate (USD per 1M)"
+            },
+            {
+              "name": "cached-input",
+              "type": "string",
+              "description": "Cached input read rate (USD per 1M)"
+            },
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Preview impact without saving"
+            },
+            {
+              "name": "expected-revision",
+              "type": "string",
+              "description": "Optimistic concurrency catalog revision"
+            },
+            {
+              "name": "free",
+              "type": "boolean",
+              "description": "Mark explicitly free ($0 monetary charge; token/RPM limits still apply)"
+            },
+            {
+              "name": "input",
+              "type": "string",
+              "description": "Input token rate (USD per 1M)"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "model",
+              "type": "string",
+              "description": "Exact model identifier (mutually exclusive with --pattern)"
+            },
+            {
+              "name": "note",
+              "type": "string",
+              "description": "Optional operator note"
+            },
+            {
+              "name": "output",
+              "type": "string",
+              "description": "Output token rate (USD per 1M, required for paid LLM)"
+            },
+            {
+              "name": "pattern",
+              "type": "string",
+              "description": "Literal prefix pattern ending in * (mutually exclusive with --model)"
+            },
+            {
+              "name": "provider",
+              "type": "string",
+              "description": "Provider key (default: *)"
+            },
+            {
+              "name": "reasoning-output",
+              "type": "string",
+              "description": "Reasoning output rate (USD per 1M)"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "description": "Resource: llm or embeddings"
+            },
+            {
+              "name": "yes",
+              "type": "boolean",
+              "description": "Confirm broad free prefix rules non-interactively"
+            }
+          ],
+          "examples": [
+            "kb quotas pricing set --resource llm --provider openai --model gpt-4o-mini --input 0.15 --output 0.60",
+            "kb quotas pricing set --resource llm --provider ollama --pattern \"ollama/*\" --free --yes",
+            "kb quotas pricing set --resource embeddings --model custom-embed-v1 --input 0.05"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/pricing.ts"
+        },
+        {
+          "name": "quotas status",
+          "description": "Show current quota usage and available headroom",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Optional project ID to include project-scoped quota status"
+            }
+          ],
+          "examples": [
+            "kb quotas status",
+            "kb quotas status --project proj-alpha",
+            "kb quotas status --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/status.ts"
+        },
+        {
+          "name": "quotas unset",
+          "description": "Remove a quota policy",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Project ID (routes to /api/v1/projects/:projectId/quotas)"
+            }
+          ],
+          "examples": [
+            "kb quotas unset pol-123",
+            "kb quotas unset pol-123 --project proj-alpha --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/unset.ts"
         }
       ]
     },

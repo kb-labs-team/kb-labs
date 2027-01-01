@@ -7,24 +7,50 @@ import { withUxErrorResponses } from './route-schema.js';
  *
  * Flow: Host → WS adapter:call → Gateway → HTTP POST here → platform.adapter.method()
  *
- * Security:
- * - Auth: x-internal-secret (server-to-server, same as /internal/dispatch)
+ * Security (ADR-0051 + ADR-0076 Rev 10):
+ * - Auth: x-internal-secret (server-to-server, constant-time comparison)
+ * - Authoritative server-side `BillingContext` resolved strictly via
+ *   `resolveExecutionBillingContext(executionRequestId)` — wire-supplied
+ *   `context.userId` / `context.namespaceId` are NEVER trusted for billing.
+ *   In secured mode, missing `executionRequestId`, missing/null lookup, or
+ *   mismatched `hostId` fails closed with `403 KB_AUTH_FORBIDDEN` and 0 calls.
  * - Adapter allowlist enforced (AdapterNameSchema)
  * - Method allowlist per adapter (AdapterRegistry)
- * - Zod validation on input/output
- * - Audit logging on every call
+ * - Governed adapters (`llm`, `embeddings`, `vectorStore`, `storage`) routed
+ *   through `QuotaGovernanceEngine` when configured/available.
+ * - Legacy KV `$50/day` / `500k tokens` budget guard and `inMemoryBudgetCounters`
+ *   are retired.
  *
  * @see ADR-0051: Bidirectional Gateway Protocol
+ * @see ADR-0076: Hierarchical Adapter Quotas, Budgets, and Metering
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { platform } from '@kb-labs/core-runtime';
-import { createErrorEnvelope } from '@kb-labs/core-platform';
+import {
+  ErrorEnvelopeError,
+  QuotaGovernanceEngine,
+  computeHardInputCeilingFemto,
+  getCatalogEntry,
+  isErrorCode,
+  isQuotaExceededError,
+  parseExactDecimalToFemtoUsd,
+  resolveEmbeddingFemtoRate,
+  resolveLlmFemtoRates,
+  type BillingContext,
+  type QuotaMetric,
+  type QuotaResource,
+  type UsagePricingConfig,
+} from '@kb-labs/core-platform';
+import type { IDocumentDatabase, IKVStore } from '@kb-labs/core-platform/adapters';
+import { isConfirmedZeroLiabilityError } from '@kb-labs/core-retry';
 import { AdapterNameSchema, type AdapterName } from '@kb-labs/gateway-contracts';
+import { getPlatformQuotaMetadata } from '@kb-labs/plugin-runtime';
 import { sendAuthError } from '@kb-labs/shared-http';
 import { restDomainOperationMetrics } from '../middleware/metrics.js';
+import { isSecuredRestMode } from './operator-authorization.js';
 
 class AdapterScopeError extends Error {
   constructor(message: string) {
@@ -33,44 +59,56 @@ class AdapterScopeError extends Error {
   }
 }
 
-class AdapterBudgetError extends Error {
-  readonly statusCode = 429;
-  readonly code = 'KB_RUNTIME_RATE_LIMITED' as const;
+export type ResolvedExecutionBillingContext = BillingContext & {
+  /** Optional host binding verified against wire-supplied `context.hostId`. */
+  hostId?: string;
+};
 
-  constructor(message: string) {
-    super(message);
-    this.name = 'AdapterBudgetError';
+export interface AdapterCallRouteOptions {
+  /** Explicit secured mode override (defaults to `isSecuredRestMode()`). */
+  authEnabled?: boolean;
+  /** Explicit mode override (`'secured'` | `'local'`). */
+  mode?: 'local' | 'secured';
+  /**
+   * Authoritative server-side billing context resolver keyed by
+   * `executionRequestId`. Required in secured mode; fail-closed otherwise.
+   */
+  resolveExecutionBillingContext?: (
+    executionRequestId: string,
+  ) => Promise<ResolvedExecutionBillingContext | null> | ResolvedExecutionBillingContext | null;
+  /** Optional `QuotaGovernanceEngine` instance; defaults to `platform.documentDatabase` when available. */
+  quotaEngine?: QuotaGovernanceEngine;
+  /** Optional authoritative installation ID override. */
+  installationId?: string;
+  /** Optional model pricing configuration override. */
+  pricingConfig?: UsagePricingConfig;
+  /** Override internal secret check (defaults to `process.env.GATEWAY_INTERNAL_SECRET`). */
+  internalSecret?: string;
+  /** Clock override for deterministic tests. */
+  now?: () => number;
+}
+
+function createRestQuotaEngine(now?: () => number): QuotaGovernanceEngine | undefined {
+  const platformView = platform as {
+    documentDatabase?: IDocumentDatabase;
+    kvStore?: IKVStore;
+    logger?: typeof platform.logger;
+  };
+  if (!platformView.documentDatabase) {
+    return undefined;
   }
+  return new QuotaGovernanceEngine({
+    docs: platformView.documentDatabase,
+    kv: platformView.kvStore,
+    logger: platformView.logger,
+    now,
+    volatileKv: !platformView.kvStore,
+  });
 }
 
-const DEFAULT_LLM_MAX_TOKENS_PER_REQUEST = 16_384;
-const DEFAULT_LLM_TENANT_RPM = 60;
-const DEFAULT_LLM_TENANT_DAILY_MAX_TOKENS = 500_000;
-const DEFAULT_LLM_GLOBAL_DAILY_MAX_TOKENS = 5_000_000;
-const DEFAULT_LLM_GLOBAL_DAILY_SPEND_CAP_USD = 50;
-const DEFAULT_LLM_COST_PER_1K_TOKENS_USD = 0.01;
-const MINUTE_TTL_MS = 120_000;
-const DAY_TTL_MS = 2 * 86_400_000;
-
-interface CounterEntry {
-  value: number;
-  expiresAt: number;
-}
-
-const inMemoryBudgetCounters = new Map<string, CounterEntry>();
-
-function parsePositiveEnvNumber(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (raw === undefined || raw.trim() === '') {
-    return fallback;
-  }
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function estimateTextChars(value: unknown, seen = new WeakSet<object>()): number {
+function estimateUtf8Bytes(value: unknown, seen = new WeakSet<object>()): number {
   if (typeof value === 'string') {
-    return value.length;
+    return Buffer.byteLength(value, 'utf8');
   }
   if (value === null || typeof value !== 'object') {
     return 0;
@@ -82,119 +120,132 @@ function estimateTextChars(value: unknown, seen = new WeakSet<object>()): number
   if (Array.isArray(value)) {
     let total = 0;
     for (const item of value) {
-      total += estimateTextChars(item, seen);
+      total += estimateUtf8Bytes(item, seen);
     }
     return total;
   }
   let total = 0;
   for (const entry of Object.values(value)) {
-    total += estimateTextChars(entry, seen);
+    total += estimateUtf8Bytes(entry, seen);
   }
   return total;
 }
 
-function estimateRequestedTokens(
-  adapter: 'llm' | 'embeddings',
-  args: unknown[],
-  maxTokensPerRequest: number,
-): number {
-  const promptChars = estimateTextChars(args[0]);
-  let maxOutputTokens = 0;
-  if (adapter === 'llm' && args[1] && typeof args[1] === 'object' && !Array.isArray(args[1])) {
-    const opts = args[1] as Record<string, unknown>;
-    if (typeof opts.systemPrompt === 'string') {
-      maxOutputTokens += Math.ceil(opts.systemPrompt.length / 4);
+function parseProviderCostFemtoUsd(rawCost: unknown): bigint | undefined {
+  if (typeof rawCost === 'string') {
+    const trimmed = rawCost.trim();
+    if (!trimmed) {
+      return undefined;
     }
-    if (typeof opts.maxTokens === 'number' && Number.isFinite(opts.maxTokens) && opts.maxTokens > 0) {
-      if (opts.maxTokens > maxTokensPerRequest) {
-        throw new AdapterBudgetError(
-          `Requested maxTokens (${opts.maxTokens}) exceeds KB_LLM_MAX_TOKENS_PER_REQUEST (${maxTokensPerRequest}).`,
-        );
+    try {
+      return parseExactDecimalToFemtoUsd(trimmed, { maxFractionalDigits: 15, allowZero: true });
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof rawCost === 'number' && Number.isFinite(rawCost) && rawCost >= 0) {
+    try {
+      return parseExactDecimalToFemtoUsd(rawCost.toFixed(15), {
+        maxFractionalDigits: 15,
+        allowZero: true,
+      });
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+interface AdapterQuotaAdmission {
+  resource: QuotaResource;
+  metric: QuotaMetric;
+  estimatedUnits: bigint;
+  estimatedInputTokens: number;
+  maxOutputTokens: number;
+  serializedRequest: string;
+  messageCount: number;
+  model?: string;
+}
+
+function inferAdapterCallQuota(
+  adapter: string,
+  method: string,
+  args: unknown[],
+): AdapterQuotaAdmission | null {
+  if (adapter === 'llm') {
+    let extraInput = '';
+    let maxOutputTokens = 2048;
+    let model: string | undefined;
+    if (args[1] && typeof args[1] === 'object' && !Array.isArray(args[1])) {
+      const opts = args[1] as Record<string, unknown>;
+      if (typeof opts.systemPrompt === 'string') {
+        extraInput = opts.systemPrompt;
       }
-      maxOutputTokens += Math.ceil(opts.maxTokens);
+      if (typeof opts.maxTokens === 'number' && Number.isFinite(opts.maxTokens) && opts.maxTokens > 0) {
+        maxOutputTokens = Math.ceil(opts.maxTokens);
+      }
+      if (typeof opts.model === 'string') {
+        model = opts.model;
+      }
     }
+    const serializedRequest = JSON.stringify({ prompt: args[0] ?? '', systemPrompt: extraInput });
+    const estimatedInputTokens = Math.max(1, estimateUtf8Bytes(args[0]) + Buffer.byteLength(extraInput, 'utf8'));
+    return {
+      resource: 'llm',
+      metric: 'llm.tokens',
+      estimatedUnits: BigInt(estimatedInputTokens + maxOutputTokens),
+      estimatedInputTokens,
+      maxOutputTokens,
+      serializedRequest,
+      messageCount: Array.isArray(args[0]) ? args[0].length : 1,
+      model,
+    };
   }
-  const estimated = Math.max(1, Math.ceil(promptChars / 4) + maxOutputTokens);
-  if (estimated > maxTokensPerRequest) {
-    throw new AdapterBudgetError(
-      `Estimated tokens (${estimated}) exceed KB_LLM_MAX_TOKENS_PER_REQUEST (${maxTokensPerRequest}).`,
-    );
+  if (adapter === 'embeddings') {
+    const serializedRequest = typeof args[0] === 'string' ? args[0] : JSON.stringify(args[0] ?? '');
+    const estimatedInputTokens = Math.max(1, estimateUtf8Bytes(args[0]));
+    // Ignore caller-supplied args[1].model for billing (P2-4); resolve from server adapter only.
+    return {
+      resource: 'embeddings',
+      metric: 'embeddings.tokens',
+      estimatedUnits: BigInt(estimatedInputTokens),
+      estimatedInputTokens,
+      maxOutputTokens: 0,
+      serializedRequest,
+      messageCount: Array.isArray(args[0]) ? args[0].length : 1,
+    };
   }
-  return estimated;
-}
-
-interface AtomicKvStore {
-  incr(key: string, delta?: number, options?: { ttlMs?: number }): Promise<number>;
-}
-
-async function atomicBudgetIncr(key: string, delta: number, ttlMs: number): Promise<number> {
-  const kvStore = (platform as unknown as { kvStore?: Partial<AtomicKvStore> }).kvStore;
-  if (kvStore && typeof kvStore.incr === 'function') {
-    return kvStore.incr(key, delta, { ttlMs });
+  if (adapter === 'vectorStore' && method === 'upsert') {
+    const items = Array.isArray(args[0]) ? args[0].length : 1;
+    return {
+      resource: 'vectorStore',
+      metric: 'vectorStore.write_ops',
+      estimatedUnits: BigInt(Math.max(1, items)),
+      estimatedInputTokens: 0,
+      maxOutputTokens: 0,
+      serializedRequest: '',
+      messageCount: 0,
+    };
   }
-  const now = Date.now();
-  const existing = inMemoryBudgetCounters.get(key);
-  const current = existing && existing.expiresAt > now ? existing.value : 0;
-  const next = Math.max(0, current + delta);
-  inMemoryBudgetCounters.set(key, { value: next, expiresAt: now + ttlMs });
-  return next;
-}
-
-async function enforceLlmBudget(
-  adapter: 'llm' | 'embeddings',
-  context: AdapterCallContext,
-  args: unknown[],
-): Promise<void> {
-  if (!process.env.GATEWAY_INTERNAL_SECRET) {
-    return;
+  if (adapter === 'storage' && method === 'write') {
+    const payload = args[1];
+    const bytes =
+      payload instanceof Uint8Array
+        ? payload.byteLength
+        : typeof payload === 'string'
+          ? Buffer.byteLength(payload, 'utf8')
+          : Buffer.byteLength(JSON.stringify(payload ?? ''), 'utf8');
+    return {
+      resource: 'storage',
+      metric: 'storage.write_bytes',
+      estimatedUnits: BigInt(Math.max(0, bytes)),
+      estimatedInputTokens: 0,
+      maxOutputTokens: 0,
+      serializedRequest: '',
+      messageCount: 0,
+    };
   }
-
-  const maxTokensPerRequest = parsePositiveEnvNumber('KB_LLM_MAX_TOKENS_PER_REQUEST', DEFAULT_LLM_MAX_TOKENS_PER_REQUEST);
-  const tenantRpmLimit = parsePositiveEnvNumber('KB_LLM_TENANT_RPM', DEFAULT_LLM_TENANT_RPM);
-  const tenantDailyMaxTokens = parsePositiveEnvNumber('KB_LLM_TENANT_DAILY_MAX_TOKENS', DEFAULT_LLM_TENANT_DAILY_MAX_TOKENS);
-  const globalDailyMaxTokens = parsePositiveEnvNumber('KB_LLM_GLOBAL_DAILY_MAX_TOKENS', DEFAULT_LLM_GLOBAL_DAILY_MAX_TOKENS);
-  const globalDailySpendCapUsd = parsePositiveEnvNumber('KB_LLM_GLOBAL_DAILY_SPEND_CAP_USD', DEFAULT_LLM_GLOBAL_DAILY_SPEND_CAP_USD);
-  const costPer1kUsd = parsePositiveEnvNumber('KB_LLM_COST_PER_1K_TOKENS_USD', DEFAULT_LLM_COST_PER_1K_TOKENS_USD);
-
-  const estimatedTokens = estimateRequestedTokens(adapter, args, maxTokensPerRequest);
-  const now = Date.now();
-  const minuteBucket = Math.floor(now / 60_000);
-  const dayBucket = new Date(now).toISOString().slice(0, 10);
-
-  const tenantPrefix = `llm-budget:v1:t:${encodeURIComponent(context.namespaceId)}`;
-  const globalPrefix = 'llm-budget:v1:global';
-  const rpmKey = `${tenantPrefix}:rpm:${minuteBucket}`;
-  const tenantTokKey = `${tenantPrefix}:tok:${dayBucket}`;
-  const globalTokKey = `${globalPrefix}:tok:${dayBucket}`;
-  const globalUsdKey = `${globalPrefix}:usd:${dayBucket}`;
-
-  const rpmCount = await atomicBudgetIncr(rpmKey, 1, MINUTE_TTL_MS);
-  if (rpmCount > tenantRpmLimit) {
-    throw new AdapterBudgetError(`Tenant LLM/embeddings RPM limit exceeded (${tenantRpmLimit}/min).`);
-  }
-
-  const tenantTokens = await atomicBudgetIncr(tenantTokKey, estimatedTokens, DAY_TTL_MS);
-  if (tenantTokens > tenantDailyMaxTokens) {
-    await atomicBudgetIncr(tenantTokKey, -estimatedTokens, DAY_TTL_MS);
-    throw new AdapterBudgetError(`Tenant daily LLM/embeddings token limit exceeded (${tenantDailyMaxTokens}).`);
-  }
-
-  const globalTokens = await atomicBudgetIncr(globalTokKey, estimatedTokens, DAY_TTL_MS);
-  if (globalTokens > globalDailyMaxTokens) {
-    await atomicBudgetIncr(tenantTokKey, -estimatedTokens, DAY_TTL_MS);
-    await atomicBudgetIncr(globalTokKey, -estimatedTokens, DAY_TTL_MS);
-    throw new AdapterBudgetError(`Global daily LLM/embeddings token limit exceeded (${globalDailyMaxTokens}).`);
-  }
-
-  const estimatedMicroUsd = Math.max(1, Math.ceil((estimatedTokens / 1000) * costPer1kUsd * 1_000_000));
-  const spendCapMicroUsd = Math.floor(globalDailySpendCapUsd * 1_000_000);
-  const globalMicroUsd = await atomicBudgetIncr(globalUsdKey, estimatedMicroUsd, DAY_TTL_MS);
-  if (globalMicroUsd > spendCapMicroUsd) {
-    await atomicBudgetIncr(tenantTokKey, -estimatedTokens, DAY_TTL_MS);
-    await atomicBudgetIncr(globalTokKey, -estimatedTokens, DAY_TTL_MS);
-    await atomicBudgetIncr(globalUsdKey, -estimatedMicroUsd, DAY_TTL_MS);
-    throw new AdapterBudgetError(`Global daily LLM/embeddings spend cap exceeded ($${globalDailySpendCapUsd}).`);
-  }
+  return null;
 }
 
 function internalSecretMatches(expected: string, received: string | undefined): boolean {
@@ -204,7 +255,7 @@ function internalSecretMatches(expected: string, received: string | undefined): 
   return timingSafeEqual(expectedDigest, receivedDigest);
 }
 
-function scopeHostCacheKey(context: AdapterCallContext, rawKey: unknown): string {
+function scopeHostCacheKey(namespaceId: string, hostId: string, rawKey: unknown): string {
   if (typeof rawKey !== 'string' || rawKey.length === 0) {
     throw new AdapterScopeError('Cache key must be a non-empty string');
   }
@@ -214,10 +265,10 @@ function scopeHostCacheKey(context: AdapterCallContext, rawKey: unknown): string
   if (rawKey.startsWith('auth:') || rawKey.startsWith('sys__')) {
     throw new AdapterScopeError('Cache key uses a reserved prefix');
   }
-  return `v1/host-ns:${encodeURIComponent(context.namespaceId)}/host:${encodeURIComponent(context.hostId)}/${rawKey}`;
+  return `v1/host-ns:${encodeURIComponent(namespaceId)}/host:${encodeURIComponent(hostId)}/${rawKey}`;
 }
 
-function scopeHostStoragePath(context: AdapterCallContext, rawPath: unknown): string {
+function scopeHostStoragePath(namespaceId: string, hostId: string, rawPath: unknown): string {
   if (typeof rawPath !== 'string' || rawPath.length === 0) {
     throw new AdapterScopeError('Storage path must be a non-empty string');
   }
@@ -232,15 +283,32 @@ function scopeHostStoragePath(context: AdapterCallContext, rawPath: unknown): st
   if (!trimmedPath) {
     throw new AdapterScopeError('Storage path must not be empty');
   }
-  return `v1/host-ns_${encodeURIComponent(context.namespaceId)}/host_${encodeURIComponent(context.hostId)}/${trimmedPath}`;
+  return `v1/host-ns_${encodeURIComponent(namespaceId)}/host_${encodeURIComponent(hostId)}/${trimmedPath}`;
 }
 
 // ── Adapter Registry ──
 
+interface CallableLlmAdapter {
+  complete(...args: unknown[]): Promise<unknown>;
+}
+
+interface CallableVectorStoreAdapter {
+  search(...args: unknown[]): Promise<unknown>;
+}
+
+interface CallableEmbeddingsAdapter {
+  embed(...args: unknown[]): Promise<unknown>;
+}
+
+interface CallableStorageAdapter {
+  read(...args: unknown[]): Promise<unknown>;
+  write(...args: unknown[]): Promise<unknown>;
+}
+
 interface AdapterMethodEntry {
   inputSchema: z.ZodType;
   outputSchema: z.ZodType;
-  execute: (args: unknown[], context: AdapterCallContext) => Promise<unknown>;
+  execute: (args: unknown[], context: AdapterCallContext, effectiveNamespaceId: string) => Promise<unknown>;
 }
 
 interface AdapterCallContext {
@@ -275,6 +343,22 @@ class AdapterRegistry {
 
 // ── Request schema ──
 
+const VerifiedBillingSchema = z.object({
+  installationId: z.string().min(1),
+  mode: z.enum(['local', 'secured']),
+  tenantId: z.string().min(1),
+  projectId: z.string().min(1),
+  subjectKind: z.enum(['user', 'automation', 'app', 'service', 'system']),
+  subjectId: z.string().min(1),
+  credentialKind: z.string().min(1),
+  credentialId: z.string().min(1),
+  executingPluginId: z.string().min(1),
+  executionId: z.string().min(1),
+  operationId: z.string().min(1),
+  fundingClass: z.enum(['caller', 'platform_system']),
+  settlementOwner: z.boolean(),
+});
+
 const AdapterCallRequestSchema = z.object({
   requestId: z.string(),
   adapter: AdapterNameSchema,
@@ -289,6 +373,8 @@ const AdapterCallRequestSchema = z.object({
     userId: z.string().optional(),
     sessionId: z.string().optional(),
   }),
+  /** Gateway-propagated authoritative billing context (accepted only with valid x-internal-secret, P1-D). */
+  verifiedBilling: VerifiedBillingSchema.optional(),
 });
 
 // ── Registry initialization ──
@@ -300,9 +386,8 @@ function createAdapterRegistry(): AdapterRegistry {
   registry.register('llm', 'complete', {
     inputSchema: z.array(z.unknown()),
     outputSchema: z.unknown(),
-    execute: async (args, context) => {
-      await enforceLlmBudget('llm', context, args);
-      const llm = platform.getAdapter<any>('llm');
+    execute: async (args) => {
+      const llm = platform.getAdapter<CallableLlmAdapter>('llm');
       if (!llm) { throw new Error('LLM adapter not available'); }
       return llm.complete(...args);
     },
@@ -312,29 +397,36 @@ function createAdapterRegistry(): AdapterRegistry {
   registry.register('cache', 'get', {
     inputSchema: z.array(z.unknown()),
     outputSchema: z.unknown().nullable(),
-    execute: async (args, context) => platform.cache.get(scopeHostCacheKey(context, args[0])),
+    execute: async (args, context, effectiveNamespaceId) =>
+      platform.cache.get(scopeHostCacheKey(effectiveNamespaceId, context.hostId, args[0])),
   });
 
   registry.register('cache', 'set', {
     inputSchema: z.array(z.unknown()),
     outputSchema: z.void(),
-    execute: async (args, context) => platform.cache.set(scopeHostCacheKey(context, args[0]), args[1], args[2] as number | undefined),
+    execute: async (args, context, effectiveNamespaceId) =>
+      platform.cache.set(
+        scopeHostCacheKey(effectiveNamespaceId, context.hostId, args[0]),
+        args[1],
+        args[2] as number | undefined,
+      ),
   });
 
   registry.register('cache', 'delete', {
     inputSchema: z.array(z.unknown()),
     outputSchema: z.void(),
-    execute: async (args, context) => platform.cache.delete(scopeHostCacheKey(context, args[0])),
+    execute: async (args, context, effectiveNamespaceId) =>
+      platform.cache.delete(scopeHostCacheKey(effectiveNamespaceId, context.hostId, args[0])),
   });
 
   // VectorStore
   registry.register('vectorStore', 'search', {
     inputSchema: z.array(z.unknown()),
     outputSchema: z.unknown(),
-    execute: async (args, context) => {
-      const vs = platform.getAdapter<any>('vectorStore');
+    execute: async (args, context, effectiveNamespaceId) => {
+      const vs = platform.getAdapter<CallableVectorStoreAdapter>('vectorStore');
       if (!vs) { throw new Error('VectorStore adapter not available'); }
-      const namespace = `v1/host-ns:${encodeURIComponent(context.namespaceId)}/host:${encodeURIComponent(context.hostId)}`;
+      const namespace = `v1/host-ns:${encodeURIComponent(effectiveNamespaceId)}/host:${encodeURIComponent(context.hostId)}`;
       const query = args[0];
       const limit = typeof args[1] === 'number' ? args[1] : 10;
       const filter = args[2] && typeof args[2] === 'object' && !Array.isArray(args[2])
@@ -348,9 +440,8 @@ function createAdapterRegistry(): AdapterRegistry {
   registry.register('embeddings', 'embed', {
     inputSchema: z.array(z.unknown()),
     outputSchema: z.unknown(),
-    execute: async (args, context) => {
-      await enforceLlmBudget('embeddings', context, args);
-      const emb = platform.getAdapter<any>('embeddings');
+    execute: async (args) => {
+      const emb = platform.getAdapter<CallableEmbeddingsAdapter>('embeddings');
       if (!emb) { throw new Error('Embeddings adapter not available'); }
       return emb.embed(...args);
     },
@@ -360,10 +451,10 @@ function createAdapterRegistry(): AdapterRegistry {
   registry.register('storage', 'read', {
     inputSchema: z.array(z.unknown()),
     outputSchema: z.unknown(),
-    execute: async (args, context) => {
-      const storage = platform.getAdapter<any>('storage');
+    execute: async (args, context, effectiveNamespaceId) => {
+      const storage = platform.getAdapter<CallableStorageAdapter>('storage');
       if (!storage) { throw new Error('Storage adapter not available'); }
-      const scopedPath = scopeHostStoragePath(context, args[0]);
+      const scopedPath = scopeHostStoragePath(effectiveNamespaceId, context.hostId, args[0]);
       return storage.read(scopedPath, ...args.slice(1));
     },
   });
@@ -371,10 +462,10 @@ function createAdapterRegistry(): AdapterRegistry {
   registry.register('storage', 'write', {
     inputSchema: z.array(z.unknown()),
     outputSchema: z.void(),
-    execute: async (args, context) => {
-      const storage = platform.getAdapter<any>('storage');
+    execute: async (args, context, effectiveNamespaceId) => {
+      const storage = platform.getAdapter<CallableStorageAdapter>('storage');
       if (!storage) { throw new Error('Storage adapter not available'); }
-      const scopedPath = scopeHostStoragePath(context, args[0]);
+      const scopedPath = scopeHostStoragePath(effectiveNamespaceId, context.hostId, args[0]);
       return storage.write(scopedPath, ...args.slice(1));
     },
   });
@@ -386,9 +477,11 @@ function createAdapterRegistry(): AdapterRegistry {
 
 export async function registerAdapterCallRoutes(
   server: Pick<FastifyInstance, 'post'>,
+  options?: AdapterCallRouteOptions,
 ): Promise<void> {
   const registry = createAdapterRegistry();
-  const internalSecret = process.env.GATEWAY_INTERNAL_SECRET;
+  const internalSecret = options?.internalSecret ?? process.env.GATEWAY_INTERNAL_SECRET;
+  const now = options?.now ?? Date.now;
   const logger = platform.logger.child({ layer: 'rest', route: 'adapter-call' });
 
   server.post('/api/v1/internal/adapter-call', { config: { uxFixture: { validResult: 'error-envelope' } }, schema: {
@@ -396,6 +489,7 @@ export async function registerAdapterCallRoutes(
     body: { type: 'object', properties: {
       requestId: { type: 'string', minLength: 1 }, adapter: { enum: ['llm', 'cache', 'vectorStore', 'embeddings', 'storage', 'state'] }, method: { type: 'string', minLength: 1 }, args: { type: 'array', items: {} },
       context: { type: 'object', properties: { namespaceId: { type: 'string' }, hostId: { type: 'string' }, workspaceId: { type: 'string' }, environmentId: { type: 'string' }, executionRequestId: { type: 'string' }, userId: { type: 'string' }, sessionId: { type: 'string' } }, required: ['namespaceId', 'hostId'], additionalProperties: false },
+      verifiedBilling: { type: 'object', additionalProperties: true },
     }, required: ['requestId', 'adapter', 'method', 'args', 'context'], additionalProperties: false },
     response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, result: {} }, required: ['ok', 'result'], additionalProperties: false } }),
   } }, async (
@@ -416,37 +510,484 @@ export async function registerAdapterCallRoutes(
       return reply.code(400).send({ ok: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message, retryable: false } });
     }
 
-    const { requestId, adapter, method, args, context } = parsed.data;
+    const { requestId, adapter, method, args, context, verifiedBilling } = parsed.data;
     const startMs = Date.now();
+    const securedMode = options?.mode ? options.mode === 'secured' : (options?.authEnabled ?? isSecuredRestMode());
 
-    // 3. Check registry
+    // 3. Resolve authoritative server-side BillingContext — never trust wire context.userId / context.namespaceId.
+    let authoritativeBilling: BillingContext | null = null;
+    const acceptedVerifiedBilling =
+      verifiedBilling &&
+      context.executionRequestId?.trim() &&
+      verifiedBilling.executionId === context.executionRequestId.trim() &&
+      verifiedBilling.tenantId === context.namespaceId
+        ? verifiedBilling
+        : null;
+    if (securedMode) {
+      const executionRequestId = context.executionRequestId?.trim();
+      if (!executionRequestId || (!options?.resolveExecutionBillingContext && !acceptedVerifiedBilling)) {
+        logger.warn('Adapter call rejected: missing authoritative execution billing context', {
+          requestId,
+          adapter,
+          method,
+          hostId: context.hostId,
+          hasExecutionRequestId: Boolean(executionRequestId),
+          hasResolver: Boolean(options?.resolveExecutionBillingContext),
+        });
+        return sendAuthError(
+          reply,
+          403,
+          undefined,
+          'Missing or unresolved execution billing context for adapter call in secured mode.',
+        );
+      }
+
+      const resolved = options?.resolveExecutionBillingContext
+        ? await options.resolveExecutionBillingContext(executionRequestId)
+        : null;
+      if (resolved) {
+        if (resolved.hostId !== undefined && resolved.hostId !== context.hostId) {
+          logger.warn('Adapter call rejected: execution billing context hostId mismatch', {
+            requestId,
+            adapter,
+            method,
+            hostId: context.hostId,
+            expectedHostId: resolved.hostId,
+            executionRequestId,
+          });
+          return sendAuthError(
+            reply,
+            403,
+            undefined,
+            'Execution billing context host binding does not match caller hostId.',
+          );
+        }
+        const { hostId: _hostId, ...billingFields } = resolved;
+        authoritativeBilling = { ...billingFields, operationId: requestId };
+      } else if (acceptedVerifiedBilling) {
+        authoritativeBilling = { ...acceptedVerifiedBilling, operationId: requestId };
+      } else {
+        logger.warn('Adapter call rejected: execution billing context lookup returned null', {
+          requestId,
+          adapter,
+          method,
+          hostId: context.hostId,
+          executionRequestId,
+        });
+        return sendAuthError(
+          reply,
+          403,
+          undefined,
+          'Execution billing context could not be resolved for this adapter call.',
+        );
+      }
+    } else if (context.executionRequestId && options?.resolveExecutionBillingContext) {
+      const resolved = await options.resolveExecutionBillingContext(context.executionRequestId);
+      if (resolved && (resolved.hostId === undefined || resolved.hostId === context.hostId)) {
+        const { hostId: _hostId, ...billingFields } = resolved;
+        authoritativeBilling = { ...billingFields, operationId: requestId };
+      } else if (acceptedVerifiedBilling) {
+        authoritativeBilling = { ...acceptedVerifiedBilling, operationId: requestId };
+      }
+    } else if (acceptedVerifiedBilling) {
+      authoritativeBilling = { ...acceptedVerifiedBilling, operationId: requestId };
+    }
+
+    // 4. Check registry
     const entry = registry.get(adapter as string, method);
     if (!entry) {
       logger.warn('Adapter call rejected', { requestId, adapter, method, hostId: context.hostId });
       return sendAuthError(reply, 403, undefined, `Method not allowed: ${adapter}.${method}`);
     }
 
-    // 4. Execute
+    const effectiveNamespaceId = authoritativeBilling?.tenantId ?? context.namespaceId;
+    const effectiveBilling: BillingContext | null =
+      authoritativeBilling && options?.installationId
+        ? { ...authoritativeBilling, installationId: options.installationId }
+        : authoritativeBilling;
+    const quotaEngine = options?.quotaEngine ?? createRestQuotaEngine(now);
+    const quotaAdmission = inferAdapterCallQuota(adapter, method, args);
+
+    // 5. Execute (routed through QuotaGovernanceEngine when configured/available)
+    interface HeldAdapterReservation {
+      reservationId: string;
+      ownerEpoch: number;
+      activeAttemptEpoch: number;
+      metric: QuotaMetric;
+      dispatched: boolean;
+      holdFemto: bigint;
+      fallbackFemtoPerToken?: bigint;
+    }
+    const reservations: HeldAdapterReservation[] = [];
+    let resolvedLlmRates: Extract<ReturnType<typeof resolveLlmFemtoRates>, { isPriced: true }> | undefined;
+    let resolvedEmbeddingRate: bigint | undefined;
+
     try {
+      if (quotaEngine && quotaAdmission && effectiveBilling) {
+        const rawAdapterForModel = platform.getAdapter<{ model?: unknown; getModel?: () => unknown }>(adapter);
+        const adapterConfiguredModel =
+          typeof rawAdapterForModel?.model === 'string' && rawAdapterForModel.model.trim()
+            ? rawAdapterForModel.model.trim()
+            : typeof rawAdapterForModel?.getModel === 'function'
+              ? (() => {
+                  const m = rawAdapterForModel.getModel!();
+                  return typeof m === 'string' && m.trim() ? m.trim() : undefined;
+                })()
+              : undefined;
+        const platformMeta = getPlatformQuotaMetadata(platform as object);
+        // For embeddings, trust only the server-configured adapter model (P2-4).
+        const resolvedModel =
+          quotaAdmission.resource === 'embeddings'
+            ? (adapterConfiguredModel ?? platformMeta?.embeddingsModel)
+            : (quotaAdmission.model ?? adapterConfiguredModel ?? platformMeta?.llmModel);
+
+        if (quotaAdmission.resource === 'llm') {
+          await quotaEngine.enforceMatchingPerCallLimits({
+            billing: effectiveBilling,
+            resource: 'llm',
+            metric: 'llm.max_tokens_per_request',
+            value: quotaAdmission.estimatedUnits,
+            nowMs: now(),
+          });
+          await quotaEngine.enforceMatchingBurstLimits({
+            billing: effectiveBilling,
+            resource: 'llm',
+            metric: 'llm.rpm',
+            cost: 1,
+            nowMs: now(),
+          });
+        } else if (quotaAdmission.resource === 'embeddings') {
+          const batchSize = Array.isArray(args[0]) ? args[0].length : 1;
+          await quotaEngine.enforceMatchingPerCallLimits({
+            billing: effectiveBilling,
+            resource: 'embeddings',
+            metric: 'embeddings.max_batch_items',
+            value: BigInt(batchSize),
+            nowMs: now(),
+          });
+          await quotaEngine.enforceMatchingBurstLimits({
+            billing: effectiveBilling,
+            resource: 'embeddings',
+            metric: 'embeddings.rpm',
+            cost: 1,
+            nowMs: now(),
+          });
+        } else if (quotaAdmission.resource === 'vectorStore') {
+          const batchSize = Array.isArray(args[0]) ? args[0].length : 1;
+          await quotaEngine.enforceMatchingPerCallLimits({
+            billing: effectiveBilling,
+            resource: 'vectorStore',
+            metric: 'vectorStore.max_upsert_batch',
+            value: BigInt(batchSize),
+            nowMs: now(),
+          });
+          await quotaEngine.enforceMatchingBurstLimits({
+            billing: effectiveBilling,
+            resource: 'vectorStore',
+            metric: 'vectorStore.write_ops_per_min',
+            cost: batchSize,
+            nowMs: now(),
+          });
+        } else if (quotaAdmission.resource === 'storage') {
+          await quotaEngine.enforceMatchingPerCallLimits({
+            billing: effectiveBilling,
+            resource: 'storage',
+            metric: 'storage.max_object_bytes',
+            value: quotaAdmission.estimatedUnits,
+            nowMs: now(),
+          });
+        }
+
+        const admittedPrimary = await quotaEngine.admitAndReserve({
+          billing: effectiveBilling,
+          resource: quotaAdmission.resource,
+          metric: quotaAdmission.metric,
+          requestedHoldFemto: quotaAdmission.estimatedUnits,
+          pricingRevision: 'rest-adapter-call-v1',
+          model: resolvedModel,
+          nowMs: now(),
+        });
+        if (admittedPrimary.reservation) {
+          reservations.push({
+            reservationId: admittedPrimary.reservation.reservationId,
+            ownerEpoch: admittedPrimary.reservation.ownerEpoch,
+            activeAttemptEpoch: admittedPrimary.reservation.activeAttemptEpoch,
+            metric: quotaAdmission.metric,
+            dispatched: false,
+            holdFemto: BigInt(admittedPrimary.reservation.requestedHoldFemto),
+          });
+        }
+
+        if (quotaAdmission.resource === 'llm' || quotaAdmission.resource === 'embeddings') {
+          let isPriced = false;
+          let costHoldFemto = 0n;
+          let fallbackHoldTokens: number | undefined;
+          const effectivePricingConfig =
+            options?.pricingConfig ?? getPlatformQuotaMetadata(platform as object)?.usagePricing;
+
+          if (quotaAdmission.resource === 'llm') {
+            const rates = resolveLlmFemtoRates(resolvedModel, effectivePricingConfig);
+            if (rates.isPriced) {
+              isPriced = true;
+              resolvedLlmRates = rates;
+              costHoldFemto = computeHardInputCeilingFemto({
+                model: resolvedModel ?? 'unknown',
+                rates: {
+                  uncachedInputFemtoPerToken: rates.uncachedInputFemtoPerToken,
+                  visibleOutputFemtoPerToken: rates.visibleOutputFemtoPerToken,
+                  ...(rates.cacheReadFemtoPerToken !== undefined
+                    ? { cacheReadFemtoPerToken: rates.cacheReadFemtoPerToken }
+                    : {}),
+                },
+                canonicalSerializedRequest: quotaAdmission.serializedRequest,
+                messageCount: quotaAdmission.messageCount,
+                pinnedMaxTokens: quotaAdmission.maxOutputTokens,
+              }).totalCeilingFemto;
+            } else {
+              fallbackHoldTokens =
+                quotaAdmission.estimatedInputTokens +
+                64 * (quotaAdmission.messageCount + 1) +
+                quotaAdmission.maxOutputTokens;
+            }
+          } else {
+            const embRate = resolveEmbeddingFemtoRate(resolvedModel, effectivePricingConfig);
+            if (embRate.isPriced) {
+              isPriced = true;
+              resolvedEmbeddingRate = embRate.costFemtoPerToken;
+              costHoldFemto =
+                BigInt(quotaAdmission.estimatedInputTokens) * embRate.costFemtoPerToken;
+            } else {
+              fallbackHoldTokens = quotaAdmission.estimatedInputTokens;
+            }
+          }
+
+          const admittedCost = await quotaEngine.admitAndReserve({
+            billing: effectiveBilling,
+            resource: quotaAdmission.resource,
+            metric: 'ai.cost_nano_usd',
+            requestedHoldFemto: costHoldFemto,
+            pricingRevision: 'rest-adapter-call-v1',
+            model: resolvedModel,
+            isPriced,
+            ...(fallbackHoldTokens !== undefined ? { fallbackHoldTokens } : {}),
+            nowMs: now(),
+          });
+          if (admittedCost.reservation) {
+            reservations.push({
+              reservationId: admittedCost.reservation.reservationId,
+              ownerEpoch: admittedCost.reservation.ownerEpoch,
+              activeAttemptEpoch: admittedCost.reservation.activeAttemptEpoch,
+              metric: 'ai.cost_nano_usd',
+              dispatched: false,
+              holdFemto: BigInt(admittedCost.reservation.requestedHoldFemto),
+              ...(admittedCost.fallbackFemtoPerToken !== undefined
+                ? { fallbackFemtoPerToken: admittedCost.fallbackFemtoPerToken }
+                : {}),
+            });
+          }
+        }
+
+        for (const r of reservations) {
+          const dispatched = await quotaEngine.authorizeDispatchAttempt({
+            reservationId: r.reservationId,
+            expectedOwnerEpoch: r.ownerEpoch,
+            expectedAttemptEpoch: r.activeAttemptEpoch,
+            nowMs: now(),
+          });
+          r.ownerEpoch = dispatched.ownerEpoch;
+          r.activeAttemptEpoch = dispatched.activeAttemptEpoch;
+          r.dispatched = true;
+        }
+      }
+
+      // Pin maxTokens and retry fence on forwarded LLM calls to match reserved ceiling (P1-C + R3 P2-4).
+      const forwardedArgs =
+        adapter === 'llm' && quotaAdmission
+          ? (() => {
+              const nextArgs = [...args];
+              const existingOpts =
+                nextArgs[1] && typeof nextArgs[1] === 'object' && !Array.isArray(nextArgs[1])
+                  ? (nextArgs[1] as Record<string, unknown>)
+                  : {};
+              nextArgs[1] = {
+                ...existingOpts,
+                maxTokens: quotaAdmission.maxOutputTokens,
+                ...(quotaEngine && reservations.length > 0
+                  ? {
+                      requireZeroLiabilityForRetry: true,
+                      beforeUpstreamAttempt: async (attempt: number) => {
+                        if (attempt > 1) {
+                          for (const r of reservations) {
+                            const updated = await quotaEngine.authorizeDispatchAttempt({
+                              reservationId: r.reservationId,
+                              expectedOwnerEpoch: r.ownerEpoch,
+                              expectedAttemptEpoch: r.activeAttemptEpoch,
+                              isRetry: true,
+                              nowMs: now(),
+                            });
+                            r.ownerEpoch = updated.ownerEpoch;
+                            r.activeAttemptEpoch = updated.activeAttemptEpoch;
+                            r.dispatched = true;
+                          }
+                        }
+                      },
+                    }
+                  : {}),
+              };
+              return nextArgs;
+            })()
+          : args;
+
       const operation = `adapter.call.${adapter}.${method}`;
       const result = await restDomainOperationMetrics.observeOperation(operation, async () =>
-        entry.execute(args, context),
+        entry.execute(forwardedArgs, context, effectiveNamespaceId),
       );
-      const latencyMs = Date.now() - startMs;
 
-      logger.info('Adapter call success', { requestId, adapter, method, hostId: context.hostId, latencyMs });
+      if (quotaEngine && reservations.length > 0 && quotaAdmission) {
+        const resObj =
+          result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
+        const usage =
+          resObj?.usage && typeof resObj.usage === 'object'
+            ? (resObj.usage as {
+                promptTokens?: number;
+                completionTokens?: number;
+                cacheReadTokens?: number;
+                totalTokens?: number;
+              })
+            : undefined;
+        const settledUnits = usage
+          ? (typeof usage.promptTokens === 'number' || typeof usage.completionTokens === 'number'
+              ? BigInt((usage.promptTokens ?? 0) + (usage.completionTokens ?? 0))
+              : typeof usage.totalTokens === 'number'
+                ? BigInt(usage.totalTokens)
+                : BigInt(quotaAdmission.estimatedInputTokens))
+          : quotaAdmission.metric === 'storage.write_bytes' || quotaAdmission.metric === 'vectorStore.write_ops'
+            ? quotaAdmission.estimatedUnits
+            : BigInt(quotaAdmission.estimatedInputTokens);
+
+        const costEntry = reservations.find((r) => r.metric === 'ai.cost_nano_usd');
+        const costFallbackRate = costEntry?.fallbackFemtoPerToken;
+        const explicitCostFemto = parseProviderCostFemtoUsd(resObj?.costUsd);
+        let settledCostFemto = explicitCostFemto ?? 0n;
+        let usedFallbackRate = false;
+        if (explicitCostFemto === undefined) {
+          if (resolvedLlmRates) {
+            const promptTok = Math.max(0, usage?.promptTokens ?? quotaAdmission.estimatedInputTokens);
+            const compTok = Math.max(0, usage?.completionTokens ?? 0);
+            const cachedTok = Math.max(0, Math.min(promptTok, usage?.cacheReadTokens ?? 0));
+            const cacheRate =
+              resolvedLlmRates.cacheReadFemtoPerToken ?? resolvedLlmRates.uncachedInputFemtoPerToken;
+            settledCostFemto =
+              BigInt(promptTok - cachedTok) * resolvedLlmRates.uncachedInputFemtoPerToken +
+              BigInt(cachedTok) * cacheRate +
+              BigInt(compTok) * resolvedLlmRates.visibleOutputFemtoPerToken;
+          } else if (resolvedEmbeddingRate !== undefined) {
+            const totalTok = Math.max(
+              0,
+              typeof resObj?.totalTokens === 'number'
+                ? resObj.totalTokens
+                : (usage?.totalTokens ?? quotaAdmission.estimatedInputTokens),
+            );
+            settledCostFemto = BigInt(totalTok) * resolvedEmbeddingRate;
+          } else if (costFallbackRate !== undefined && costFallbackRate > 0n) {
+            usedFallbackRate = true;
+            settledCostFemto =
+              settledUnits > 0n
+                ? settledUnits * costFallbackRate
+                : (costEntry?.holdFemto ?? 0n);
+          }
+        }
+
+        for (const r of reservations) {
+          const settledFemto = r.metric === 'ai.cost_nano_usd' ? settledCostFemto : settledUnits;
+          try {
+            await quotaEngine.settleReservation({
+              reservationId: r.reservationId,
+              expectedState: 'dispatched',
+              expectedOwnerEpoch: r.ownerEpoch,
+              expectedAttemptEpoch: r.activeAttemptEpoch,
+              settledFemto: settledFemto >= 0n ? settledFemto : 0n,
+              ...(usedFallbackRate && r.metric === 'ai.cost_nano_usd'
+                ? { usageStatus: 'finalized_conservative_ceiling' as const }
+                : {}),
+              nowMs: now(),
+            });
+          } catch (settleErr) {
+            logger.warn('Adapter call quota settlement failed after upstream success; returning result', {
+              requestId,
+              reservationId: r.reservationId,
+              metric: r.metric,
+              error: settleErr instanceof Error ? settleErr.message : String(settleErr),
+            });
+            await quotaEngine
+              .markPendingReconciliation(
+                r.reservationId,
+                r.activeAttemptEpoch,
+                settleErr instanceof Error ? settleErr.message : 'post_call_settlement_failed',
+                now(),
+              )
+              .catch(() => {});
+          }
+        }
+      }
+
+      const latencyMs = Date.now() - startMs;
+      logger.info('Adapter call success', {
+        requestId,
+        adapter,
+        method,
+        hostId: context.hostId,
+        tenantId: effectiveNamespaceId,
+        latencyMs,
+      });
 
       return { ok: true, result: result ?? null };
     } catch (err) {
-      if (err instanceof AdapterBudgetError) {
-        logger.warn('Adapter call rejected by LLM budget guard', { requestId, adapter, method, hostId: context.hostId, namespaceId: context.namespaceId, reason: err.message });
-        return reply.code(429).send({
-          ok: false,
-          error: createErrorEnvelope('KB_RUNTIME_RATE_LIMITED', {
-            message: err.message,
-            details: { retryAfter: '60s' },
-          }),
+      if (quotaEngine && reservations.length > 0) {
+        const zeroLiability = isConfirmedZeroLiabilityError(err);
+        for (const r of reservations) {
+          if (!r.dispatched || zeroLiability) {
+            await quotaEngine.releaseZeroLiability(
+              r.reservationId,
+              r.activeAttemptEpoch,
+              'adapter_call_failed',
+              now(),
+            );
+          } else {
+            await quotaEngine.markPendingReconciliation(
+              r.reservationId,
+              r.activeAttemptEpoch,
+              'adapter_call_failed_ambiguous',
+              now(),
+            );
+          }
+        }
+      }
+      if (isQuotaExceededError(err)) {
+        const envelope = err instanceof ErrorEnvelopeError ? err.envelope : err;
+        logger.warn('Adapter call rejected by QuotaGovernanceEngine', {
+          requestId,
+          adapter,
+          method,
+          hostId: context.hostId,
+          tenantId: effectiveNamespaceId,
+          code: envelope.code,
         });
+        return reply.code(429).send({ ok: false, error: envelope });
+      }
+      if (err instanceof ErrorEnvelopeError) {
+        const status = isErrorCode(err.envelope.code)
+          ? (getCatalogEntry(err.envelope.code).httpStatus ?? 500)
+          : 500;
+        logger.warn('Adapter call rejected by quota/authorization envelope', {
+          requestId,
+          adapter,
+          method,
+          hostId: context.hostId,
+          code: err.envelope.code,
+          status,
+        });
+        return reply.code(status).send({ ok: false, error: err.envelope });
       }
       if (err instanceof AdapterScopeError) {
         logger.warn('Adapter call rejected by scope policy', { requestId, adapter, method, hostId: context.hostId, reason: err.message });

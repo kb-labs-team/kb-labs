@@ -20,6 +20,13 @@ export type {
 
 const NETWORK_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'ECONNABORTED']);
 const RETRYABLE_HTTP = new Set([408, 425, 429, 500, 502, 503, 504]);
+const ZERO_LIABILITY_HTTP_STATUSES = new Set([400, 401, 403, 404, 429, 503]);
+const ZERO_LIABILITY_NETWORK_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND']);
+const QUOTA_ERROR_CODE_PREFIX = 'KB_QUOTA_';
+
+function isQuotaCode(code: string | undefined): boolean {
+  return typeof code === 'string' && code.toUpperCase().startsWith(QUOTA_ERROR_CODE_PREFIX);
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : undefined;
@@ -47,17 +54,52 @@ function makeFailure(
   const record = asRecord(input);
   const message = input instanceof Error ? input.message : String(record?.message ?? input ?? 'Unknown failure');
   const retryAfterMs = typeof record?.retryAfterMs === 'number' ? record.retryAfterMs : undefined;
+  const effectiveRetrySafety: ClassifiedFailure['retrySafety'] =
+    transient && retrySafety === 'requires_idempotency' && record?.zeroLiabilityConfirmed === true && record?.postWrite !== true
+      ? 'safe'
+      : retrySafety;
   return {
     message,
     code: code ?? getCode(record) ?? 'UNKNOWN_ERROR',
     kind,
     source,
     transient,
-    retrySafety,
+    retrySafety: effectiveRetrySafety,
     phase: context.phase,
     retryAfterMs,
     details: asRecord(record?.details),
   };
+}
+
+/**
+ * Returns true only when an error is explicitly confirmed to have zero upstream
+ * billing liability prior to generation.
+ *
+ * Returns `false` for all `KB_QUOTA_*` codes and for any error marked `postWrite: true`.
+ */
+export function isConfirmedZeroLiabilityError(err: unknown): boolean {
+  const record = asRecord(err);
+  if (!record) {
+    return false;
+  }
+  const code = getCode(record)?.toUpperCase();
+  if (isQuotaCode(code)) {
+    return false;
+  }
+  if (record.postWrite === true) {
+    return false;
+  }
+  if (record.zeroLiabilityConfirmed === true) {
+    return true;
+  }
+  if (code && ZERO_LIABILITY_NETWORK_CODES.has(code)) {
+    return true;
+  }
+  const status = getStatus(record);
+  if (status !== undefined && ZERO_LIABILITY_HTTP_STATUSES.has(status)) {
+    return true;
+  }
+  return false;
 }
 
 /** Classify structured errors without using human-readable output as a status signal. */
@@ -68,6 +110,13 @@ export function classifyFailure(input: unknown, context: FailureClassificationCo
   const explicitCode = getCode(record);
   const status = getStatus(record);
   const code = explicitCode?.toUpperCase();
+
+  // Inspect explicit KB_QUOTA_* codes BEFORE kind, HTTP 429, or message heuristics.
+  // All quota errors are permanent and non-retryable.
+  if (isQuotaCode(code)) {
+    const kind: FailureKind = code === 'KB_QUOTA_INVALID_CORRECTION' ? 'validation' : 'configuration';
+    return makeFailure(input, kind, source, context, code, false, 'never');
+  }
 
   if (explicitKind && ['command', 'network', 'timeout', 'rate_limit', 'server', 'validation', 'configuration', 'authentication', 'authorization', 'not_found', 'cancelled', 'infrastructure', 'unknown'].includes(explicitKind)) {
     const transient = ['network', 'timeout', 'rate_limit', 'server'].includes(explicitKind);
@@ -125,6 +174,9 @@ export function decideRetry(input: {
   const policy = { ...DEFAULT_TRANSIENT_RETRY_POLICY, ...input.policy };
   const { failure, attempt } = input;
   if (attempt + 1 >= policy.maxAttempts) {return { retry: false, reason: 'attempts_exhausted', delayMs: 0 };}
+  if (isQuotaCode(failure.code)) {
+    return { retry: false, reason: 'policy_denied', delayMs: 0 };
+  }
   if (policy.neverRetryOn?.includes(failure.kind) || !policy.retryOn.includes(failure.kind)) {
     return { retry: false, reason: 'policy_denied', delayMs: 0 };
   }

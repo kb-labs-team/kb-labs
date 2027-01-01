@@ -32,6 +32,15 @@ export function adminNavigation(
     );
   }
 
+  if (access.canViewQuotas) {
+    children.push({
+      key: 'admin-platform-quotas',
+      label: dict.quotasAndLimits,
+      path: PLATFORM_ADMIN_PATHS.QUOTAS,
+      icon: <UIIcon name="sliders-horizontal" size="base" />,
+    });
+  }
+
   const accessChildren: NavigationItem[] = [];
   if (access.canViewAudit) {
     accessChildren.push({

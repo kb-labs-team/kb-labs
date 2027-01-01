@@ -367,6 +367,15 @@ export interface LifecycleAPI {
    * @param fn Cleanup function
    */
   onCleanup(fn: CleanupFn): void;
+
+  /**
+   * Register background work that outlives the handler's return value so the
+   * runtime keeps per-execution resources (such as IPC session tokens and
+   * cleanup callbacks) alive until all registered promises settle.
+   *
+   * @param promise Background promise to keep the execution scope alive for
+   */
+  waitUntil?(promise: Promise<unknown>): void;
 }
 
 // ============================================================================

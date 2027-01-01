@@ -243,6 +243,14 @@ describe('platform resolve hook', () => {
     expect(nested.copy).toBe('platform-nested');
   });
 
+  it('resolves platform packages from host anchor for store plugins under <platformRoot>/.kb/', async () => {
+    hook = installPlatformResolveHook({ platformRoot, logger });
+    const storeHandler = join(platformRoot, '.kb', 'dev-stand', 'home', 'store', 'local', 'agents', 'handler.mjs');
+    write(storeHandler, `export { copy } from '@kb-labs/sdk';\n`);
+    const mod = (await nativeImport(pathToFileURL(storeHandler).href)) as { copy: string };
+    expect(mod.copy).toBe('host');
+  });
+
   it('is idempotent for one platform root and refuses a second one', () => {
     hook = installPlatformResolveHook({ platformRoot });
     expect(installPlatformResolveHook({ platformRoot })).toBe(hook);

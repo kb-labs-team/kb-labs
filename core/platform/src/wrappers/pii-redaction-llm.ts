@@ -62,6 +62,10 @@ export class PIIRedactionLLM implements ILLM {
 
   // ── ILLM interface ───────────────────────────────────────────────────────
 
+  get hasQueuedBroker(): boolean {
+    return (this.realLLM as { hasQueuedBroker?: boolean }).hasQueuedBroker === true;
+  }
+
   async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
     if (!this.realLLM.getProtocolCapabilities) {
       return { cache: { supported: false }, stream: { supported: true } };

@@ -6,6 +6,7 @@
  */
 
 import type { CancellationReason } from '@kb-labs/core-contracts';
+import type { BillingContext } from '@kb-labs/core-platform';
 
 export interface ActiveExecution {
   executionId: string;
@@ -17,6 +18,10 @@ export interface ActiveExecution {
   handlerRef: string;
   initiatorUserId?: string;
   initiatorTokenId?: string;
+  /** Authoritative server-side billing context propagated to `/api/v1/internal/adapter-call` (P1-D). */
+  billing?: BillingContext;
+  /** True when execution is dispatched through a lease queue so any leased host may serve it. */
+  allowLeasedHost?: boolean;
   controller: AbortController;
   startedAt: number;
   cancelledReason?: CancellationReason;

@@ -39,6 +39,10 @@ export function isRetryableError(
   error: unknown,
   retryableTypes: ErrorType[] = ['rate_limit', 'server_error', 'timeout', 'network']
 ): boolean {
+  const failure = classifyFailure(error, { source: 'transport' });
+  if (!failure.transient || failure.retrySafety === 'never') {
+    return false;
+  }
   const errorType = classifyError(error);
   return retryableTypes.includes(errorType);
 }

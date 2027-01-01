@@ -6,7 +6,9 @@
 export {
   QueuedLLM,
   createQueuedLLM,
+  type BeforeUpstreamAttempt,
   type QueuedLLMOptions,
+  type QueuedLLMToolCallOptions,
 } from './queued-llm.js';
 
 export {

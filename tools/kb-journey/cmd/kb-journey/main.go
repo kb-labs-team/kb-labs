@@ -38,6 +38,7 @@ import (
 	"github.com/kb-labs/kb-journey/suites/installer"
 	"github.com/kb-labs/kb-journey/suites/mcp"
 	"github.com/kb-labs/kb-journey/suites/projects"
+	quotassuites "github.com/kb-labs/kb-journey/suites/quotas"
 	"github.com/kb-labs/kb-journey/suites/workflows"
 )
 
@@ -694,6 +695,22 @@ func builtinSuites(cfg builtinSuiteConfig) map[string]*cases.Suite {
 		CLIScript: cfg.CLIBin,
 		Env:       cfg.Env,
 	})
+	quotasFinancialAndFaultSuite := quotassuites.NewFinancialAndFaultSuite(quotassuites.Config{
+		CLIBin:      cfg.CLIBin,
+		BaseURL:     cfg.BaseURL,
+		InstallRoot: installRoot,
+		ProjectDir:  cfg.ProjectDir,
+		ProjectID:   cfg.ProjectID,
+		Env:         cfg.Env,
+	})
+	quotasSecuredHierarchySuite := quotassuites.NewSecuredHierarchyAndSurfacesSuite(quotassuites.Config{
+		CLIBin:      cfg.CLIBin,
+		BaseURL:     cfg.BaseURL,
+		InstallRoot: installRoot,
+		ProjectDir:  cfg.ProjectDir,
+		ProjectID:   cfg.ProjectID,
+		Env:         cfg.Env,
+	})
 
 	return map[string]*cases.Suite{
 		smoke.Name:                         smoke,
@@ -708,6 +725,8 @@ func builtinSuites(cfg builtinSuiteConfig) map[string]*cases.Suite {
 		releaseBoundariesSuite.Name:        releaseBoundariesSuite,
 		authCLISSOAndProxySuite.Name:       authCLISSOAndProxySuite,
 		authTxRecoveryAndStreamsSuite.Name: authTxRecoveryAndStreamsSuite,
+		quotasFinancialAndFaultSuite.Name:  quotasFinancialAndFaultSuite,
+		quotasSecuredHierarchySuite.Name:   quotasSecuredHierarchySuite,
 	}
 }
 
@@ -2023,6 +2042,36 @@ func runShardSpecIsolated(
 						return nil, diag.Wrap(agentErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to start kb-host-agent for spec %q (S-479.4): %v", loadedSpec.Name, agentErr), diag.WithCause(agentErr.Error()))
 					}
 					defer stopAgent()
+				}
+			case "quotas-hub-and-spokes-secured":
+				if needsSecured {
+					if adminPass := lookupSuiteEnv(specEnv, "GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"); adminPass != "" {
+						cliBin := strings.TrimSpace(specManaged.KBBin)
+						if cliBin == "" {
+							cliBin = "kb"
+						}
+						loginCmd := exec.CommandContext(ctx, cliBin, "auth", "login", "--gateway-url", specBaseURL, "--email", "admin@kb-labs.local", "--password-stdin")
+						loginCmd.Dir = projADir
+						loginCmd.Stdin = strings.NewReader(adminPass + "\n")
+						merged := os.Environ()
+						for k, v := range specEnv {
+							merged = append(merged, k+"="+v)
+						}
+						loginCmd.Env = merged
+						if out, lErr := loginCmd.CombinedOutput(); lErr != nil {
+							return nil, diag.Wrap(lErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed secured CLI login for spec %q: %s", loadedSpec.Name, strings.TrimSpace(string(out))), diag.WithCause(lErr.Error()))
+						}
+					}
+				}
+				for _, pkg := range []string{"@kb-labs/agents", "@kb-labs/release"} {
+					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "install", pkg, "--scope", "project", "--json"); iErr != nil {
+						return nil, diag.Wrap(iErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to seed %s for spec %q.", pkg, loadedSpec.Name), diag.WithCause(iErr.Error()))
+					}
+					if needsSecured {
+						if _, tErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "trust", "grant", pkg, "--scope", "project", "--project-id", projAID, "--json"); tErr != nil {
+							return nil, diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to trust grant %s for spec %q.", pkg, loadedSpec.Name), diag.WithCause(tErr.Error()))
+						}
+					}
 				}
 			}
 		}

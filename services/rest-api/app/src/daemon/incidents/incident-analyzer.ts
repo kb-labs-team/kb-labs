@@ -4,7 +4,7 @@
  */
 
 import type { Incident } from './incident-storage';
-import { platform } from '@kb-labs/core-runtime';
+import { runGovernedLlmComplete } from '../../routes/governed-llm.js';
 
 /**
  * AI analysis result structure
@@ -80,12 +80,17 @@ export class IncidentAnalyzer {
     const prompt = this.buildAnalysisPrompt(incident);
 
     try {
-      // Call LLM
-      const result = await platform.llm.complete(prompt, {
-        model: this.config.model,
-        temperature: this.config.temperature,
-        maxTokens: this.config.maxTokens,
-        systemPrompt: this.getSystemPrompt(),
+      // Call LLM via quota-governed helper (system-owned background analysis)
+      const result = await runGovernedLlmComplete({
+        prompt,
+        operation: 'incident.analyze',
+        fundingClass: 'platform_system',
+        options: {
+          model: this.config.model,
+          temperature: this.config.temperature,
+          maxTokens: this.config.maxTokens,
+          systemPrompt: this.getSystemPrompt(),
+        },
       });
 
       this.log('debug', 'LLM response received', {

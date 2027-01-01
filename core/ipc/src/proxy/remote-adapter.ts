@@ -29,6 +29,12 @@ import { serialize, deserialize, IPC_PROTOCOL_VERSION } from '@kb-labs/core-plat
 import { BulkTransferHelper } from '../transport/bulk-transfer';
 
 /**
+ * Wire adapter identifiers supported by proxies, including Rev 10 quota/notifier
+ * channels prior to widening `AdapterType` in `@kb-labs/core-platform`.
+ */
+export type ProxyAdapterName = AdapterType | 'notifier' | 'quotas';
+
+/**
  * Generic base class for remote adapter proxies.
  *
  * Automatically handles:
@@ -51,7 +57,7 @@ export abstract class RemoteAdapter<T, TOperation extends string = string> {
    * @param context - Optional execution context for tracing/debugging
    */
   constructor(
-    private readonly adapterName: AdapterType,
+    private readonly adapterName: ProxyAdapterName,
     private readonly transport: ITransport,
     context?: AdapterCallContext
   ) {
@@ -118,7 +124,7 @@ export abstract class RemoteAdapter<T, TOperation extends string = string> {
       version: IPC_PROTOCOL_VERSION, // Protocol version for backward compatibility
       type: 'adapter:call',
       requestId,
-      adapter: this.adapterName,
+      adapter: this.adapterName as AdapterType,
       method,
       args: args.map((arg) => serialize(arg)),
       timeout, // Optional timeout for this specific call
@@ -150,7 +156,7 @@ export abstract class RemoteAdapter<T, TOperation extends string = string> {
   /**
    * Get the adapter name this proxy represents.
    */
-  protected getAdapterName(): AdapterType {
+  protected getAdapterName(): ProxyAdapterName {
     return this.adapterName;
   }
 

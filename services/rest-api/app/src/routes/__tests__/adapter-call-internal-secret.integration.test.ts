@@ -1,5 +1,7 @@
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { QuotaGovernanceEngine } from '@kb-labs/core-platform';
+import { InMemoryDocumentDatabase, InMemoryKVStore } from '@kb-labs/core-platform/inmemory';
 
 const { mockCache, mockStorage, mockLlm, mockEmbeddings } = vi.hoisted(() => ({
   mockCache: {
@@ -12,7 +14,7 @@ const { mockCache, mockStorage, mockLlm, mockEmbeddings } = vi.hoisted(() => ({
     write: vi.fn(async () => undefined),
   },
   mockLlm: {
-    complete: vi.fn(async () => ({ text: 'ok' })),
+    complete: vi.fn(async () => ({ text: 'ok', usage: { promptTokens: 5, completionTokens: 5 } })),
   },
   mockEmbeddings: {
     embed: vi.fn(async () => [0.1, 0.2]),
@@ -34,7 +36,7 @@ vi.mock('@kb-labs/core-runtime', () => ({
 
 import { registerAdapterCallRoutes } from '../adapter-call.js';
 
-describe('REST internal adapter-call route authentication', () => {
+describe('REST internal adapter-call route authentication and quota governance', () => {
   const previousSecret = process.env.GATEWAY_INTERNAL_SECRET;
   afterEach(() => {
     vi.clearAllMocks();
@@ -42,10 +44,30 @@ describe('REST internal adapter-call route authentication', () => {
     else { process.env.GATEWAY_INTERNAL_SECRET = previousSecret; }
   });
 
-  it('executes only when the caller supplies the route secret at the actual REST route', async () => {
+  const makeBilling = (tenantId: string, hostId: string) => ({
+    installationId: 'inst-1',
+    mode: 'secured' as const,
+    tenantId,
+    projectId: 'prj-1',
+    subjectKind: 'user' as const,
+    subjectId: 'u-auth',
+    credentialKind: 'session',
+    credentialId: 'cred-1',
+    executingPluginId: 'host-agent',
+    executionId: 'exec-1',
+    operationId: 'op-1',
+    fundingClass: 'caller' as const,
+    settlementOwner: true,
+    hostId,
+  });
+
+  it('executes only when the caller supplies the route secret and authoritative executionRequestId', async () => {
     process.env.GATEWAY_INTERNAL_SECRET = 'rest-route-internal-secret';
     const app = Fastify({ logger: false });
-    await registerAdapterCallRoutes(app);
+    await registerAdapterCallRoutes(app, {
+      resolveExecutionBillingContext: async (id) =>
+        id === 'exec-req-1' ? makeBilling('test', 'test') : null,
+    });
     await app.ready();
 
     try {
@@ -54,7 +76,7 @@ describe('REST internal adapter-call route authentication', () => {
         adapter: 'cache',
         method: 'get',
         args: ['rest-route-auth-test'],
-        context: { namespaceId: 'test', hostId: 'test' },
+        context: { namespaceId: 'test', hostId: 'test', executionRequestId: 'exec-req-1' },
       };
       const authorized = await app.inject({
         method: 'POST',
@@ -88,15 +110,79 @@ describe('REST internal adapter-call route authentication', () => {
     }
   });
 
-  // case: S-383.2
-  it('scopes cache keys and storage paths by (namespaceId, hostId) and rejects reserved keys and traversal', async () => {
+  it('fails closed with 403 KB_AUTH_FORBIDDEN and 0 execution when executionRequestId missing, unknown, or hostId mismatched', async () => {
     process.env.GATEWAY_INTERNAL_SECRET = 'rest-route-internal-secret';
     const app = Fastify({ logger: false });
-    await registerAdapterCallRoutes(app);
+    await registerAdapterCallRoutes(app, {
+      mode: 'secured',
+      resolveExecutionBillingContext: async (id) =>
+        id === 'exec-good' ? makeBilling('auth-tenant', 'host-expected') : null,
+    });
     await app.ready();
 
     try {
-      const context = { namespaceId: 'ns/a', hostId: 'host/1' };
+      const missingReq = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/adapter-call',
+        headers: { 'x-internal-secret': 'rest-route-internal-secret' },
+        payload: {
+          requestId: 'r1',
+          adapter: 'llm',
+          method: 'complete',
+          args: ['hi'],
+          context: { namespaceId: 'spoofed-ns', hostId: 'host-expected', userId: 'spoofed-user' },
+        },
+      });
+      expect(missingReq.statusCode).toBe(403);
+      expect(missingReq.json().error.code).toBe('KB_AUTH_FORBIDDEN');
+
+      const unknownReq = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/adapter-call',
+        headers: { 'x-internal-secret': 'rest-route-internal-secret' },
+        payload: {
+          requestId: 'r2',
+          adapter: 'llm',
+          method: 'complete',
+          args: ['hi'],
+          context: { namespaceId: 'spoofed-ns', hostId: 'host-expected', executionRequestId: 'exec-missing' },
+        },
+      });
+      expect(unknownReq.statusCode).toBe(403);
+      expect(unknownReq.json().error.code).toBe('KB_AUTH_FORBIDDEN');
+
+      const hostMismatch = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/adapter-call',
+        headers: { 'x-internal-secret': 'rest-route-internal-secret' },
+        payload: {
+          requestId: 'r3',
+          adapter: 'llm',
+          method: 'complete',
+          args: ['hi'],
+          context: { namespaceId: 'auth-tenant', hostId: 'host-other', executionRequestId: 'exec-good' },
+        },
+      });
+      expect(hostMismatch.statusCode).toBe(403);
+      expect(hostMismatch.json().error.code).toBe('KB_AUTH_FORBIDDEN');
+      expect(mockLlm.complete).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-383.2
+  it('scopes cache keys and storage paths by authoritative tenantId and hostId and rejects reserved keys and traversal', async () => {
+    process.env.GATEWAY_INTERNAL_SECRET = 'rest-route-internal-secret';
+    const app = Fastify({ logger: false });
+    await registerAdapterCallRoutes(app, {
+      resolveExecutionBillingContext: async () => makeBilling('ns/a', 'host/1'),
+    });
+    await app.ready();
+
+    try {
+      // Supply a spoofed wire namespaceId to prove authoritativeBilling.tenantId wins.
+      const context = { namespaceId: 'spoofed', hostId: 'host/1', executionRequestId: 'exec-scope' };
       const call = (adapter: string, method: string, args: unknown[]) =>
         app.inject({
           method: 'POST',
@@ -142,56 +228,64 @@ describe('REST internal adapter-call route authentication', () => {
     }
   });
 
-  it('enforces LLM/embeddings budget limits with 429 RATE_LIMITED when secured', async () => {
+  it('routes governed LLM calls through QuotaGovernanceEngine using authoritative billing context', async () => {
     process.env.GATEWAY_INTERNAL_SECRET = 'rest-route-internal-secret';
-    const prevRpm = process.env.KB_LLM_TENANT_RPM;
-    const prevMaxTok = process.env.KB_LLM_MAX_TOKENS_PER_REQUEST;
-    process.env.KB_LLM_TENANT_RPM = '1';
-    process.env.KB_LLM_MAX_TOKENS_PER_REQUEST = '500';
+    const docs = new InMemoryDocumentDatabase();
+    const kv = new InMemoryKVStore();
+    const quotaEngine = new QuotaGovernanceEngine({ docs, kv });
+    await quotaEngine.upsertPolicy({
+      installationId: 'inst-1',
+      tenantId: 'real-tenant',
+      projectId: '_org',
+      scopeType: 'tenant',
+      scopeId: 'real-tenant',
+      resource: 'llm',
+      metric: 'llm.tokens',
+      window: 'day',
+      mode: 'hard',
+      limitCanonical: '100',
+    });
+
     const app = Fastify({ logger: false });
-    await registerAdapterCallRoutes(app);
+    await registerAdapterCallRoutes(app, {
+      mode: 'secured',
+      quotaEngine,
+      resolveExecutionBillingContext: async () => makeBilling('real-tenant', 'host-1'),
+    });
     await app.ready();
 
     try {
-      const makePayload = (namespaceId: string, args: unknown[]) => ({
-        requestId: 'budget-test',
-        adapter: 'llm',
-        method: 'complete',
-        args,
-        context: { namespaceId, hostId: 'host-1' },
-      });
-
-      const overMax = await app.inject({
+      const ok = await app.inject({
         method: 'POST',
         url: '/api/v1/internal/adapter-call',
         headers: { 'x-internal-secret': 'rest-route-internal-secret' },
-        payload: makePayload('budget-ns-max', ['hello', { maxTokens: 9999 }]),
+        payload: {
+          requestId: 'q-ok',
+          adapter: 'llm',
+          method: 'complete',
+          args: ['hello', { maxTokens: 50 }],
+          context: { namespaceId: 'spoofed-ns', userId: 'spoofed-user', hostId: 'host-1', executionRequestId: 'exec-1' },
+        },
       });
-      expect(overMax.statusCode).toBe(429);
-      expect(overMax.json().error.code).toBe('KB_RUNTIME_RATE_LIMITED');
+      expect(ok.statusCode).toBe(200);
 
-      const first = await app.inject({
+      const denied = await app.inject({
         method: 'POST',
         url: '/api/v1/internal/adapter-call',
         headers: { 'x-internal-secret': 'rest-route-internal-secret' },
-        payload: makePayload('budget-ns-rpm', ['hello']),
+        payload: {
+          requestId: 'q-denied',
+          adapter: 'llm',
+          method: 'complete',
+          args: ['hello', { maxTokens: 200 }],
+          context: { namespaceId: 'spoofed-ns', userId: 'spoofed-user', hostId: 'host-1', executionRequestId: 'exec-1' },
+        },
       });
-      expect(first.statusCode).toBe(200);
-
-      const second = await app.inject({
-        method: 'POST',
-        url: '/api/v1/internal/adapter-call',
-        headers: { 'x-internal-secret': 'rest-route-internal-secret' },
-        payload: makePayload('budget-ns-rpm', ['hello again']),
-      });
-      expect(second.statusCode).toBe(429);
-      expect(second.json().error.code).toBe('KB_RUNTIME_RATE_LIMITED');
+      expect(denied.statusCode).toBe(429);
+      expect(denied.json().error.code).toBe('KB_QUOTA_EXCEEDED');
+      expect(mockLlm.complete).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
-      if (prevRpm === undefined) { delete process.env.KB_LLM_TENANT_RPM; }
-      else { process.env.KB_LLM_TENANT_RPM = prevRpm; }
-      if (prevMaxTok === undefined) { delete process.env.KB_LLM_MAX_TOKENS_PER_REQUEST; }
-      else { process.env.KB_LLM_MAX_TOKENS_PER_REQUEST = prevMaxTok; }
     }
   });
 });

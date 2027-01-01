@@ -34,6 +34,10 @@ export interface RunCompletedMessage {
     stopped?: boolean;
     summary: string;
     durationMs: number;
+    stopReasonCode?: string;
+    errorEnvelope?: import('@kb-labs/sdk').ErrorEnvelope;
+    resumable?: boolean;
+    tracePersisted?: boolean;
     /** Session-wide cursor value for this event, for gap detection. */
     seq: number;
     /**

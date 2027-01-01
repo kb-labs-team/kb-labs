@@ -13,7 +13,7 @@
  */
 
 import * as React from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
@@ -32,6 +32,7 @@ import {
   UISkeletonTable,
   UISpace,
   UITable,
+  UITabs,
   UITag,
 } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '../auth/auth-provider.js';
@@ -40,6 +41,7 @@ import { authClient } from '../auth/shared-client.js';
 import { DataSourcesContext } from '../providers/data-sources-provider.js';
 import { useProjectContext } from '../providers/project-context-provider.js';
 import type { RoleRecord } from './admin-roles-page.js';
+import { ProjectQuotasTab } from './project-quotas-tab.js';
 import styles from './project-access-page.module.css';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -103,9 +105,11 @@ function isExcludedMember(member: ProjectAccessMember): boolean {
 
 function ProjectAccessContent() {
   const params = useParams<{ projectId?: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const projectCtx = useProjectContext();
   const auth = useAuth();
   const { t } = useLocale();
+  const activeTab = searchParams.get('tab') === 'quotas' ? 'quotas' : 'access';
 
   const targetProjectId = params.projectId ?? projectCtx.projectId;
   const sources = React.useContext(DataSourcesContext);
@@ -368,7 +372,7 @@ function ProjectAccessContent() {
   };
 
   return (
-    <UIPage>
+    <UIPage width="narrow">
       <UIPageHeader
         title={t('projects.access.title', undefined, 'Project access')}
         description={t(
@@ -376,7 +380,29 @@ function ProjectAccessContent() {
           { projectId: targetProjectName },
           'Visibility, explicit role overrides, and membership exclusions for {projectId}.',
         )}
+        tabs={
+          <UITabs
+            activeKey={activeTab}
+            onChange={(key) => {
+              if (key === 'quotas') {
+                setSearchParams({ tab: 'quotas' });
+              } else {
+                setSearchParams({});
+              }
+            }}
+            items={[
+              { key: 'access', label: t('projects.access.tabAccess', undefined, 'Access'), children: null },
+              { key: 'quotas', label: t('projects.access.tabQuotas', undefined, 'Quotas'), children: null },
+            ]}
+          />
+        }
       />
+
+      <UIBox mt={4}>
+      {activeTab === 'quotas' ? (
+        <ProjectQuotasTab projectId={targetProjectId} />
+      ) : (
+        <>
 
       {error && (
         <UIBox mb={4}>
@@ -662,7 +688,7 @@ function ProjectAccessContent() {
                         }
                         value={member.roleIds}
                         disabled={!canManageMembers || Boolean(member.isOwner) || busy}
-                        style={{ minWidth: 220 }}
+                        className={styles.memberRolesSelect}
                         options={roleOptions}
                         onChange={(vals) => {
                           if (Array.isArray(vals)) {
@@ -686,12 +712,13 @@ function ProjectAccessContent() {
                 {
                   key: 'actions',
                   title: t('projects.access.colActions', undefined, 'Actions'),
+                  align: 'right',
                   render: (_value, member) => {
                     const label = getMemberDisplayLabel(member);
                     const excluded = isExcludedMember(member);
                     const busy = savingKey === `member:${member.userId}`;
                     return (
-                      <UISpace size="small" wrap>
+                      <div className={styles.memberActionsStack}>
                         <UIButton
                           size="small"
                           danger
@@ -740,7 +767,7 @@ function ProjectAccessContent() {
                         >
                           {t('projects.access.restoreInheritance', undefined, 'Restore inheritance')}
                         </UIButton>
-                      </UISpace>
+                      </div>
                     );
                   },
                 },
@@ -749,6 +776,9 @@ function ProjectAccessContent() {
           )}
         </>
       )}
+        </>
+      )}
+      </UIBox>
     </UIPage>
   );
 }

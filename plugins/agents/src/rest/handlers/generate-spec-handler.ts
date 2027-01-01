@@ -170,7 +170,7 @@ export default defineHandler({
         }
       })();
 
-      void specPromise;
+      ctx.api?.lifecycle?.waitUntil?.(specPromise);
 
       return {
         sessionId,

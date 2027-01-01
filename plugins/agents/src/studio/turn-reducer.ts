@@ -45,6 +45,69 @@ export function advanceSeq(state: TurnReducerState, seq: number): TurnReducerSta
   return seq > state.lastSeq ? { ...state, lastSeq: seq, seenPatches: null } : state;
 }
 
+export interface RunCompletedPatch {
+  runId: string;
+  seq: number;
+  turn?: Turn;
+  stopReasonCode?: string;
+  errorEnvelope?: Turn['metadata']['errorEnvelope'];
+  resumable?: boolean;
+}
+
+/**
+ * Apply a `run:completed` WS event, preserving terminal quota/stop metadata
+ * (`stopReasonCode`, `errorEnvelope`, `resumable`) on the affected turn.
+ */
+export function applyRunCompleted(
+  state: TurnReducerState,
+  payload: RunCompletedPatch,
+): TurnReducerState {
+  const metadataPatch: Partial<Turn['metadata']> = {};
+  if (payload.stopReasonCode !== undefined) {
+    metadataPatch.stopReasonCode = payload.stopReasonCode;
+  }
+  if (payload.errorEnvelope !== undefined) {
+    metadataPatch.errorEnvelope = payload.errorEnvelope;
+  }
+  if (payload.resumable !== undefined) {
+    metadataPatch.resumable = payload.resumable;
+  }
+  const hasPatch = Object.keys(metadataPatch).length > 0;
+
+  let nextState = state;
+  if (payload.turn) {
+    const mergedTurn: Turn = hasPatch
+      ? {
+          ...payload.turn,
+          metadata: {
+            ...payload.turn.metadata,
+            ...metadataPatch,
+          },
+        }
+      : payload.turn;
+    nextState = setTurn(nextState, mergedTurn);
+  } else if (hasPatch) {
+    const target =
+      [...nextState.turnsById.values()].find(
+        (t) => t.type === 'assistant' && t.metadata?.runId === payload.runId,
+      ) ??
+      [...nextState.turnsById.values()]
+        .filter((t) => t.type === 'assistant')
+        .sort((a, b) => b.sequence - a.sequence)[0];
+    if (target) {
+      nextState = setTurn(nextState, {
+        ...target,
+        metadata: {
+          ...target.metadata,
+          ...metadataPatch,
+        },
+      });
+    }
+  }
+
+  return advanceSeq(nextState, payload.seq);
+}
+
 export type ApplyDeltaResult =
   | { status: 'applied'; state: TurnReducerState }
   | { status: 'duplicate'; state: TurnReducerState }

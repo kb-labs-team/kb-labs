@@ -48,6 +48,7 @@ const templateParameterMetadata = entries.map((entry) => {
 const templateParameters = templateParameterMetadata.map(({ type }) => type);
 const schemaType = (schema) => {
   if (schema.type === 'string') return 'string';
+  if (schema.type === 'boolean') return 'boolean';
   if (schema.type === 'array') return `readonly ${schemaType(schema.items)}[]`;
   if (schema.type === 'object') {
     const required = new Set(schema.required ?? []);

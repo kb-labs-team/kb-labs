@@ -16,12 +16,50 @@ import {
   type ExecutionWorkerPoolSummary,
   type ExecutionWorkersSnapshotPayload,
 } from '@kb-labs/core-contracts';
-import { createErrorEnvelope } from '@kb-labs/core-platform';
+import { createErrorEnvelope, type BillingContext } from '@kb-labs/core-platform';
 import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import { platform } from '@kb-labs/core-runtime';
 import { normalizeBasePath, resolvePaths } from './path-helpers.js';
 import { isSecuredRestMode } from './operator-authorization.js';
 import { withUxErrorResponses } from './route-schema.js';
+
+export type RegisteredExecutionBillingContext = BillingContext & {
+  hostId?: string;
+};
+
+/**
+ * Authoritative server-side registry mapping `executionRequestId -> BillingContext`
+ * for `/api/v1/internal/adapter-call` resolution (`P1-7`).
+ */
+export class ExecutionBillingRegistry {
+  private readonly entries = new Map<string, RegisteredExecutionBillingContext>();
+
+  register(executionRequestId: string, context: RegisteredExecutionBillingContext): void {
+    const id = executionRequestId.trim();
+    if (!id) {
+      return;
+    }
+    this.entries.set(id, { ...context });
+  }
+
+  resolve(executionRequestId: string): RegisteredExecutionBillingContext | null {
+    const id = executionRequestId.trim();
+    if (!id) {
+      return null;
+    }
+    return this.entries.get(id) ?? null;
+  }
+
+  delete(executionRequestId: string): void {
+    this.entries.delete(executionRequestId.trim());
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
+export const executionBillingRegistry = new ExecutionBillingRegistry();
 
 const emptyQuerystringSchema = {
   type: 'object',

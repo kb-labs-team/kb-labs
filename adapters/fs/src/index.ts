@@ -29,9 +29,31 @@ import {
   type PlatformDataContext,
   type StorageMetadata,
 } from "@kb-labs/sdk/adapters";
+import {
+  QuotaByteCountingTransform,
+  resolveEffectiveByteLimit,
+  type EffectiveByteLimit,
+  type QuotaStreamLimits,
+} from "./quota-stream.js";
 
 // Re-export manifest
 export { manifest } from "./manifest.js";
+export {
+  QuotaByteCountingTransform,
+  resolveEffectiveByteLimit,
+  type EffectiveByteLimit,
+  type QuotaStreamLimits,
+};
+
+export interface FSAccountingCapabilities {
+  storedBytes: "hard";
+  maxObjectBytes: "hard";
+  writeBytes: "hard";
+}
+
+export interface FSWriteStreamOptions {
+  quota?: QuotaStreamLimits;
+}
 
 /**
  * Configuration for filesystem storage adapter.
@@ -53,6 +75,18 @@ export class FilesystemStorageAdapter implements IStorage {
     this.baseDir = path.resolve(
       config.baseDir ?? resolveRuntimeStatePath(config.workspace?.cwd ?? process.cwd(), ["storage"]),
     );
+  }
+
+  /**
+   * Declare authoritative hard quota enforcement capabilities for local
+   * filesystem storage.
+   */
+  getAccountingCapabilities(): FSAccountingCapabilities {
+    return {
+      storedBytes: "hard",
+      maxObjectBytes: "hard",
+      writeBytes: "hard",
+    };
   }
 
   private isWithin(base: string, candidate: string): boolean {
@@ -247,7 +281,11 @@ export class FilesystemStorageAdapter implements IStorage {
     return fs.createReadStream(absolutePath);
   }
 
-  async writeStream(filepath: string, stream: NodeJS.ReadableStream): Promise<void> {
+  async writeStream(
+    filepath: string,
+    stream: NodeJS.ReadableStream,
+    opts?: FSWriteStreamOptions,
+  ): Promise<void> {
     const absolutePath = this.resolvePath(filepath);
     await this.assertRealpathContained(absolutePath, filepath);
     const directory = path.dirname(absolutePath);
@@ -263,21 +301,41 @@ export class FilesystemStorageAdapter implements IStorage {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") { throw error; }
     }
 
+    const quotaTransform = opts?.quota ? new QuotaByteCountingTransform(opts.quota) : undefined;
+    const destroySource = (err?: Error) => {
+      const destroyable = stream as { destroy?: (error?: Error) => void };
+      if (typeof destroyable.destroy === "function") {
+        destroyable.destroy(err);
+      }
+    };
+
     // Preserve the existing follow-through behavior for links and special files.
     if (existingStats && !existingStats.isFile()) {
       const targetStream = fs.createWriteStream(absolutePath);
       await new Promise<void>((resolve, reject) => {
-        const onError = (err: Error) => {
+        let settled = false;
+        const fail = (err: Error) => {
+          if (settled) { return; }
+          settled = true;
+          quotaTransform?.destroy();
           targetStream.destroy();
+          destroySource();
           reject(err);
         };
-        stream.once("error", onError);
-        targetStream.once("error", reject);
+        stream.once("error", fail);
+        quotaTransform?.once("error", fail);
+        targetStream.once("error", fail);
         targetStream.once("finish", () => {
-          stream.off("error", onError);
+          if (settled) { return; }
+          settled = true;
+          stream.off("error", fail);
           resolve();
         });
-        stream.pipe(targetStream);
+        if (quotaTransform) {
+          stream.pipe(quotaTransform).pipe(targetStream);
+        } else {
+          stream.pipe(targetStream);
+        }
       });
       return;
     }
@@ -290,24 +348,40 @@ export class FilesystemStorageAdapter implements IStorage {
       ownsTemporary = true;
       if (existingStats) { await fileHandle.chmod(mode); }
 
-      for await (const chunk of stream) {
-        const buffer = Buffer.isBuffer(chunk)
-          ? chunk
-          : typeof chunk === "string"
-            ? Buffer.from(chunk, "utf8")
-            : Buffer.from(chunk as Uint8Array);
-        let offset = 0;
-        while (offset < buffer.length) {
-          const { bytesWritten } = await fileHandle.write(
-            buffer,
-            offset,
-            buffer.length - offset,
-          );
-          if (bytesWritten <= 0) {
-            throw new Error(`Short write while streaming to "${filepath}" (bytesWritten=${bytesWritten})`);
+      const source: NodeJS.ReadableStream = quotaTransform
+        ? (() => {
+            stream.once("error", (err: Error) => {
+              quotaTransform.destroy(err);
+            });
+            stream.pipe(quotaTransform);
+            return quotaTransform;
+          })()
+        : stream;
+
+      try {
+        for await (const chunk of source) {
+          const buffer = Buffer.isBuffer(chunk)
+            ? chunk
+            : typeof chunk === "string"
+              ? Buffer.from(chunk, "utf8")
+              : Buffer.from(chunk as Uint8Array);
+          let offset = 0;
+          while (offset < buffer.length) {
+            const { bytesWritten } = await fileHandle.write(
+              buffer,
+              offset,
+              buffer.length - offset,
+            );
+            if (bytesWritten <= 0) {
+              throw new Error(`Short write while streaming to "${filepath}" (bytesWritten=${bytesWritten})`);
+            }
+            offset += bytesWritten;
           }
-          offset += bytesWritten;
         }
+      } catch (err) {
+        quotaTransform?.destroy();
+        destroySource();
+        throw err;
       }
 
       await fileHandle.sync();
@@ -557,6 +631,8 @@ export class FilesystemStorageAdapter implements IStorage {
     return mimeTypes[ext] ?? "application/octet-stream";
   }
 }
+
+export { FilesystemStorageAdapter as FSStorage };
 
 /**
  * Create filesystem storage adapter.

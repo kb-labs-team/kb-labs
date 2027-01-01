@@ -437,10 +437,20 @@ export class LLMRouter implements ILLM, ILLMRouter {
     }
 
     const entry = this.getEntryForTier(actualTier, options?.capabilities);
-    const model = entry?.model ?? this.currentModel ?? 'default';
     const adapterPackage = entry?.adapter;
 
     const adapter = await this.getAdapter(adapterPackage);
+    const adapterObj = adapter as { model?: unknown; getModel?: () => unknown };
+    const adapterModel =
+      typeof adapterObj.model === 'string' && adapterObj.model.trim()
+        ? adapterObj.model.trim()
+        : typeof adapterObj.getModel === 'function'
+          ? (() => {
+              const value = adapterObj.getModel();
+              return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+            })()
+          : undefined;
+    const model = entry?.model ?? this.currentModel ?? adapterModel ?? 'default';
 
     this.logger?.debug(`resolveAdapter: tier=${actualTier}, model=${model}`);
 
@@ -486,6 +496,23 @@ export class LLMRouter implements ILLM, ILLMRouter {
     };
   }
 
+  private async ensureBeforeUpstreamAttemptIfUnqueued(
+    adapter: ILLM,
+    options?: LLMOptions | LLMToolCallOptions,
+  ): Promise<void> {
+    if ((adapter as { hasQueuedBroker?: boolean }).hasQueuedBroker === true) {
+      return;
+    }
+    const candidate =
+      (options as { beforeUpstreamAttempt?: unknown } | undefined)?.beforeUpstreamAttempt ??
+      (options?.metadata && typeof options.metadata === 'object'
+        ? (options.metadata as { beforeUpstreamAttempt?: unknown }).beforeUpstreamAttempt
+        : undefined);
+    if (typeof candidate === 'function') {
+      await (candidate as (attempt: number) => Promise<void>)(1);
+    }
+  }
+
   /**
    * Generate a completion.
    */
@@ -493,6 +520,7 @@ export class LLMRouter implements ILLM, ILLMRouter {
     const adapter = await this.ensureAdapter();
     const resolved = this.withModelAndMetadata(options);
     await assertLLMReasoningEffort(adapter, resolved);
+    await this.ensureBeforeUpstreamAttemptIfUnqueued(adapter, resolved);
     return adapter.complete(prompt, resolved);
   }
 
@@ -503,6 +531,7 @@ export class LLMRouter implements ILLM, ILLMRouter {
     const adapter = await this.ensureAdapter();
     const resolved = this.withModelAndMetadata(options);
     await assertLLMReasoningEffort(adapter, resolved);
+    await this.ensureBeforeUpstreamAttemptIfUnqueued(adapter, resolved);
     yield* adapter.stream(prompt, resolved);
   }
 
@@ -533,6 +562,7 @@ export class LLMRouter implements ILLM, ILLMRouter {
     }
     const resolved = this.withModelAndMetadata(options) as LLMToolCallOptions;
     await assertLLMReasoningEffort(adapter, resolved);
+    await this.ensureBeforeUpstreamAttemptIfUnqueued(adapter, resolved);
     return adapter.chatWithTools(messages, resolved);
   }
 

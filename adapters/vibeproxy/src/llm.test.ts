@@ -266,6 +266,209 @@ describe('VibeProxy provider errors', () => {
       ),
     ).rejects.toThrow(/accumulated size/i);
   });
+
+  // case: S-500.2
+  it('extracts disjoint cached, cache-write 5m/1h, reasoning tokens, and verbatim costUsd across complete, chatWithTools, and stream', async () => {
+    const adapter = new VibeProxyLLM({ model: 'fixture-model' });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        id: 'msg_u1',
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-sonnet-4-5',
+        content: [{ type: 'text', text: 'ok' }],
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: {
+          input_tokens: 100,
+          output_tokens: 40,
+          cache_read_input_tokens: 25,
+          cache_creation: { ephemeral_5m_input_tokens: 10, ephemeral_1h_input_tokens: 5 },
+          output_tokens_details: { reasoning_tokens: 9 },
+          cost_usd: '0.001234567890123',
+        },
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        id: 'msg_u2',
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-sonnet-4-5',
+        content: [{ type: 'text', text: 'tool' }],
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: {
+          input_tokens: 50,
+          output_tokens: 20,
+          cache_read_input_tokens: 0,
+          cache_creation_5m_tokens: 3,
+          cache_creation_1h_tokens: 7,
+          reasoning_output_tokens: 4,
+          cost_usd: 'NaN',
+        },
+      })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const completeResp = await adapter.complete('hi');
+    expect(completeResp.costUsd).toBe(0.001234567890123);
+    expect(completeResp.usage).toMatchObject({
+      promptTokens: 140,
+      completionTokens: 40,
+      cacheReadTokens: 25,
+      cacheWriteTokens: 15,
+    });
+    expect(completeResp.usage.providerUsage).toMatchObject({
+      uncachedInputTokens: 100,
+      promptIncludesCacheRead: true,
+      promptIncludesCacheWrite: true,
+      stopReason: 'end_turn',
+      cacheWrite5mTokens: 10,
+      cacheWrite1hTokens: 5,
+      reasoningTokens: 9,
+      costUsd: '0.001234567890123',
+    });
+
+    const toolResp = await adapter.chatWithTools([{ role: 'user', content: 'hi' }], { tools: [] });
+    expect(toolResp.costUsd).toBeUndefined();
+    expect(toolResp.usage).toMatchObject({
+      promptTokens: 60,
+      completionTokens: 20,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 10,
+    });
+    expect(toolResp.usage.providerUsage).toMatchObject({
+      uncachedInputTokens: 50,
+      promptIncludesCacheRead: true,
+      promptIncludesCacheWrite: true,
+      cacheWrite5mTokens: 3,
+      cacheWrite1hTokens: 7,
+      reasoningTokens: 4,
+    });
+    expect(toolResp.usage.providerUsage).not.toHaveProperty('costUsd');
+
+    const streamEvents = [
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_s1","model":"claude-sonnet-4-5","usage":{"input_tokens":60,"output_tokens":0,"cache_read_input_tokens":12,"cache_creation":{"ephemeral_5m_input_tokens":6,"ephemeral_1h_input_tokens":2}}}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":18,"output_tokens_details":{"reasoning_tokens":5},"cost_usd":"0.000500000000001"}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ].join('');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(streamEvents, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    })));
+    const captured: unknown[] = [];
+    const options = {
+      metadata: { onUsage: (u: unknown) => captured.push(u) },
+    } as Parameters<VibeProxyLLM['stream']>[1];
+    const chunks: string[] = [];
+    for await (const c of adapter.stream('hi', options)) {
+      chunks.push(c);
+    }
+    expect(chunks).toEqual(['hi']);
+    expect(captured).toEqual([
+      expect.objectContaining({
+        model: 'claude-sonnet-4-5',
+        promptTokens: 80,
+        completionTokens: 18,
+        uncachedInputTokens: 60,
+        promptIncludesCacheRead: true,
+        promptIncludesCacheWrite: true,
+        cacheReadTokens: 12,
+        cacheWriteTokens: 8,
+        cacheWrite5mTokens: 6,
+        cacheWrite1hTokens: 2,
+        reasoningTokens: 5,
+        costUsd: '0.000500000000001',
+      }),
+    ]);
+
+    const toolStreamEvents = [
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_ts","model":"claude-sonnet-4-5","usage":{"input_tokens":45,"output_tokens":0,"cache_read_input_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":3}}}}\n\n',
+      'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7,"cache_creation":{"ephemeral_1h_input_tokens":4},"output_tokens_details":{"reasoning_tokens":2},"cost_usd":"0.00075"}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ].join('');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(toolStreamEvents, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    })));
+    const deltas: string[] = [];
+    const streamedToolResp = await adapter.chatWithTools(
+      [{ role: 'user', content: 'hi' }],
+      { tools: [], onTextDelta: (d) => deltas.push(d) },
+    );
+    expect(deltas).toEqual(['ok']);
+    expect(streamedToolResp.costUsd).toBe(0.00075);
+    expect(streamedToolResp.usage).toMatchObject({
+      promptTokens: 57,
+      completionTokens: 7,
+      cacheReadTokens: 5,
+      cacheWriteTokens: 7,
+    });
+    expect(streamedToolResp.usage.providerUsage).toMatchObject({
+      uncachedInputTokens: 45,
+      promptIncludesCacheRead: true,
+      promptIncludesCacheWrite: true,
+      cacheWrite5mTokens: 3,
+      cacheWrite1hTokens: 4,
+      reasoningTokens: 2,
+      costUsd: '0.00075',
+    });
+  });
+
+  it('reports total promptTokens with explicit uncachedInputTokens and suppresses onUsage when streamed output lacks message_delta usage', async () => {
+    const adapter = new VibeProxyLLM({
+      baseURL: 'http://127.0.0.1:8317',
+      apiKey: 'test-key',
+      model: 'gpt-6-luna',
+    });
+
+    const partialStreamEvents = [
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_p1","model":"gpt-6-luna","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":20}}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"partial output"}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ].join('');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(partialStreamEvents, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    })));
+    const partialCaptured: unknown[] = [];
+    const partialChunks: string[] = [];
+    for await (const c of adapter.stream('hi', {
+      metadata: { onUsage: (u: unknown) => partialCaptured.push(u) },
+    } as Parameters<VibeProxyLLM['stream']>[1])) {
+      partialChunks.push(c);
+    }
+    expect(partialChunks).toEqual(['partial output']);
+    expect(partialCaptured).toEqual([]);
+
+    const completeStreamEvents = [
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_p2","model":"gpt-6-luna","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":20}}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":4}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ].join('');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(completeStreamEvents, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    })));
+    const verifiedCaptured: unknown[] = [];
+    for await (const _ of adapter.stream('hi', {
+      metadata: { onUsage: (u: unknown) => verifiedCaptured.push(u) },
+    } as Parameters<VibeProxyLLM['stream']>[1])) {
+      // consume stream
+    }
+    expect(verifiedCaptured).toEqual([
+      expect.objectContaining({
+        promptTokens: 70,
+        completionTokens: 4,
+        uncachedInputTokens: 50,
+        cacheReadTokens: 20,
+        promptIncludesCacheRead: true,
+        promptIncludesCacheWrite: true,
+      }),
+    ]);
+  });
 });
 
 describe('Messages input accounting', () => {

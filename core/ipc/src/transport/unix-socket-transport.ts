@@ -183,10 +183,12 @@ export class UnixSocketTransport implements ITransport {
 
     const remainingTimeout = timeout - (Date.now() - startedAt);
     if (remainingTimeout <= 0) { throw new TimeoutError(`Adapter call timed out after ${timeout}ms`, timeout); }
-    const outboundCall: AdapterCall = this.config.authToken
+    const callAuthToken = (call.context as { authToken?: string } | undefined)?.authToken;
+    const effectiveAuthToken = callAuthToken ?? this.config.authToken;
+    const outboundCall: AdapterCall = effectiveAuthToken
       ? {
         ...call,
-        context: { ...call.context, authToken: this.config.authToken },
+        context: { ...call.context, authToken: effectiveAuthToken },
       }
       : call;
 
@@ -196,7 +198,7 @@ export class UnixSocketTransport implements ITransport {
         const pending = this.pending.get(outboundCall.requestId);
         pending?.signal?.removeEventListener('abort', pending.abortHandler!);
         this.pending.delete(outboundCall.requestId);
-        this.sendCancel(outboundCall.requestId);
+        this.sendCancel(outboundCall.requestId, effectiveAuthToken);
         reject(new TimeoutError(`Adapter call timed out after ${timeout}ms`, timeout));
       }, remainingTimeout);
 
@@ -207,7 +209,7 @@ export class UnixSocketTransport implements ITransport {
           if (this.pending.get(outboundCall.requestId) !== pending) { return; }
           clearTimeout(timer);
           this.pending.delete(outboundCall.requestId);
-          this.sendCancel(outboundCall.requestId);
+          this.sendCancel(outboundCall.requestId, effectiveAuthToken);
           reject(createTransportAbortError(signal));
         };
         signal.addEventListener('abort', pending.abortHandler, { once: true });
@@ -239,11 +241,12 @@ export class UnixSocketTransport implements ITransport {
     });
   }
 
-  private sendCancel(requestId: string): void {
+  private sendCancel(requestId: string, authToken?: string): void {
+    const token = authToken ?? this.config.authToken;
     const cancel = {
       type: 'adapter:cancel',
       requestId,
-      ...(this.config.authToken ? { context: { authToken: this.config.authToken } } : {}),
+      ...(token ? { context: { authToken: token } } : {}),
     };
     try { this.socket?.write(`${JSON.stringify(cancel)}\n`, 'utf8'); } catch { /* disconnected sockets abort server-side on close */ }
   }
@@ -342,8 +345,12 @@ export class UnixSocketTransport implements ITransport {
       await this.connect();
       const socket = this.socket;
       if (!socket || socket.destroyed) { return; }
-      const message = this.config.authToken && typeof msg === 'object' && msg !== null
-        ? { ...msg, context: { authToken: this.config.authToken } } : msg;
+      const existingContext = typeof msg === 'object' && msg !== null && 'context' in msg && typeof (msg as { context?: unknown }).context === 'object' && (msg as { context?: unknown }).context !== null
+        ? (msg as { context: Record<string, unknown> }).context
+        : undefined;
+      const effectiveToken = (typeof existingContext?.authToken === 'string' ? existingContext.authToken : undefined) ?? this.config.authToken;
+      const message = effectiveToken && typeof msg === 'object' && msg !== null
+        ? { ...msg, context: { ...existingContext, authToken: effectiveToken } } : msg;
       await new Promise<void>((resolve, reject) => {
         socket.write(JSON.stringify(message) + '\n', 'utf8', error => error ? reject(error) : resolve());
       });

@@ -76,6 +76,17 @@ export const PERMISSIONS = Object.freeze({
   REGISTRY_ADMIN: 'registry:admin',
   /** Publish and manage own packages in Marketplace Registry (ADR-0063). */
   REGISTRY_PUBLISH: 'registry:publish',
+  /**
+   * Read quota policies, usage snapshots, receipts, and alerts in allowed scope (ADR-0076).
+   * Installation-operator authority is intentionally NOT in tenant `PERMISSIONS`.
+   */
+  QUOTAS_READ: 'quotas:read',
+  /**
+   * Manage quota policies, overrides, boosts, reconciliation, and corrections in allowed scope (ADR-0076).
+   * Does NOT implicitly grant `quotas:read` or `projects:write`.
+   * Installation-operator authority is intentionally NOT in tenant `PERMISSIONS`.
+   */
+  QUOTAS_WRITE: 'quotas:write',
 } as const);
 
 /**

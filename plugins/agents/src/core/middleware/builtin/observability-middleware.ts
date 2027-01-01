@@ -232,12 +232,18 @@ export class ObservabilityMiddleware {
     this._emit(event);
   }
 
-  onStop(ctx: RunContext, reason: string): void {
+  onStop(
+    ctx: RunContext,
+    reason: string,
+    meta?: { reasonCode?: string; errorEnvelope?: import('@kb-labs/sdk').ErrorEnvelope },
+  ): void {
     const filesCreated = ctx.meta.get<string[]>('files', 'created') ?? [];
     const filesModified = ctx.meta.get<string[]>('files', 'modified') ?? [];
     const finalAnswer = ctx.meta.get<string>('agent', 'finalAnswer') ?? '';
-    const success = ctx.meta.get<boolean>('agent', 'success') ?? (reason === 'report_complete' || reason === 'no_tool_calls');
+    const stopReason = meta?.reasonCode ?? reason;
+    const success = ctx.meta.get<boolean>('agent', 'success') ?? (stopReason === 'report_complete' || stopReason === 'no_tool_calls');
     const changeVerification = ctx.meta.get<AgentEndEvent['data']['changeVerification']>('agent', 'changeVerification');
+    const isQuotaExceeded = stopReason === 'quota_exceeded';
     const event: AgentEndEvent = {
       ...makeBase('agent:end', this.agentId, this.parentAgentId, this.sessionId),
       data: {
@@ -249,7 +255,9 @@ export class ObservabilityMiddleware {
         durationMs: Date.now() - this._startedAt,
         filesCreated,
         filesModified,
-        stopReason: reason,
+        stopReason,
+        ...(meta?.errorEnvelope ? { errorEnvelope: meta.errorEnvelope } : {}),
+        ...(isQuotaExceeded ? { resumable: true } : {}),
       },
     } as AgentEndEvent;
     this._emit(event);

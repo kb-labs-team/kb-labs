@@ -25,6 +25,7 @@ import { createErrorEnvelope, withProcessSensitiveValues } from '@kb-labs/core-p
 import { matchesProjectCommandExecutionProof, PROJECT_COMMAND_EXECUTION_PROOF_HEADER, PROJECT_RUNTIME_TOKEN_ENV } from '@kb-labs/shared-daemon';
 import type { ExecutionRequest } from '@kb-labs/plugin-execution-factory';
 import { platform } from '@kb-labs/core-runtime';
+import { executionBillingRegistry } from './execution-workers.js';
 
 const MAX_ARGUMENTS = 128;
 const MAX_ARGUMENT_LENGTH = 8 * 1024;
@@ -323,6 +324,40 @@ export async function registerProjectCommandExecutionRoute(
     reply.raw.flushHeaders();
     writeEvent(reply, { type: 'execution:output', requestId, executionId, stream: 'stderr', data: `Executing ${body.pluginId} ${body.commandPath} in project runtime\n`, timestamp: Date.now() });
 
+    const billingProjectId =
+      options.projectId === '_platform' || options.projectId === '_org'
+        ? '_org'
+        : options.projectId;
+    executionBillingRegistry.register(executionId, {
+      installationId: process.env.KB_INSTALLATION_ID ?? 'default',
+      mode: descriptor.mode ?? (isExplicitSecured ? 'secured' : 'local'),
+      tenantId: tenantId ?? 'local',
+      projectId: billingProjectId,
+      subjectKind: callerIdentity?.caller?.principalType === 'platform-app'
+        ? 'app'
+        : callerIdentity?.caller?.principalType === 'automation'
+          ? 'automation'
+          : callerIdentity?.userId
+            ? 'user'
+            : 'service',
+      subjectId: callerIdentity?.userId ?? body.pluginId,
+      credentialKind: callerIdentity?.caller?.principalType === 'platform-app'
+        ? 'app'
+        : callerIdentity?.caller?.principalType === 'automation'
+          ? 'automation'
+          : callerIdentity?.caller?.principalType === 'pat'
+            ? 'pat'
+            : callerIdentity?.userId
+              ? 'user'
+              : 'local',
+      credentialId: callerIdentity?.userId ?? body.pluginId,
+      executingPluginId: body.pluginId,
+      executionId,
+      operationId: requestId,
+      fundingClass: 'caller',
+      settlementOwner: true,
+    });
+
     try {
       const result = await withProcessSensitiveValues(secrets, () => platform.executionBackend.execute(executionRequest, {
         signal: controller.signal,
@@ -402,6 +437,7 @@ export async function registerProjectCommandExecutionRoute(
         writeEvent(reply, { type: 'execution:done', requestId, executionId, exitCode: 1, durationMs: Date.now() - startedAt });
       }
     } finally {
+      executionBillingRegistry.delete(executionId);
       reply.raw.off('close', onResponseClose);
       if (!reply.raw.writableEnded) { reply.raw.end(); }
     }

@@ -2,6 +2,8 @@ import * as React from 'react';
 import { UIModal } from './UIModal';
 import { UIButton } from '../core/UIButton';
 import { useUIKitLocale } from '../i18n/locale-context';
+import { UI_OVERLAY_Z_INDEX } from './overlay-layers';
+import styles from './UIModal.module.css';
 
 export interface UIConfirmModalProps {
   open: boolean;
@@ -12,6 +14,8 @@ export interface UIConfirmModalProps {
   danger?: boolean;
   loading?: boolean;
   disabled?: boolean;
+  /** Optional z-index override (defaults to UI_OVERLAY_Z_INDEX.confirmModal = 660, above UIDrawer and UIModal) */
+  zIndex?: number;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
@@ -28,6 +32,7 @@ export function UIConfirmModal({
   danger = false,
   loading = false,
   disabled = false,
+  zIndex = UI_OVERLAY_Z_INDEX.confirmModal,
   onConfirm,
   onCancel,
 }: UIConfirmModalProps) {
@@ -37,6 +42,7 @@ export function UIConfirmModal({
       open={open}
       centered
       width={440}
+      zIndex={zIndex}
       closable={!loading}
       maskClosable={false}
       title={title}
@@ -46,7 +52,7 @@ export function UIConfirmModal({
         }
       }}
       footer={
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+        <div className={styles.confirmFooter}>
           <UIButton disabled={loading} onClick={onCancel}>
             {cancelLabel ?? messages.confirm.cancel}
           </UIButton>
@@ -63,7 +69,7 @@ export function UIConfirmModal({
       }
     >
       {description ? (
-        <div style={{ fontSize: 13, lineHeight: '20px', color: 'var(--text-secondary)' }}>
+        <div className={styles.confirmDescription}>
           {description}
         </div>
       ) : null}

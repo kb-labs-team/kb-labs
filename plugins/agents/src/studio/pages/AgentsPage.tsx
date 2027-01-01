@@ -19,12 +19,15 @@ import { WorkspaceControls, WorkspaceChoice, type WorkspaceOptions, type ToolAcc
 import { ModelControls, type ModelSettings } from '../components/ModelControls';
 import { ToolApprovals } from '../components/ToolApprovals';
 import { ConversationView } from '../components/ConversationView';
+import { QuotaComposerPill } from '../components/QuotaComposerPill';
+import { extractQuotaExceededInfo } from '../quota-display';
 import { AgentProjectSettings, useProjectSkills } from '../components/AgentProjectSettings';
 import { McpProposals } from '../components/McpProposals';
 import {
-  createInitialState, loadProjection, setTurn, advanceSeq, applyDelta, reconcileOptimistic,
+  createInitialState, loadProjection, setTurn, applyRunCompleted, applyDelta, reconcileOptimistic,
   type TurnReducerState,
 } from '../turn-reducer';
+import type { CallerQuotaStatus } from '@kb-labs/sdk';
 import { useAgentHarness } from '../hooks/useAgentHarness';
 import { formatResetRelative, useAgentLimits } from '../hooks/useAgentLimits';
 import { useWorkspaceContext } from '../hooks/useWorkspaceContext';
@@ -629,6 +632,14 @@ function AgentsPage() {
   const deleteQueueMutation = useMutateData<{ id: string }, QueueMutationResult>(
     (input) => `/v1/plugins/agents/sessions/${currentSessionId}/queue/${input.id}`, 'DELETE');
 
+  const quotaUrl = projectId
+    ? `/api/v1/account/quotas?projectId=${encodeURIComponent(projectId)}`
+    : '/api/v1/account/quotas';
+  const { data: quotaStatus, refetch: refetchQuotas } = useData<CallerQuotaStatus>(quotaUrl, {
+    retry: false,
+    staleTime: 30_000,
+  });
+
   useEffect(() => {
     if (!currentSessionId) { return; }
     if (selectedChat?.backendId) {
@@ -741,12 +752,15 @@ function AgentsPage() {
         }
         case 'run:completed': {
           if (!currentSessionId) { break; }
-          const { runId, success, stopped, summary, seq, turn } = data.payload;
+          const { runId, success, stopped, summary, seq, turn, stopReasonCode, errorEnvelope, resumable } = data.payload;
           const expectedRunId = currentRunId ?? runRecovery.interruptedRunId;
           if (expectedRunId && expectedRunId !== runId) { break; }
           latestLiveSeq.current = Math.max(latestLiveSeq.current, seq);
           dispatchRun({ type: 'finished', sessionId: currentSessionId, runId, success, stopped });
-          setReducerState((prev) => advanceSeq(turn ? setTurn(prev, turn) : prev, seq));
+          setReducerState((prev) =>
+            applyRunCompleted(prev, { runId, seq, turn, stopReasonCode, errorEnvelope, resumable }),
+          );
+          void refetchQuotas();
           console.log('[AgentsPage] Run completed:', summary);
           break;
         }
@@ -963,6 +977,86 @@ function AgentsPage() {
     responseMode, agentMode, setSearchParams, startRunMutation, messageApi, attachments, jumpToLatest, t,
   ]);
 
+  const handleResumeQuota = useCallback(async () => {
+    if (!currentSessionId || runStatus === 'running' || runStatus === 'stopping' || startRunMutation.isLoading) {
+      return;
+    }
+    const resumePrompt = t(
+      'quota.resumePrompt',
+      undefined,
+      'Continue from where the previous run stopped due to a quota limit.',
+    );
+    jumpToLatest();
+    const version = selectionVersion.current;
+    dispatchRun({ type: 'starting', sessionId: currentSessionId });
+    setCorrection(undefined);
+    const clientId = crypto.randomUUID();
+    const optimisticTurn: Turn = {
+      id: `optimistic-${clientId}`,
+      type: 'user',
+      sequence: Number.MAX_SAFE_INTEGER,
+      startedAt: new Date().toISOString(),
+      completedAt: new Date().toISOString(),
+      status: 'completed',
+      steps: [{ type: 'text', id: 'opt-1', timestamp: new Date().toISOString(), content: resumePrompt, role: 'user' }],
+      metadata: { agentId: 'user', clientId },
+    };
+    setOptimisticTurns((prev) => new Map(prev).set(clientId, optimisticTurn));
+    try {
+      const response = await startRunMutation.mutateAsync({
+        task: resumePrompt,
+        agentId,
+        sessionId: currentSessionId,
+        tier,
+        effort: modelSettings.effort,
+        toolPolicy: { mode: toolAccess },
+        ...(backendId !== 'native' ? { backendId: backendId as RunRequest['backendId'] } : {}),
+        enableEscalation,
+        responseMode,
+        mode: agentMode,
+        clientId,
+      });
+      if (version !== selectionVersion.current) { return; }
+      dispatchRun({ type: 'started', sessionId: response.sessionId, runId: response.runId });
+      setReducerState((prev) => setTurn(prev, response.userTurn));
+      setOptimisticTurns((prev) => {
+        const next = new Map(prev);
+        next.delete(clientId);
+        return next;
+      });
+    } catch (error) {
+      if (version !== selectionVersion.current) { return; }
+      setOptimisticTurns((prev) => {
+        const next = new Map(prev);
+        next.delete(clientId);
+        return next;
+      });
+      dispatchRun({ type: 'start-failed', sessionId: currentSessionId });
+      messageApi.error(
+        t(
+          'page.msg.failedStart',
+          { message: error instanceof Error ? error.message : String(error) },
+          `Failed to start: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
+    }
+  }, [
+    currentSessionId,
+    runStatus,
+    startRunMutation,
+    t,
+    jumpToLatest,
+    agentId,
+    tier,
+    modelSettings.effort,
+    toolAccess,
+    backendId,
+    enableEscalation,
+    responseMode,
+    agentMode,
+    messageApi,
+  ]);
+
   const handleStop = useCallback(async () => {
     if (!currentRunId || !currentSessionId) { return; }
     const version = selectionVersion.current;
@@ -1109,6 +1203,25 @@ function AgentsPage() {
     return [...baseById.values(), ...pending].sort(compareTurns);
   }, [isSwitchingSession, hasSnapshot, sessionTurnsData, reducerState.turnsById, optimisticTurns]);
 
+  useEffect(() => {
+    if (!isRunning || !currentSessionId || !currentRunId) { return; }
+    const terminalTurn = turns.find(
+      (turn) =>
+        turn.type === 'assistant' &&
+        turn.metadata?.runId === currentRunId &&
+        (turn.status === 'failed' || Boolean(extractQuotaExceededInfo(turn))),
+    );
+    if (terminalTurn) {
+      dispatchRun({
+        type: 'finished',
+        sessionId: currentSessionId,
+        runId: currentRunId,
+        success: false,
+        stopped: false,
+      });
+    }
+  }, [isRunning, currentSessionId, currentRunId, turns]);
+
   const activeConfirmationIdsKey = turns
     .flatMap((turn) => (
       turn.status === 'streaming' && turn.metadata.runId === currentRunId
@@ -1144,10 +1257,13 @@ function AgentsPage() {
     const lastUserTurn = [...turns].reverse().find((t) => t.type === 'user');
     if (!lastUserTurn) { return turns; }
 
-    const hasCompletedAssistantAfterUser = turns.some(
-      (t) => t.type === 'assistant' && t.status === 'completed' && t.sequence > lastUserTurn.sequence,
+    const hasTerminalAssistantAfterUser = turns.some(
+      (t) =>
+        t.type === 'assistant' &&
+        (t.status === 'completed' || t.status === 'failed' || Boolean(extractQuotaExceededInfo(t))) &&
+        t.sequence > lastUserTurn.sequence,
     );
-    if (hasCompletedAssistantAfterUser) { return turns; }
+    if (hasTerminalAssistantAfterUser) { return turns; }
 
     const loaderTurn: Turn = {
       id: `thinking-loader-${lastUserTurn.id}`,
@@ -1362,12 +1478,21 @@ function AgentsPage() {
       {currentSessionId || turnsWithThinkingLoader.length > 0 ? <div className={styles.transcriptOuter}>
         <div ref={scrollContainerRef} onScroll={handleTranscriptScroll} className={styles.transcriptScroll}>
         <div ref={transcriptContentRef} className={styles.transcriptInner}>
-          <ConversationView turns={turnsWithThinkingLoader} isLoading={!!currentSessionId && isLoading} isError={!!currentSessionId && turnsError}
-            onRetry={() => void refetchTurns()} onRetryTurn={handleRetryTurn}
+          <ConversationView
+            turns={turnsWithThinkingLoader}
+            isLoading={!!currentSessionId && isLoading}
+            isError={!!currentSessionId && turnsError}
+            onRetry={() => void refetchTurns()}
+            onRetryTurn={handleRetryTurn}
             onInsertDraft={handleInsertDraft}
             onOpenSurface={handleOpenSurface}
             onInspectRun={handleInspectRun}
-            sessionId={currentSessionId} onBranch={handleSessionChange} />
+            sessionId={currentSessionId}
+            projectId={projectId}
+            onBranch={handleSessionChange}
+            onResumeQuota={() => void handleResumeQuota()}
+            onQuotaRefresh={() => void refetchQuotas()}
+          />
         </div>
         </div>
         {showJumpToLatest && <div className={styles.jumpWrap}>
@@ -1438,6 +1563,7 @@ function AgentsPage() {
         className={`${styles.composerOuter} ${currentSessionId ? (compactViewport ? styles.composerOuterCompact : styles.composerOuterSession) : styles.composerOuterNew}`}
       >
         <div className={`${styles.composerInner} ${currentSessionId ? styles.composerInnerSession : styles.composerInnerNew}`}>
+          <QuotaComposerPill status={quotaStatus} />
           {!currentSessionId && handoffUrl && (
             <div role="status" className={styles.preflightBanner}>
               <UIIcon name="LinkOutlined" size="xs" color="tertiary" />

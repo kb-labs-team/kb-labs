@@ -1,0 +1,106 @@
+schema: kb.journey-spec/v1
+name: quotas-hub-and-spokes-secured
+description: Live unmocked Playwright-bridged Studio journey verifying secured-mode Quotas Hub & Contextual Spokes UX, alert routing, Balanced Team preset preview and monotonic undo, dual-unit drawer & backtest, +25% boost, Platform apps atomic inline cap, redacted Chat recovery, effective PDP Storage Cleanup Drawer, Agents checkpoint resume, and responsive Light/Dark EN/RU craft (S-503.3 through S-503.9, S-503.12, S-503.14).
+cases:
+  - S-503.3
+  - S-503.4
+  - S-503.5
+  - S-503.6
+  - S-503.7
+  - S-503.8
+  - S-503.9
+  - S-503.12
+  - S-503.14
+  - S-505.1
+  - S-505.2
+  - S-505.3
+  - S-505.4
+  - S-505.5
+  - S-505.10
+  - S-505.11
+  - S-505.12
+  - S-505.13
+  - S-505.14
+  - S-505.15
+vars:
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  baseUrl: "http://127.0.0.1:4000"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+scenarios:
+  - id: quotas-hub-and-spokes-secured-ui
+    name: Verify secured Quotas Hub, contextual spokes, RBAC/redaction, responsive EN/RU states, boost/cleanup flows, and Agent resume
+    cases:
+      - S-503.3
+      - S-503.4
+      - S-503.5
+      - S-503.6
+      - S-503.7
+      - S-503.8
+      - S-503.9
+      - S-503.12
+      - S-503.14
+      - S-505.1
+      - S-505.2
+      - S-505.3
+      - S-505.4
+      - S-505.5
+      - S-505.10
+      - S-505.11
+      - S-505.12
+      - S-505.13
+      - S-505.14
+      - S-505.15
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: verify-gateway-health
+        name: Confirm secured gateway health before running Studio Quotas specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: quotas-hub-and-spokes-secured-spec
+        name: Run live Playwright Quotas Hub & Spokes secured specs
+        cases:
+          - S-503.3
+          - S-503.4
+          - S-503.5
+          - S-503.6
+          - S-503.7
+          - S-503.8
+          - S-503.9
+          - S-503.12
+          - S-503.14
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: secured
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/quotas-hub-and-spokes-secured.spec.ts
+            - --grep
+            - '@S-503\.(3|4|5|6|7|8|9|12|14)\b'
+      - id: quotas-model-pricing-secured-spec
+        name: Run live Playwright S-505 Model Pricing Catalog secured specs
+        cases:
+          - S-505.1
+          - S-505.2
+          - S-505.3
+          - S-505.4
+          - S-505.5
+          - S-505.10
+          - S-505.11
+          - S-505.12
+          - S-505.13
+          - S-505.14
+          - S-505.15
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: secured
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/quotas-model-pricing-secured.spec.ts
+            - --grep
+            - '@S-505\.'

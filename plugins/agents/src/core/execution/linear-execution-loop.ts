@@ -28,6 +28,7 @@ import type {
   ControlAction, ExecutionLoop, LoopContext, LoopResult, LoopOutput, LLMCallResult,
   RunContext, ToolCallInput, ToolOutput,
 } from '../../sdk/index.js';
+import { extractQuotaExceededPayload } from './quota-helpers.js';
 
 import { canonicalJson } from '../tools/canonical-json.js';
 
@@ -117,6 +118,10 @@ export class LinearExecutionLoop implements ExecutionLoop {
         response = await ctx.callLLM();
       } catch (err) {
         if (isAborted(run)) { return aborted(); }
+        const quotaPayload = extractQuotaExceededPayload(err);
+        if (quotaPayload) {
+          return quotaExceededStop(run, quotaPayload);
+        }
         const msg = err instanceof Error ? err.message : String(err);
         return failure(`LLM call failed: ${msg}`);
       }
@@ -161,6 +166,25 @@ function isAborted(run: RunContext): boolean {
 
 function aborted(): LoopResult {
   return complete({ priority: PRIORITY.ABORT, reasonCode: 'abort_signal', reason: 'Execution aborted' });
+}
+
+function quotaExceededStop(
+  run: RunContext,
+  quotaPayload: NonNullable<ReturnType<typeof extractQuotaExceededPayload>>,
+): LoopResult {
+  run.meta.set('quota', 'exceeded', quotaPayload);
+  run.meta.set('quota', 'errorEnvelope', quotaPayload.envelope);
+  return complete({
+    priority: PRIORITY.HARD_BUDGET,
+    reasonCode: 'quota_exceeded',
+    reason: quotaPayload.envelope.message,
+    answer: quotaPayload.envelope.message,
+    metadata: {
+      errorEnvelope: quotaPayload.envelope,
+      resumable: true,
+      quota: quotaPayload,
+    },
+  });
 }
 
 function beforeModelCall(run: RunContext, action: ControlAction): LoopResult | undefined {
@@ -412,7 +436,12 @@ class RunReports {
       }
       this.lastRejection = rejection;
       return { accepted: false };
-    } catch {
+    } catch (err) {
+      const quotaPayload = extractQuotaExceededPayload(err);
+      if (quotaPayload) {
+        await ctx.afterIteration();
+        return { accepted: false, stop: quotaExceededStop(run, quotaPayload) };
+      }
       await ctx.afterIteration();
       return { accepted: false, stop: failure('Report validation failed: could not validate the final report') };
     }
@@ -518,6 +547,11 @@ async function executeBatch(
     reports.observe(run, batch);
     progress.observe(batch);
   } catch (err) {
+    const quotaPayload = extractQuotaExceededPayload(err);
+    if (quotaPayload) {
+      await ctx.afterIteration();
+      return quotaExceededStop(run, quotaPayload);
+    }
     const msg = err instanceof Error ? err.message : String(err);
     await ctx.afterIteration();
     if (isAborted(run)) { return aborted(); }

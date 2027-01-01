@@ -11,10 +11,28 @@
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { platform } from '@kb-labs/core-runtime';
-import type { ILogger } from '@kb-labs/core-platform';
+import {
+  ErrorEnvelopeError,
+  getCatalogEntry,
+  isErrorCode,
+  isQuotaExceededError,
+  normalizeDisjointLlmUsage,
+  totalTokensFromDisjoint,
+  type ILogger,
+  type PricingCatalogService,
+  type PricingDecision,
+  type QuotaGovernanceEngine,
+  type QuotaMetric,
+  type QuotaResource,
+  type UsagePricingConfig,
+} from '@kb-labs/core-platform';
 import { PermissionError, type PermissionSpec, type PlatformServices } from '@kb-labs/plugin-contracts';
 import { applyPluginGovernance, normalizeExecutionScope } from '@kb-labs/plugin-runtime';
-import type { PlatformAppsStore } from '@kb-labs/gateway-auth';
+import type {
+  IPolicyDecisionPoint,
+  PlatformAppsStore,
+  UnifiedPolicyDecisionPoint,
+} from '@kb-labs/gateway-auth';
 import { sendAuthError } from '../auth/error-response.js';
 import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { createErrorEnvelope, toErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
@@ -24,10 +42,22 @@ import {
   type PlatformCallRequest,
 } from '@kb-labs/gateway-contracts';
 import {
-  createLlmBudgetGuard,
+  admitAndDispatchGatewayReservations,
+  authorizeRetryForReservations,
+  buildGatewayBillingContext,
+  computeGatewaySettledCostDetails,
+  createGatewayQuotaEngine,
+  estimateGatewayCostHold,
   estimateTextTokens,
-  type LlmBudgetGuard,
-  type LlmBudgetReservation,
+  evaluatePlatformAppLlmModelGrant,
+  finalizeFailedQuotaReservations,
+  isPlatformAppRecordActive,
+  markPendingReconciliationForReservations,
+  resolveHeaderScopedAuthContext,
+  settleAllActiveQuotaReservations,
+  type ActiveQuotaReservation,
+  type AdmitGatewayReservationSpec,
+  type GatewayCostEstimate,
 } from '../llm/budget-guard.js';
 
 // ── Method allowlist ──────────────────────────────────────────────────────
@@ -167,7 +197,13 @@ function streamErrorEnvelope(
 export interface PlatformRouteOptions {
   platformApps?: PlatformAppsStore;
   authEnabled?: boolean;
-  budgetGuard?: LlmBudgetGuard;
+  quotaEngine?: QuotaGovernanceEngine;
+  pricingCatalog?: PricingCatalogService;
+  pdp?: IPolicyDecisionPoint | UnifiedPolicyDecisionPoint;
+  installationId?: string;
+  pricingConfig?: UsagePricingConfig;
+  configuredAdapters?: { llm?: string; embeddings?: string };
+  now?: () => number;
 }
 
 function buildSecuredCallerPermissions(adapterName: string, methodName: string, args: unknown[]): PermissionSpec {
@@ -233,15 +269,216 @@ function buildRawPlatformView(): PlatformServices {
 
 // ── Route registration ────────────────────────────────────────────────────
 
+const QUOTA_RESOURCES = new Set<QuotaResource>([
+  'llm',
+  'embeddings',
+  'vectorStore',
+  'storage',
+  'runtime.fs',
+  'documentDatabase',
+  'kvStore',
+  'notifier',
+  'eventBus',
+  'cache',
+]);
+
+function inferQuotaAdmission(
+  adapterName: string,
+  methodName: string,
+  args: unknown[],
+): {
+  resource: QuotaResource;
+  metric: QuotaMetric;
+  estimatedUnits: bigint;
+  estimatedInputTokens: number;
+  maxOutputTokens: number;
+  serializedRequest: string;
+  messageCount: number;
+  toolCount: number;
+  model?: string;
+} | null {
+  if (adapterName === 'llm') {
+    const promptArg = args[0];
+    const optsArg =
+      args[1] && typeof args[1] === 'object'
+        ? (args[1] as { maxTokens?: number; systemPrompt?: unknown; tools?: unknown; model?: unknown })
+        : undefined;
+    const serializedRequest = JSON.stringify({
+      prompt: promptArg ?? '',
+      systemPrompt: optsArg?.systemPrompt ?? '',
+      tools: optsArg?.tools ?? [],
+    });
+    const estimatedInputTokens = estimateTextTokens(serializedRequest);
+    const maxTokens =
+      typeof optsArg?.maxTokens === 'number' && Number.isFinite(optsArg.maxTokens) && optsArg.maxTokens > 0
+        ? Math.ceil(optsArg.maxTokens)
+        : 2048;
+    const model = typeof optsArg?.model === 'string' ? optsArg.model : undefined;
+    const messageCount = Array.isArray(promptArg) ? promptArg.length : 1;
+    const toolCount = Array.isArray(optsArg?.tools) ? optsArg.tools.length : 0;
+    return {
+      resource: 'llm',
+      metric: 'llm.tokens',
+      estimatedUnits: BigInt(estimatedInputTokens + maxTokens),
+      estimatedInputTokens,
+      maxOutputTokens: maxTokens,
+      serializedRequest,
+      messageCount,
+      toolCount,
+      model,
+    };
+  }
+  if (adapterName === 'embeddings') {
+    const promptArg = args[0];
+    const serializedRequest = typeof promptArg === 'string' ? promptArg : JSON.stringify(promptArg ?? '');
+    const estimatedInputTokens = estimateTextTokens(serializedRequest);
+    // Ignore caller-supplied args[1].model for billing (P2-4); use server adapter model only.
+    return {
+      resource: 'embeddings',
+      metric: 'embeddings.tokens',
+      estimatedUnits: BigInt(estimatedInputTokens),
+      estimatedInputTokens,
+      maxOutputTokens: 0,
+      serializedRequest,
+      messageCount: Array.isArray(promptArg) ? promptArg.length : 1,
+      toolCount: 0,
+    };
+  }
+  if (adapterName === 'vectorStore' && methodName === 'upsert') {
+    const items = Array.isArray(args[0]) ? args[0].length : 1;
+    return {
+      resource: 'vectorStore',
+      metric: 'vectorStore.write_ops',
+      estimatedUnits: BigInt(Math.max(1, items)),
+      estimatedInputTokens: 0,
+      maxOutputTokens: 0,
+      serializedRequest: '',
+      messageCount: 0,
+      toolCount: 0,
+    };
+  }
+  if (adapterName === 'storage' && methodName === 'write') {
+    const payload = args[1];
+    const bytes =
+      payload instanceof Uint8Array
+        ? payload.byteLength
+        : typeof payload === 'string'
+          ? Buffer.byteLength(payload, 'utf8')
+          : Buffer.byteLength(JSON.stringify(payload ?? ''), 'utf8');
+    return {
+      resource: 'storage',
+      metric: 'storage.write_bytes',
+      estimatedUnits: BigInt(Math.max(0, bytes)),
+      estimatedInputTokens: 0,
+      maxOutputTokens: 0,
+      serializedRequest: '',
+      messageCount: 0,
+      toolCount: 0,
+    };
+  }
+  return null;
+}
+
 export function registerPlatformRoutes(
   app: FastifyInstance,
   logger: ILogger,
   options?: PlatformRouteOptions,
 ): void {
   const securedMode = options?.authEnabled !== false;
-  const budgetGuard = securedMode
-    ? (options?.budgetGuard ?? createLlmBudgetGuard({ kv: (platform as { kvStore?: { incr: (k: string, d: number) => Promise<number>; expire: (k: string, ttl: number) => Promise<boolean>; ttl: (k: string) => Promise<number | null> } }).kvStore }))
-    : undefined;
+  const now = options?.now ?? Date.now;
+  const quotaEngine = options?.quotaEngine ?? createGatewayQuotaEngine({ logger, now });
+
+  app.get<{ Querystring: { resource?: string } }>(
+    '/platform/v1/quotas/self',
+    {
+      config: { uxFixture: { validResult: 'error-envelope' }, authScope: 'self' },
+      schema: {
+        tags: ['Platform', 'Quotas'],
+        summary: 'Read-only quota status for the calling app or user (0 reservations)',
+        querystring: {
+          type: 'object',
+          properties: { resource: { type: 'string' } },
+          additionalProperties: false,
+        },
+        response: {
+          200: {
+            type: 'object',
+            properties: {
+              ok: { type: 'boolean', const: true },
+              data: {
+                type: 'object',
+                properties: {
+                  items: { type: 'array' },
+                  parentHealth: { type: 'string', enum: ['healthy', 'approaching', 'exhausted'] },
+                  volatileKvWarning: { type: 'boolean' },
+                  evaluatedAtMs: { type: 'number' },
+                },
+                required: ['items', 'parentHealth', 'evaluatedAtMs'],
+              },
+            },
+            required: ['ok', 'data'],
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const auth = request.authContext;
+      if (!auth) {
+        return sendAuthError(reply, 401);
+      }
+      if (auth.source === 'host-runner') {
+        return sendAuthError(reply, 403, undefined, 'Host runner credentials cannot read quota status.');
+      }
+
+      const rawResource = request.query?.resource;
+      if (rawResource !== undefined && !QUOTA_RESOURCES.has(rawResource as QuotaResource)) {
+        return sendPlatformFailure(
+          reply,
+          400,
+          createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            message: `Unknown quota resource: "${rawResource}".`,
+            correlationId: String(request.id),
+          }),
+        );
+      }
+      const resource = rawResource as QuotaResource | undefined;
+
+      let appRecord: Awaited<ReturnType<PlatformAppsStore['findActiveById']>> = null;
+      if (auth.source === 'platform-app') {
+        const appId = auth.appId ?? auth.userId;
+        const fresh = await options?.platformApps?.findActiveById(appId, auth.namespaceId);
+        if (!isPlatformAppRecordActive(fresh, now())) {
+          return sendAuthError(reply, 401, undefined, 'Platform app credential is invalid, revoked, or expired.');
+        }
+        appRecord = fresh;
+      }
+
+      const statusEngine = options?.quotaEngine ?? quotaEngine ?? createGatewayQuotaEngine({ logger, now });
+      if (!statusEngine) {
+        return reply.code(200).send(
+          createUxSuccessResult({
+            items: [],
+            parentHealth: 'healthy' as const,
+            evaluatedAtMs: now(),
+          }),
+        );
+      }
+
+      const billing = buildGatewayBillingContext(auth, {
+        installationId: options?.installationId,
+        mode: securedMode ? 'secured' : 'local',
+        operationId: String(request.id),
+        appRecord: appRecord ?? undefined,
+      });
+
+      const status = await statusEngine.getCallerStatus({
+        billing,
+        resource,
+        nowMs: now(),
+      });
+      return reply.code(200).send(createUxSuccessResult(status));
+    },
+  );
   app.get(
     ADAPTER_CATALOG_PATH,
     {
@@ -360,11 +597,53 @@ export function registerPlatformRoutes(
       // 3. Resolve adapter instance (governed for platform-app and secured non-app callers)
       let adapter: unknown | undefined;
       let method: unknown;
+      let platformAppRecord: Awaited<ReturnType<PlatformAppsStore['findActiveById']>> = null;
+      let effectiveAuth = auth;
+      let governedByPluginPipeline = false;
       if (auth.source === 'platform-app') {
         const appId = auth.appId ?? auth.userId;
         const appRecord = await options?.platformApps?.findActiveById(appId, auth.namespaceId);
-        if (!appRecord) {
+        if (!isPlatformAppRecordActive(appRecord, now())) {
           return sendAuthError(reply, 401, undefined, 'Platform app credential is invalid or revoked.');
+        }
+        platformAppRecord = appRecord;
+        const scopedAppAuth = await resolveHeaderScopedAuthContext({
+          auth,
+          headers: request.headers as Record<string, string | string[] | undefined>,
+          securedMode,
+          pdp: options?.pdp,
+          appRecord,
+        });
+        if (!scopedAppAuth.ok) {
+          return sendPlatformFailure(
+            reply,
+            scopedAppAuth.status,
+            createErrorEnvelope(scopedAppAuth.code, { message: scopedAppAuth.message }),
+          );
+        }
+        effectiveAuth = scopedAppAuth.auth;
+        if (adapterName === 'llm') {
+          const optsArg =
+            args[1] && typeof args[1] === 'object'
+              ? (args[1] as { model?: unknown })
+              : undefined;
+          const requestedModel = typeof optsArg?.model === 'string' ? optsArg.model : undefined;
+          const rawLlm = resolveAdapter('llm') as { model?: unknown } | undefined;
+          const candidateModels = requestedModel
+            ? [requestedModel]
+            : typeof rawLlm?.model === 'string'
+              ? [rawLlm.model]
+              : [];
+          const grant = evaluatePlatformAppLlmModelGrant(
+            appRecord.manifestPermissions,
+            candidateModels,
+          );
+          if (!grant.allowed) {
+            return sendPlatformFailure(reply, 403, createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: 'platform.llm' },
+              cause: grant.reason,
+            }));
+          }
         }
         try {
           const scope = normalizeExecutionScope({
@@ -375,6 +654,12 @@ export function registerPlatformRoutes(
             actorType: 'app',
             principalId: appRecord.appId,
           });
+          const appBilling = buildGatewayBillingContext(effectiveAuth, {
+            installationId: options?.installationId,
+            mode: 'secured',
+            operationId: String(request.id),
+            appRecord,
+          });
           const governed = applyPluginGovernance(
             buildRawPlatformView(),
             appRecord.manifestPermissions as PermissionSpec,
@@ -383,7 +668,15 @@ export function registerPlatformRoutes(
             undefined,
             undefined,
             scope,
+            false,
+            undefined,
+            {
+              billing: appBilling,
+              ...(adapterName !== 'llm' && quotaEngine ? { quotaEngine } : {}),
+              ...(options?.pricingConfig ? { usagePricing: options.pricingConfig } : {}),
+            },
           );
+          governedByPluginPipeline = adapterName !== 'llm' && Boolean(quotaEngine);
           adapter = (governed as unknown as Record<string, unknown>)[adapterName];
           if (!adapter) {
             return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
@@ -402,6 +695,20 @@ export function registerPlatformRoutes(
           throw err;
         }
       } else if (securedMode) {
+        const scopedUserAuth = await resolveHeaderScopedAuthContext({
+          auth,
+          headers: request.headers as Record<string, string | string[] | undefined>,
+          securedMode,
+          pdp: options?.pdp,
+        });
+        if (!scopedUserAuth.ok) {
+          return sendPlatformFailure(
+            reply,
+            scopedUserAuth.status,
+            createErrorEnvelope(scopedUserAuth.code, { message: scopedUserAuth.message }),
+          );
+        }
+        effectiveAuth = scopedUserAuth.auth;
         const rawAdapter = resolveAdapter(adapterName);
         if (!rawAdapter) {
           return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
@@ -411,11 +718,16 @@ export function registerPlatformRoutes(
         try {
           const scope = normalizeExecutionScope({
             mode: 'secured',
-            tenantId: auth.namespaceId,
-            projectId: auth.projectId ?? '_platform',
-            userId: auth.type === 'user' ? auth.userId : '_system',
+            tenantId: effectiveAuth.namespaceId,
+            projectId: effectiveAuth.projectId ?? '_platform',
+            userId: effectiveAuth.type === 'user' ? effectiveAuth.userId : '_system',
             actorType: 'plugin',
-            principalId: `_principal_${auth.type}`,
+            principalId: `_principal_${effectiveAuth.type}`,
+          });
+          const userBilling = buildGatewayBillingContext(effectiveAuth, {
+            installationId: options?.installationId,
+            mode: 'secured',
+            operationId: String(request.id),
           });
           const callerPermissions = buildSecuredCallerPermissions(adapterName, methodName, args);
           const governed = applyPluginGovernance(
@@ -426,7 +738,15 @@ export function registerPlatformRoutes(
             undefined,
             undefined,
             scope,
+            false,
+            undefined,
+            {
+              billing: userBilling,
+              ...(adapterName !== 'llm' && quotaEngine ? { quotaEngine } : {}),
+              ...(options?.pricingConfig ? { usagePricing: options.pricingConfig } : {}),
+            },
           );
+          governedByPluginPipeline = adapterName !== 'llm' && Boolean(quotaEngine);
           adapter = (governed as unknown as Record<string, unknown>)[adapterName];
           if (!adapter) {
             return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
@@ -470,38 +790,274 @@ export function registerPlatformRoutes(
         }));
       }
 
-      // Atomic LLM/embeddings spend/token circuit-breaker in secured mode
-      let llmReservation: LlmBudgetReservation | undefined;
+      // Authoritative quota reservation (tx1 -> tx_dispatch) strictly before adapter I/O / SSE headers
+      let activeReservations: ActiveQuotaReservation[] = [];
+      let costEstimate: GatewayCostEstimate | undefined;
+      let resolvedModelForSettlement: string | undefined;
+      let pricingProviderKeyForSettlement: string | undefined;
       let estimatedInputTokens = 0;
-      let streamedChars = 0;
-      if ((adapterName === 'llm' || adapterName === 'embeddings') && budgetGuard) {
-        const promptArg = args[0];
-        const optsArg = args[1] && typeof args[1] === 'object'
-          ? args[1] as { maxTokens?: number; systemPrompt?: unknown; tools?: unknown }
-          : undefined;
-        const promptText = typeof promptArg === 'string' ? promptArg : JSON.stringify(promptArg ?? '');
-        const systemPromptText = typeof optsArg?.systemPrompt === 'string' ? optsArg.systemPrompt : '';
-        const toolsText = optsArg?.tools !== undefined ? JSON.stringify(optsArg.tools) : '';
-        estimatedInputTokens = estimateTextTokens(promptText + systemPromptText + toolsText);
-        const requestedMaxTokens = adapterName === 'embeddings'
-          ? 1
-          : (typeof optsArg?.maxTokens === 'number' ? optsArg.maxTokens : undefined);
-        const budgetResult = await budgetGuard.reserve({
-          tenantId: auth.namespaceId,
-          estimatedInputTokens,
-          requestedMaxTokens,
+      let streamedBytes = 0;
+      const admission = inferQuotaAdmission(adapterName, methodName, args);
+      if (admission) {
+        estimatedInputTokens = admission.estimatedInputTokens;
+      }
+      if (!governedByPluginPipeline && admission && quotaEngine) {
+        const rawAdapterForModel = resolveAdapter(adapterName) as {
+          model?: unknown;
+          getModel?: () => unknown;
+        } | undefined;
+        const adapterConfiguredModel =
+          typeof rawAdapterForModel?.model === 'string' && rawAdapterForModel.model.trim()
+            ? rawAdapterForModel.model.trim()
+            : typeof rawAdapterForModel?.getModel === 'function'
+              ? (() => {
+                  const m = rawAdapterForModel.getModel!();
+                  return typeof m === 'string' && m.trim() ? m.trim() : undefined;
+                })()
+              : undefined;
+        // For embeddings, always trust the server-configured adapter model, never caller args (P2-4).
+        const resolvedModel =
+          admission.resource === 'embeddings'
+            ? adapterConfiguredModel
+            : (admission.model ?? adapterConfiguredModel);
+        resolvedModelForSettlement = resolvedModel;
+        const billing = buildGatewayBillingContext(effectiveAuth, {
+          installationId: options?.installationId,
+          mode: securedMode ? 'secured' : 'local',
+          operationId: String(request.id),
+          appRecord: platformAppRecord ?? undefined,
         });
-        if (!budgetResult.allowed) {
-          return reply
-            .code(429)
-            .header('Retry-After', String(budgetResult.retryAfterSec))
-            .send(createUxFailureResult(createErrorEnvelope('KB_RUNTIME_RATE_LIMITED', {
-              details: { retryAfter: `${budgetResult.retryAfterSec} s` },
-              message: budgetResult.reason,
-              correlationId: request.id,
-            })));
+        const isPlatformApp = auth.source === 'platform-app';
+        const appId = auth.appId ?? auth.userId;
+
+        try {
+          if (admission.resource === 'llm') {
+            await quotaEngine.enforceMatchingPerCallLimits({
+              billing,
+              resource: 'llm',
+              metric: 'llm.max_tokens_per_request',
+              value: admission.estimatedUnits,
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+            await quotaEngine.enforceMatchingBurstLimits({
+              billing,
+              resource: 'llm',
+              metric: 'llm.rpm',
+              cost: 1,
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+          } else if (admission.resource === 'embeddings') {
+            const batchSize = Array.isArray(args[0]) ? args[0].length : 1;
+            await quotaEngine.enforceMatchingPerCallLimits({
+              billing,
+              resource: 'embeddings',
+              metric: 'embeddings.max_batch_items',
+              value: BigInt(batchSize),
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+            await quotaEngine.enforceMatchingBurstLimits({
+              billing,
+              resource: 'embeddings',
+              metric: 'embeddings.rpm',
+              cost: 1,
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+          } else if (admission.resource === 'vectorStore') {
+            const batchSize = Array.isArray(args[0]) ? args[0].length : 1;
+            await quotaEngine.enforceMatchingPerCallLimits({
+              billing,
+              resource: 'vectorStore',
+              metric: 'vectorStore.max_upsert_batch',
+              value: BigInt(batchSize),
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+            await quotaEngine.enforceMatchingBurstLimits({
+              billing,
+              resource: 'vectorStore',
+              metric: 'vectorStore.write_ops_per_min',
+              cost: batchSize,
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+          } else if (admission.resource === 'storage') {
+            await quotaEngine.enforceMatchingPerCallLimits({
+              billing,
+              resource: 'storage',
+              metric: 'storage.max_object_bytes',
+              value: admission.estimatedUnits,
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+          }
+
+          const specs: AdmitGatewayReservationSpec[] = [
+            {
+              resource: admission.resource,
+              metric: admission.metric,
+              requestedHoldFemto: admission.estimatedUnits,
+              pricingRevision: 'gateway-v1',
+              model: resolvedModel,
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+            },
+          ];
+
+          let pricingProviderKey: string | undefined;
+          let pricingDecisionRef: PricingDecision | undefined;
+          const buildCostEstimateAndSpec = (decision: PricingDecision | undefined, pKey: string) => {
+            const est = estimateGatewayCostHold({
+              resource: admission.resource as 'llm' | 'embeddings',
+              model: resolvedModel,
+              serializedRequest: admission.serializedRequest,
+              messageCount: admission.messageCount,
+              toolCount: admission.toolCount,
+              maxOutputTokens: admission.maxOutputTokens,
+              pricingDecision: decision,
+              pricingConfig: options?.pricingConfig,
+            });
+            const costSpec: AdmitGatewayReservationSpec = {
+              resource: admission.resource,
+              metric: 'ai.cost_nano_usd',
+              requestedHoldFemto: est.holdFemto,
+              pricingRevision: decision?.catalogRevision ?? 'gateway-v1',
+              ...(decision ? { pricingDecision: decision } : {}),
+              model: resolvedModel,
+              provider: pKey,
+              isPriced: est.isPriced,
+              ...(est.fallbackHoldTokens !== undefined
+                ? { fallbackHoldTokens: est.fallbackHoldTokens }
+                : {}),
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+            };
+            return { est, costSpec };
+          };
+          if (admission.resource === 'llm' || admission.resource === 'embeddings') {
+            const rawAdapterObj = resolveAdapter(adapterName) as {
+              provider?: unknown;
+              adapterId?: unknown;
+              constructor?: { name?: string };
+            } | undefined;
+            const rawProviderCandidate =
+              typeof rawAdapterObj?.provider === 'string' && rawAdapterObj.provider.trim()
+                ? rawAdapterObj.provider
+                : typeof rawAdapterObj?.adapterId === 'string' && rawAdapterObj.adapterId.trim()
+                  ? rawAdapterObj.adapterId
+                  : options?.configuredAdapters?.[admission.resource];
+            const normalizeProviderKey = (raw: string | undefined): string => {
+              if (!raw || !raw.trim()) {
+                const ctorName = rawAdapterObj?.constructor?.name?.toLowerCase() ?? '';
+                if (ctorName.includes('vibeproxy')) { return 'vibeproxy'; }
+                if (ctorName.includes('openai')) { return 'openai'; }
+                if (ctorName.includes('ollama')) { return 'ollama'; }
+                if (ctorName.includes('anthropic')) { return 'anthropic'; }
+                if (ctorName.includes('gemini')) { return 'gemini'; }
+                return '*';
+              }
+              const cleaned = raw
+                .trim()
+                .toLowerCase()
+                .replace(/^@[^/]+\/adapters-/, '')
+                .replace(/^adapters-/, '');
+              return cleaned && cleaned !== 'default' && cleaned !== 'unknown' ? cleaned : '*';
+            };
+            pricingProviderKey = normalizeProviderKey(rawProviderCandidate);
+            pricingProviderKeyForSettlement = pricingProviderKey;
+            if (options?.pricingCatalog && resolvedModel) {
+              pricingDecisionRef = await options.pricingCatalog.resolve({
+                resource: admission.resource,
+                providerKey: pricingProviderKey,
+                model: resolvedModel,
+              });
+            }
+            const built = buildCostEstimateAndSpec(pricingDecisionRef, pricingProviderKey);
+            costEstimate = built.est;
+            specs.push(built.costSpec);
+          }
+
+          const verifyCred = isPlatformApp
+            ? async () => {
+                const live = await options?.platformApps?.findActiveById(
+                  appId,
+                  auth.namespaceId,
+                );
+                if (!isPlatformAppRecordActive(live, now())) {
+                  return {
+                    ok: false as const,
+                    status: 401 as const,
+                    reason: 'platform_app_revoked_or_expired',
+                  };
+                }
+                return { ok: true as const };
+              }
+            : undefined;
+          let admitAttempts = 0;
+          while (true) {
+            try {
+              activeReservations = await admitAndDispatchGatewayReservations({
+                engine: quotaEngine,
+                billing,
+                specs,
+                now,
+                verifyActiveCredential: verifyCred,
+              });
+              break;
+            } catch (admitErr) {
+              const isRevConflict =
+                admitErr instanceof ErrorEnvelopeError &&
+                admitErr.envelope.code === 'KB_QUOTA_PRICING_REVISION_CONFLICT';
+              if (
+                isRevConflict &&
+                options?.pricingCatalog &&
+                resolvedModel &&
+                pricingProviderKey &&
+                (admission.resource === 'llm' || admission.resource === 'embeddings') &&
+                admitAttempts < 2
+              ) {
+                admitAttempts++;
+                pricingDecisionRef = await options.pricingCatalog.resolve({
+                  resource: admission.resource,
+                  providerKey: pricingProviderKey,
+                  model: resolvedModel,
+                  forceRefresh: true,
+                });
+                const rebuilt = buildCostEstimateAndSpec(pricingDecisionRef, pricingProviderKey);
+                costEstimate = rebuilt.est;
+                const costIdx = specs.findIndex((s) => s.metric === 'ai.cost_nano_usd');
+                if (costIdx >= 0) {
+                  specs[costIdx] = rebuilt.costSpec;
+                }
+                continue;
+              }
+              throw admitErr;
+            }
+          }
+          if (costEstimate) {
+            const costFallback = activeReservations.find(
+              (r) => r.metric === 'ai.cost_nano_usd' && r.fallbackFemtoPerToken !== undefined,
+            )?.fallbackFemtoPerToken;
+            if (costFallback !== undefined) {
+              costEstimate.fallbackFemtoPerToken = costFallback;
+            }
+          }
+        } catch (err) {
+          if (isQuotaExceededError(err)) {
+            const envelope = err instanceof ErrorEnvelopeError ? err.envelope : err;
+            return reply.code(429).send(createUxFailureResult(envelope));
+          }
+          if (err instanceof ErrorEnvelopeError) {
+            const status = isErrorCode(err.envelope.code)
+              ? (getCatalogEntry(err.envelope.code).httpStatus ?? 429)
+              : 429;
+            return reply
+              .code(status)
+              .send(createUxFailureResult(err.envelope));
+          }
+          throw err;
         }
-        llmReservation = budgetResult.reservation;
       }
 
       logger.info('Platform API call', {
@@ -513,9 +1069,74 @@ export function registerPlatformRoutes(
 
       // 6. Execute
       const startTime = Date.now();
+      let capturedStreamUsage:
+        | {
+            promptTokens?: number;
+            completionTokens?: number;
+            billablePromptTokens?: number;
+            cacheReadTokens?: number;
+            cacheWriteTokens?: number;
+            cacheWrite5mTokens?: number;
+            cacheWrite1hTokens?: number;
+            reasoningTokens?: number;
+            promptIncludesCacheRead?: boolean;
+            completionIncludesReasoning?: boolean;
+            providerUsage?: Record<string, unknown>;
+            costUsd?: number | string;
+            model?: string;
+          }
+        | undefined;
+      const invokeArgs =
+        adapterName === 'llm' && admission
+          ? (() => {
+              const nextArgs = [...args];
+              const existingOpts =
+                nextArgs[1] && typeof nextArgs[1] === 'object' && !Array.isArray(nextArgs[1])
+                  ? (nextArgs[1] as Record<string, unknown>)
+                  : {};
+              const existingMeta =
+                existingOpts.metadata && typeof existingOpts.metadata === 'object' && !Array.isArray(existingOpts.metadata)
+                  ? (existingOpts.metadata as Record<string, unknown>)
+                  : {};
+              const prevOnUsage =
+                typeof existingOpts.onUsage === 'function'
+                  ? (existingOpts.onUsage as (u: unknown) => void)
+                  : typeof existingMeta.onUsage === 'function'
+                    ? (existingMeta.onUsage as (u: unknown) => void)
+                    : undefined;
+              const onUsage = (u: unknown) => {
+                if (u && typeof u === 'object') {
+                  capturedStreamUsage = u as typeof capturedStreamUsage;
+                }
+                prevOnUsage?.(u);
+              };
+              // Always pin maxTokens to the same ceiling used to compute the cost hold (P1-C).
+              nextArgs[1] = {
+                ...existingOpts,
+                maxTokens: admission.maxOutputTokens,
+                ...(methodName === 'stream'
+                  ? {
+                      onUsage,
+                      metadata: { ...existingMeta, onUsage },
+                    }
+                  : {}),
+                ...(methodName !== 'stream' && activeReservations.length > 0
+                  ? {
+                      requireZeroLiabilityForRetry: true,
+                      beforeUpstreamAttempt: async (attempt: number) => {
+                        if (attempt > 1) {
+                          await authorizeRetryForReservations(activeReservations, now());
+                        }
+                      },
+                    }
+                  : {}),
+              };
+              return nextArgs;
+            })()
+          : args;
 
       try {
-        const result = method.apply(adapter, args);
+        const result = method.apply(adapter, invokeArgs);
 
         // Handle async results
         const resolved = result instanceof Promise ? await result : result;
@@ -527,7 +1148,12 @@ export function registerPlatformRoutes(
           try {
             first = await iterator.next();
           } catch (err) {
-            await llmReservation?.release();
+            await finalizeFailedQuotaReservations(
+              activeReservations,
+              err,
+              'stream_failed_before_first_chunk',
+              now(),
+            );
             if (isPermissionDeniedError(err)) {
               return sendPlatformFailure(reply, 403, createErrorEnvelope('KB_AUTH_FORBIDDEN', {
                 details: { permission: `platform.${adapterName}` },
@@ -552,7 +1178,7 @@ export function registerPlatformRoutes(
 
           const writeChunk = (chunk: unknown): void => {
             const data = typeof chunk === 'string' ? chunk : JSON.stringify(chunk);
-            streamedChars += data.length;
+            streamedBytes += Buffer.byteLength(data, 'utf8');
             if (!reply.raw.writableEnded && !reply.raw.destroyed) {
               reply.raw.write(`data: ${data}\n\n`);
             }
@@ -566,8 +1192,12 @@ export function registerPlatformRoutes(
             try {
               first = await iterator.next();
             } catch (err) {
-              await llmReservation?.commit(
-                estimatedInputTokens + (streamedChars > 0 ? Math.ceil(streamedChars / 4) : 0),
+              await finalizeFailedQuotaReservations(
+                activeReservations,
+                err,
+                'stream_failed_mid_stream',
+                now(),
+                { headersSent: true, streamedBytes },
               );
               const error = err instanceof Error ? err : new Error(String(err));
               logger.error('Platform API stream failed after headers were sent', error, {
@@ -593,21 +1223,156 @@ export function registerPlatformRoutes(
             reply.raw.end();
           }
 
-          await llmReservation?.commit(
-            estimatedInputTokens + (streamedChars > 0 ? Math.ceil(streamedChars / 4) : 0),
-          );
+          // ADR-0076 Rev 11 (P0.6): NEVER settle UTF-8 byte counts as verified output tokens.
+          const hasTerminalCompletionCount =
+            capturedStreamUsage !== undefined &&
+            typeof capturedStreamUsage.completionTokens === 'number' &&
+            Number.isFinite(capturedStreamUsage.completionTokens) &&
+            capturedStreamUsage.completionTokens >= 0 &&
+            (streamedBytes === 0 || capturedStreamUsage.completionTokens > 0);
+          if (capturedStreamUsage && hasTerminalCompletionCount && admission?.resource === 'llm') {
+            const disjoint = normalizeDisjointLlmUsage({
+              promptTokens: capturedStreamUsage.promptTokens,
+              completionTokens: capturedStreamUsage.completionTokens,
+              billablePromptTokens: capturedStreamUsage.billablePromptTokens,
+              cacheReadTokens: capturedStreamUsage.cacheReadTokens,
+              cacheWriteTokens: capturedStreamUsage.cacheWriteTokens,
+              cacheWrite5mTokens: capturedStreamUsage.cacheWrite5mTokens,
+              cacheWrite1hTokens: capturedStreamUsage.cacheWrite1hTokens,
+              reasoningTokens: capturedStreamUsage.reasoningTokens,
+              promptIncludesCacheRead: capturedStreamUsage.promptIncludesCacheRead,
+              completionIncludesReasoning: capturedStreamUsage.completionIncludesReasoning,
+              providerUsage: capturedStreamUsage.providerUsage,
+            });
+            const streamTokens = totalTokensFromDisjoint(disjoint);
+            let streamEstimate = costEstimate;
+            if (
+              streamEstimate &&
+              options?.pricingCatalog &&
+              typeof capturedStreamUsage.model === 'string' &&
+              capturedStreamUsage.model.trim()
+            ) {
+              const execDecision = await options.pricingCatalog.resolve({
+                resource: 'llm',
+                providerKey: pricingProviderKeyForSettlement ?? '*',
+                model: capturedStreamUsage.model.trim(),
+              });
+              if (execDecision.isPriced) {
+                streamEstimate = { ...streamEstimate, pricingDecision: execDecision };
+              }
+            }
+            const streamCostDetails = streamEstimate
+              ? computeGatewaySettledCostDetails({
+                  resource: 'llm',
+                  response: {
+                    model: capturedStreamUsage.model,
+                    costUsd: capturedStreamUsage.costUsd,
+                    usage: capturedStreamUsage,
+                  },
+                  estimate: streamEstimate,
+                  fallbackInputTokens: disjoint.uncachedInputTokens,
+                  fallbackOutputTokens: disjoint.visibleOutputTokens,
+                })
+              : { settledFemto: 0n };
+            await settleAllActiveQuotaReservations(
+              activeReservations,
+              (entry) => (entry.metric === 'ai.cost_nano_usd' ? streamCostDetails.settledFemto : streamTokens),
+              now(),
+              logger,
+              (entry) => {
+                if (entry.metric !== 'ai.cost_nano_usd') {
+                  return { usageStatus: 'verified' as const };
+                }
+                return {
+                  usageStatus:
+                    streamCostDetails.effectiveSource === 'fallback_max'
+                      ? ('finalized_conservative_ceiling' as const)
+                      : ('verified' as const),
+                  ...(streamCostDetails.reportedProviderCostFemto !== undefined
+                    ? { reportedProviderCostFemto: streamCostDetails.reportedProviderCostFemto }
+                    : {}),
+                };
+              },
+            );
+          } else if (activeReservations.length > 0) {
+            await markPendingReconciliationForReservations(
+              activeReservations,
+              'stream_completed_without_terminal_usage',
+              now(),
+            );
+          }
           return reply;
         }
 
         // 8. Regular response
-        if (llmReservation) {
+        if (activeReservations.length > 0) {
           const usage = resolved && typeof resolved === 'object' && 'usage' in resolved
-            ? (resolved as { usage?: { promptTokens?: number; completionTokens?: number } }).usage
+            ? (resolved as { usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number } }).usage
             : undefined;
-          const actualTokens = usage
-            ? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0)
-            : estimatedInputTokens;
-          await llmReservation.commit(actualTokens);
+          const totalTokensFromResponse = usage
+            ? (typeof usage.promptTokens === 'number' || typeof usage.completionTokens === 'number'
+                ? BigInt((usage.promptTokens ?? 0) + (usage.completionTokens ?? 0))
+                : typeof usage.totalTokens === 'number'
+                  ? BigInt(usage.totalTokens)
+                  : undefined)
+            : undefined;
+          const actualUnits =
+            totalTokensFromResponse ??
+            (admission
+              ? (admission.metric === 'storage.write_bytes' || admission.metric === 'vectorStore.write_ops'
+                  ? admission.estimatedUnits
+                  : BigInt(estimatedInputTokens))
+              : BigInt(estimatedInputTokens));
+          let execCostEstimate = costEstimate;
+          if (
+            execCostEstimate &&
+            admission?.resource === 'llm' &&
+            options?.pricingCatalog &&
+            resolved &&
+            typeof resolved === 'object' &&
+            typeof (resolved as { model?: unknown }).model === 'string' &&
+            (resolved as { model: string }).model.trim()
+          ) {
+            const actualModel = (resolved as { model: string }).model.trim();
+            if (actualModel !== resolvedModelForSettlement) {
+              const execDecision = await options.pricingCatalog.resolve({
+                resource: 'llm',
+                providerKey: pricingProviderKeyForSettlement ?? '*',
+                model: actualModel,
+              });
+              if (execDecision.isPriced) {
+                execCostEstimate = { ...execCostEstimate, pricingDecision: execDecision };
+              }
+            }
+          }
+          const settledCostDetails =
+            execCostEstimate && (admission?.resource === 'llm' || admission?.resource === 'embeddings')
+              ? computeGatewaySettledCostDetails({
+                  resource: admission.resource,
+                  response: resolved,
+                  estimate: execCostEstimate,
+                  fallbackInputTokens: estimatedInputTokens,
+                })
+              : { settledFemto: 0n };
+          await settleAllActiveQuotaReservations(
+            activeReservations,
+            (entry) => (entry.metric === 'ai.cost_nano_usd' ? settledCostDetails.settledFemto : actualUnits),
+            now(),
+            undefined,
+            (entry) => {
+              if (entry.metric !== 'ai.cost_nano_usd') {
+                return undefined;
+              }
+              return {
+                ...(settledCostDetails.effectiveSource === 'fallback_max'
+                  ? { usageStatus: 'finalized_conservative_ceiling' as const }
+                  : {}),
+                ...(settledCostDetails.reportedProviderCostFemto !== undefined
+                  ? { reportedProviderCostFemto: settledCostDetails.reportedProviderCostFemto }
+                  : {}),
+              };
+            },
+          );
         }
         const durationMs = Date.now() - startTime;
         return reply.code(200).send(createUxSuccessResult(
@@ -615,12 +1380,22 @@ export function registerPlatformRoutes(
           { durationMs },
         ));
       } catch (err) {
-        if (reply.raw.headersSent || streamedChars > 0) {
-          await llmReservation?.commit(
-            estimatedInputTokens + (streamedChars > 0 ? Math.ceil(streamedChars / 4) : 0),
-          );
-        } else {
-          await llmReservation?.release();
+        await finalizeFailedQuotaReservations(
+          activeReservations,
+          err,
+          'platform_adapter_error',
+          now(),
+          { headersSent: reply.raw.headersSent, streamedBytes },
+        );
+        if (!reply.raw.headersSent && isQuotaExceededError(err)) {
+          const envelope = err instanceof ErrorEnvelopeError ? err.envelope : err;
+          return reply.code(429).send(createUxFailureResult(envelope));
+        }
+        if (!reply.raw.headersSent && err instanceof ErrorEnvelopeError) {
+          const status = isErrorCode(err.envelope.code)
+            ? (getCatalogEntry(err.envelope.code).httpStatus ?? 429)
+            : 429;
+          return reply.code(status).send(createUxFailureResult(err.envelope));
         }
         if (isPermissionDeniedError(err) && !reply.raw.headersSent) {
           return sendPlatformFailure(reply, 403, createErrorEnvelope('KB_AUTH_FORBIDDEN', {

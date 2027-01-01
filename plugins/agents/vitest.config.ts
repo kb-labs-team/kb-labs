@@ -14,7 +14,14 @@ export default defineConfig({
     environment: 'node',
     testTimeout: 60_000,
     setupFiles: ['./tests/vitest-setup.ts'],
-    include: ['tests/**/*.{test,spec}.ts', 'src/**/*.test.ts', 'src/studio/**/__tests__/*.{test,spec}.tsx']
+    include: [
+      'tests/**/*.{test,spec}.ts',
+      'src/**/*.test.ts',
+      'src/__tests__/**/*.{test,spec}.ts',
+      'src/studio/**/__tests__/*.{test,spec}.{ts,tsx}',
+      'src/core/execution/__tests__/*.{test,spec}.ts',
+      'src/rest/__tests__/*.{test,spec}.ts',
+    ]
   },
   resolve: {
     alias: {

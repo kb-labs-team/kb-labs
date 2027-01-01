@@ -46,27 +46,41 @@
     "KB_JOURNEY_ADMIN_PASSWORD",
     "KB_JOURNEY_ADMIN_TOKEN",
     "KB_JOURNEY_API_TOKEN",
+    "KB_JOURNEY_APP_TOKEN",
+    "KB_JOURNEY_AUTOMATION_GRANT_ID",
     "KB_JOURNEY_BASE_URL",
     "KB_JOURNEY_CLI_PATH",
+    "KB_JOURNEY_DEVELOPER_TOKEN",
     "KB_JOURNEY_FAILED_RUN_ID",
+    "KB_JOURNEY_GUEST_TOKEN",
     "KB_JOURNEY_HELLO_RUN_ID",
+    "KB_JOURNEY_HOST_TOKEN",
     "KB_JOURNEY_MEMBER_EMAIL",
     "KB_JOURNEY_MEMBER_PASSWORD",
+    "KB_JOURNEY_OPERATOR_TOKEN",
     "KB_JOURNEY_ORG_ADMIN_PASSWORD",
+    "KB_JOURNEY_ORG_APP_TOKEN",
+    "KB_JOURNEY_ORG_MEMBER_TOKEN",
     "KB_JOURNEY_PLATFORM_ROOT",
+    "KB_JOURNEY_PROJECT_ADMIN_TOKEN",
     "KB_JOURNEY_PROJECT_B_DIR",
     "KB_JOURNEY_PROJECT_B_ID",
     "KB_JOURNEY_PROJECT_DIR",
     "KB_JOURNEY_REPO_ROOT",
     "KB_JOURNEY_SUCCESS_RUN_ID",
+    "KB_JOURNEY_TENANT_B_ADMIN_TOKEN",
+    "KB_JOURNEY_TENANT_B_BASE_URL",
     "KB_JOURNEY_UNTRUSTED_GATEWAY_URL",
     "KB_JOURNEY_UPDATED_INDEX_PATH",
+    "KB_JOURNEY_VASYA_PAT_TOKEN",
     "KB_JOURNEY_VIEWER_EMAIL",
     "KB_JOURNEY_VIEWER_PASSWORD",
+    "KB_JOURNEY_VIEWER_TOKEN",
     "KB_LOG_FILE",
     "KB_NET_OFFSET",
     "KB_NO_OPEN",
     "KB_PLATFORM_ROOT",
+    "KB_PROJECT_B_ID",
     "KB_PROJECT_ID",
     "KB_PROJECT_ROOT",
     "KB_RELEASES_URL",
@@ -78,6 +92,9 @@
     "KB_STUDIO_PORT",
     "KB_STUDIO_URL",
     "KB_TELEMETRY",
+    "KB_TESTSERVICES_LLM_URL",
+    "KB_TESTSERVICES_S3_URL",
+    "KB_TESTSERVICES_TELEGRAM_URL",
     "KB_TEST_DEADLINE_SCALE",
     "KB_TEST_REGISTRY_URL",
     "KB_UPDATES_INDEX_URL",
@@ -884,12 +901,18 @@
       "processExitClass": "operation-failure",
       "message": "The workspace task run could not classify every scheduled task.",
       "hint": "Inspect the listed package manifests for a workspace dependency cycle, correct it, then rerun `kb-devkit run {task}`.",
-      "structuredDetailFields": ["unaccountedTasks"],
-      "requiredStructuredDetailFields": ["unaccountedTasks"],
+      "structuredDetailFields": [
+        "unaccountedTasks"
+      ],
+      "requiredStructuredDetailFields": [
+        "unaccountedTasks"
+      ],
       "structuredDetailSchemas": {
         "unaccountedTasks": {
           "type": "array",
-          "items": {"type": "string"}
+          "items": {
+            "type": "string"
+          }
         }
       },
       "httpStatus": 500
@@ -903,14 +926,26 @@
       "processExitClass": "input-refusal",
       "message": "The workspace task graph contains a cycle: {cycle}.",
       "hint": "Correct one of the listed dependency edges, then rerun `kb-devkit run {task}`.",
-      "templateParameters": ["cycle", "task"],
-      "requiredTemplateParameters": ["cycle", "task"],
-      "structuredDetailFields": ["dependencyEdges"],
-      "requiredStructuredDetailFields": ["dependencyEdges"],
+      "templateParameters": [
+        "cycle",
+        "task"
+      ],
+      "requiredTemplateParameters": [
+        "cycle",
+        "task"
+      ],
+      "structuredDetailFields": [
+        "dependencyEdges"
+      ],
+      "requiredStructuredDetailFields": [
+        "dependencyEdges"
+      ],
       "structuredDetailSchemas": {
         "dependencyEdges": {
           "type": "array",
-          "items": {"type": "string"}
+          "items": {
+            "type": "string"
+          }
         }
       },
       "httpStatus": 400
@@ -1036,8 +1071,12 @@
       "processExitClass": "input-refusal",
       "message": "Another scheduler process owns this state directory.",
       "hint": "Wait for it to exit, then run `{nextCommand}`.",
-      "templateParameters": ["nextCommand"],
-      "requiredTemplateParameters": ["nextCommand"],
+      "templateParameters": [
+        "nextCommand"
+      ],
+      "requiredTemplateParameters": [
+        "nextCommand"
+      ],
       "httpStatus": 409
     },
     {
@@ -1049,8 +1088,12 @@
       "processExitClass": "input-refusal",
       "message": "The runner state directory is inside a Git worktree.",
       "hint": "Choose a state directory outside every Git worktree, then run `{nextCommand}`.",
-      "templateParameters": ["nextCommand"],
-      "requiredTemplateParameters": ["nextCommand"],
+      "templateParameters": [
+        "nextCommand"
+      ],
+      "requiredTemplateParameters": [
+        "nextCommand"
+      ],
       "httpStatus": 400
     },
     {
@@ -1063,9 +1106,17 @@
       "httpStatus": 409,
       "message": "The base branch tracks stream report files: {paths}.",
       "hint": "Remove these files from the base branch and commit that change, then run {nextCommand}.",
-      "templateParameters": ["nextCommand", "paths"],
-      "requiredTemplateParameters": ["nextCommand", "paths"],
-      "structuredDetailFields": ["paths"]
+      "templateParameters": [
+        "nextCommand",
+        "paths"
+      ],
+      "requiredTemplateParameters": [
+        "nextCommand",
+        "paths"
+      ],
+      "structuredDetailFields": [
+        "paths"
+      ]
     },
     {
       "code": "KB_HOST_CONTROL_TIMEOUT",
@@ -1309,15 +1360,33 @@
       "processExitClass": "operation-failure",
       "message": "The host has active work and cannot be restarted.",
       "hint": "Wait for active work to finish, or rerun with `{interruptCommand}`.",
-      "structuredDetailFields": ["items"],
-      "requiredStructuredDetailFields": ["items"],
+      "structuredDetailFields": [
+        "items"
+      ],
+      "requiredStructuredDetailFields": [
+        "items"
+      ],
       "structuredDetailSchemas": {
         "items": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["kind", "id", "owningService"],
-            "properties": {"kind": {"type": "string"}, "id": {"type": "string"}, "owningService": {"type": "string"}},
+            "required": [
+              "kind",
+              "id",
+              "owningService"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "owningService": {
+                "type": "string"
+              }
+            },
             "additionalProperties": false
           }
         }
@@ -1333,7 +1402,9 @@
       "processExitClass": "operation-failure",
       "message": "The KB Labs host is not running: cannot connect to {address}.",
       "hint": "Run \"kb-create start\", or \"kb-create doctor\" if the host should already be running.",
-      "structuredDetailFields": ["platformRoot"],
+      "structuredDetailFields": [
+        "platformRoot"
+      ],
       "httpStatus": 500
     },
     {
@@ -1399,7 +1470,10 @@
       "processExitClass": "operation-failure",
       "message": "The workspace-pinned pnpm {version} is not present in the Corepack cache.",
       "hint": "Run `{nextCommand}` from the workspace root to populate the pinned toolchain cache, then rerun the command.",
-      "structuredDetailFields": ["diagnosticPath", "logPath"],
+      "structuredDetailFields": [
+        "diagnosticPath",
+        "logPath"
+      ],
       "httpStatus": 500
     },
     {
@@ -1411,8 +1485,22 @@
       "processExitClass": "operation-failure",
       "message": "External tool {tool} stalled after {elapsed} while running {argsSummary}.",
       "hint": "Inspect the tool output, then rerun `{nextCommand}`.",
-      "structuredDetailFields": ["tool", "argsSummary", "elapsed", "stderrTail", "nextCommand", "diagnosticPath", "logPath"],
-      "requiredStructuredDetailFields": ["tool", "argsSummary", "elapsed", "stderrTail", "nextCommand"],
+      "structuredDetailFields": [
+        "tool",
+        "argsSummary",
+        "elapsed",
+        "stderrTail",
+        "nextCommand",
+        "diagnosticPath",
+        "logPath"
+      ],
+      "requiredStructuredDetailFields": [
+        "tool",
+        "argsSummary",
+        "elapsed",
+        "stderrTail",
+        "nextCommand"
+      ],
       "httpStatus": 500
     },
     {
@@ -1674,10 +1762,17 @@
       "processExitClass": "operation-failure",
       "message": "Artifact {artifact} is unavailable from the local cache.",
       "hint": "Run without --offline to download the artifact, or restore its checksum-verified entry in the V2 cache.",
-      "structuredDetailFields": ["cachePath"],
-      "requiredStructuredDetailFields": ["cachePath"],
+      "structuredDetailFields": [
+        "cachePath"
+      ],
+      "requiredStructuredDetailFields": [
+        "cachePath"
+      ],
       "structuredDetailSchemas": {
-        "cachePath": {"type": "string", "minLength": 1}
+        "cachePath": {
+          "type": "string",
+          "minLength": 1
+        }
       },
       "httpStatus": 500
     },
@@ -2006,8 +2101,14 @@
       "httpStatus": 500,
       "message": "The {binary} command could not return a result: {cause}.",
       "hint": "Run `kb logs query` to inspect process diagnostics, correct the reported cause, then rerun the command.",
-      "structuredDetailFields": ["binary", "cause"],
-      "requiredStructuredDetailFields": ["binary", "cause"]
+      "structuredDetailFields": [
+        "binary",
+        "cause"
+      ],
+      "requiredStructuredDetailFields": [
+        "binary",
+        "cause"
+      ]
     },
     {
       "code": "KB_CLI_PLATFORM_VERSION_UNAVAILABLE",
@@ -2074,8 +2175,19 @@
       "processExitClass": "operation-failure",
       "message": "Marketplace could not install {package} through {sourceName}.",
       "hint": "Inspect the correlated Marketplace log, correct the package-manager cause, then run `kb marketplace install {package} --scope {scope}`.",
-      "runtimeTemplateParameters": { "sourceName": "optional" },
-      "structuredDetailFields": ["source", "packageManagerDiagnostic", "packageManagerStage", "packageManagerErrno", "packageManagerSyscall", "packageManagerPathCategory", "diagnosticPath", "logPath"]
+      "runtimeTemplateParameters": {
+        "sourceName": "optional"
+      },
+      "structuredDetailFields": [
+        "source",
+        "packageManagerDiagnostic",
+        "packageManagerStage",
+        "packageManagerErrno",
+        "packageManagerSyscall",
+        "packageManagerPathCategory",
+        "diagnosticPath",
+        "logPath"
+      ]
     },
     {
       "code": "KB_MARKETPLACE_AUTH_FAILED",
@@ -2098,7 +2210,10 @@
       "processExitClass": "input-refusal",
       "message": "Adapter {package} is selected for platform slot {slot}.",
       "hint": "Run `kb marketplace unbind {slot}`, then retry the Marketplace uninstall.",
-      "structuredDetailFields": ["package", "slot"]
+      "structuredDetailFields": [
+        "package",
+        "slot"
+      ]
     },
     {
       "code": "KB_MARKETPLACE_IDENTITY_RESERVED",
@@ -2121,7 +2236,14 @@
       "processExitClass": "operation-failure",
       "message": "The requested package version does not match its immutable Marketplace integrity pin.",
       "hint": "Do not use this version. Verify the source publication, then run `kb marketplace install {package} --scope {scope}` after correcting it.",
-      "structuredDetailFields": ["package", "scope", "packageManagerStage", "packageManagerErrno", "packageManagerSyscall", "packageManagerPathCategory"]
+      "structuredDetailFields": [
+        "package",
+        "scope",
+        "packageManagerStage",
+        "packageManagerErrno",
+        "packageManagerSyscall",
+        "packageManagerPathCategory"
+      ]
     },
     {
       "code": "KB_MARKETPLACE_PACKAGE_INVALID",
@@ -2402,10 +2524,17 @@
       "processExitClass": "operation-failure",
       "message": "Plugin is not installed in {scopeDescription}.",
       "hint": "Run `kb marketplace list --scope {scope}` to discover installed plugins.",
-      "templateParameters": ["scopeDescription", "scope"],
-      "requiredTemplateParameters": ["scopeDescription", "scope"],
+      "templateParameters": [
+        "scopeDescription",
+        "scope"
+      ],
+      "requiredTemplateParameters": [
+        "scopeDescription",
+        "scope"
+      ],
       "structuredDetailFields": [
-        "package", "scope"
+        "package",
+        "scope"
       ]
     },
     {
@@ -4090,7 +4219,9 @@
       "processExitClass": "operation-failure",
       "message": "The activity record has changed.",
       "hint": "Read the current record and retry.",
-      "structuredDetailFields": ["currentVersion"]
+      "structuredDetailFields": [
+        "currentVersion"
+      ]
     },
     {
       "code": "KB_ACTIVITY_EXPIRED",
@@ -4432,6 +4563,168 @@
       "processExitClass": "operation-failure",
       "message": "Agent backend verification timed out.",
       "hint": "Check that the backend CLI responds promptly and retry verification."
+    },
+    {
+      "code": "KB_QUOTA_BOOST_REQUEST_STALE",
+      "httpStatus": 409,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The quota boost request is stale or has already been resolved.",
+      "hint": "Refresh the boost requests list and verify the current status before retrying.",
+      "structuredDetailFields": [
+        "requestId",
+        "status"
+      ]
+    },
+    {
+      "code": "KB_QUOTA_CAPABILITY_UNSUPPORTED",
+      "httpStatus": 400,
+      "area": "runtime",
+      "stage": "apply",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The configured adapter does not support hard enforcement for quota metric {metric}.",
+      "hint": "Switch the policy mode to warn or bind an adapter that supports authoritative pre-commit accounting for {metric}.",
+      "structuredDetailFields": [
+        "adapter",
+        "capability",
+        "metric",
+        "resource"
+      ]
+    },
+    {
+      "code": "KB_QUOTA_EXCEEDED",
+      "httpStatus": 429,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Quota exceeded for {resource} ({metric}).",
+      "hint": "Wait until {resetsAt} when the quota window resets, reduce usage, or request a temporary boost.",
+      "structuredDetailFields": [
+        "scopeType",
+        "scopeId",
+        "resource",
+        "metric",
+        "window",
+        "effectiveLimit",
+        "settled",
+        "held",
+        "available",
+        "resetsAt",
+        "parentHealth",
+        "retryable",
+        "recoveryActions"
+      ],
+      "structuredDetailSchemas": {
+        "retryable": {
+          "type": "boolean"
+        },
+        "recoveryActions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "code": "KB_QUOTA_INPUT_BOUND_UNAVAILABLE",
+      "httpStatus": 429,
+      "area": "runtime",
+      "stage": "preflight",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Cannot compute a conservative input token upper bound for {model} under a hard quota policy.",
+      "hint": "Provide a preflight token count, switch to a model with deterministic bounding, or change the policy mode to warn.",
+      "structuredDetailFields": [
+        "model",
+        "provider",
+        "reason"
+      ]
+    },
+    {
+      "code": "KB_QUOTA_INVALID_CORRECTION",
+      "httpStatus": 400,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The quota receipt correction is invalid and was rejected with zero balance mutation.",
+      "hint": "Ensure the signed adjustment keeps the receipt total non-negative and matches the expected correction epoch.",
+      "structuredDetailFields": [
+        "receiptId",
+        "correctionId",
+        "reason"
+      ]
+    },
+    {
+      "code": "KB_QUOTA_INVALID_PRICING_RATE",
+      "httpStatus": 400,
+      "area": "runtime",
+      "stage": "preflight",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The model pricing rule is invalid: {reason}",
+      "hint": "Supply base-10 USD decimal strings per 1M tokens (0 to 10000, up to 9 fractional digits) and a valid model identifier or prefix pattern (at least 2 literal characters before trailing *).",
+      "structuredDetailFields": [
+        "field",
+        "value",
+        "reason"
+      ]
+    },
+    {
+      "code": "KB_QUOTA_PRICING_PRECONDITION_FAILED",
+      "httpStatus": 412,
+      "area": "runtime",
+      "stage": "preflight",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Pricing catalog revision mismatch: expected {expectedRevision}, current is {currentRevision}.",
+      "hint": "Reload the pricing catalog and retry the mutation with the latest If-Match or expectedRevision value.",
+      "structuredDetailFields": [
+        "expectedRevision",
+        "currentRevision"
+      ]
+    },
+    {
+      "code": "KB_QUOTA_PRICING_REVISION_CONFLICT",
+      "httpStatus": 409,
+      "area": "runtime",
+      "stage": "preflight",
+      "severity": "warning",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Pricing catalog changed during admission (expected {expectedRevision}, current {currentRevision}).",
+      "hint": "Refresh the compiled pricing snapshot and retry admission.",
+      "structuredDetailFields": [
+        "expectedRevision",
+        "currentRevision"
+      ]
+    },
+    {
+      "code": "KB_QUOTA_UNPRICED_MODEL",
+      "httpStatus": 429,
+      "area": "runtime",
+      "stage": "preflight",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Model {model} has no configured pricing rate and is denied under the hard quota policy.",
+      "hint": "Add a pricing rate for {model}, set unpricedModelPolicy to configured_max_rate with maxFallbackRatePer1MUsd, or switch the policy mode to warn.",
+      "structuredDetailFields": [
+        "model",
+        "provider"
+      ]
     },
     {
       "code": "KB_RUNTIME_UNAVAILABLE",

@@ -1,5 +1,5 @@
 import { withTransientEventBus } from '@kb-labs/core-platform';
-import type { IPlatformAdapters } from '@kb-labs/core-platform';
+import type { IPlatformAdapters, LLMResponse } from '@kb-labs/core-platform';
 import type { AdapterCall, AdapterResponse, SerializableError } from '@kb-labs/core-platform/serializable';
 import {
   isAdapterCall,
@@ -10,6 +10,7 @@ import {
 } from '@kb-labs/core-platform/serializable';
 import { resolveIPCAdapter, resolveIPCMethod } from './adapter-route';
 import { createLLMCallOptions } from './llm-delta-options';
+import { extractCanonicalUsage } from '../proxy/llm-proxy';
 
 function serializeError(error: unknown): SerializableError {
   return serialize(error) as SerializableError;
@@ -79,12 +80,27 @@ export class PlatformRPCDispatcher {
       const method = resolveIPCMethod(message.adapter, adapter, message.method);
 
       const args = message.args.map((arg) => deserialize(arg));
+      let llmStreamId: string | undefined;
       if (message.adapter === 'llm' && (message.method === 'complete' || message.method === 'chatWithTools')) {
+        const rawOptions = args[1];
+        if (rawOptions && typeof rawOptions === 'object' && 'streamId' in rawOptions && typeof rawOptions.streamId === 'string') {
+          llmStreamId = rawOptions.streamId;
+        }
         args[1] = createLLMCallOptions(args[1], controller.signal, (delta) => {
           void Promise.resolve(this.send(delta)).catch(() => {});
         });
       }
       const result = await method.apply(adapter, args);
+      if (message.adapter === 'llm' && (message.method === 'complete' || message.method === 'chatWithTools')) {
+        const canonicalUsage = extractCanonicalUsage(result as LLMResponse | undefined);
+        if (canonicalUsage) {
+          void Promise.resolve(this.send({
+            type: 'ipc.llm.usage',
+            ...(llmStreamId ? { streamId: llmStreamId } : {}),
+            usage: serialize(canonicalUsage),
+          })).catch(() => {});
+        }
+      }
       await this.send({
         type: 'adapter:response',
         requestId: message.requestId,

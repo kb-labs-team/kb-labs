@@ -38,6 +38,7 @@ import {
 import { authClient } from '../auth/shared-client.js';
 import { AdminInvitesPage } from './admin-invites-page.js';
 import type { RoleRecord } from './admin-roles-page.js';
+import { PLATFORM_ADMIN_PATHS } from '../modules/admin/platform-paths.js';
 import styles from './account-pages.module.css';
 
 export interface UserIdentitySummary {
@@ -76,6 +77,12 @@ export interface UserRecord {
   manualRoleIds?: readonly string[];
   identities?: readonly UserIdentitySummary[];
   conflictStatus?: 'none' | 'email_collision';
+  quotaOverride?: boolean;
+  quotaExhausted?: boolean;
+  quotaSummary?: {
+    hasOverride?: boolean;
+    health?: 'healthy' | 'approaching' | 'exhausted';
+  };
 }
 
 interface UsersResponse {
@@ -357,6 +364,20 @@ function UsersList() {
             <UIIcon name="alert-triangle" /> {t('admin.users.emailCollision', undefined, 'Email collision')}
           </UITag>
         )}
+        {(user.quotaOverride || user.quotaSummary?.hasOverride) && (
+          <Link to={`${PLATFORM_ADMIN_PATHS.QUOTAS}?scope=user&scopeId=${encodeURIComponent(user.userId)}`} className={styles.quotaTagLink}>
+            <UITag variant="default">
+              {t('admin.users.quotaOverrideBadge', undefined, 'Quota override')}
+            </UITag>
+          </Link>
+        )}
+        {(user.quotaExhausted || user.quotaSummary?.health === 'exhausted') && (
+          <Link to={`${PLATFORM_ADMIN_PATHS.QUOTAS}?scope=user&scopeId=${encodeURIComponent(user.userId)}`} className={styles.quotaTagLink}>
+            <UITag variant="error">
+              {t('admin.users.quotaExhaustedBadge', undefined, 'Exhausted')}
+            </UITag>
+          </Link>
+        )}
       </UISpace>
     );
   };
@@ -366,25 +387,28 @@ function UsersList() {
       <UIPageHeader
         title={t('admin.users.peopleTitle', undefined, 'People')}
         description={t('admin.users.peopleDescription', undefined, 'Manage team members, roles, and pending invitations.')}
+        tabs={
+          access.canViewInvites ? (
+            <UITabs
+              activeKey={activeTab}
+              onChange={(key) => {
+                if (key === 'invites') {
+                  void queryClient.invalidateQueries({ queryKey: authQueryKeys.invites() });
+                  setSearchParams({ tab: 'invites' });
+                } else {
+                  void queryClient.invalidateQueries({ queryKey: authQueryKeys.users() });
+                  setSearchParams({});
+                }
+              }}
+              items={[
+                { key: 'members', label: t('admin.users.tabMembers', undefined, 'Members'), children: null },
+                { key: 'invites', label: t('admin.users.tabInvites', undefined, 'Invites'), children: null },
+              ]}
+            />
+          ) : undefined
+        }
       />
-      {access.canViewInvites && (
-        <UITabs
-          activeKey={activeTab}
-          onChange={(key) => {
-            if (key === 'invites') {
-              void queryClient.invalidateQueries({ queryKey: authQueryKeys.invites() });
-              setSearchParams({ tab: 'invites' });
-            } else {
-              void queryClient.invalidateQueries({ queryKey: authQueryKeys.users() });
-              setSearchParams({});
-            }
-          }}
-          items={[
-            { key: 'members', label: t('admin.users.tabMembers', undefined, 'Members'), children: null },
-            { key: 'invites', label: t('admin.users.tabInvites', undefined, 'Invites'), children: null },
-          ]}
-        />
-      )}
+      <div className={styles.tabPanel}>
       {activeTab === 'invites' && access.canViewInvites ? (
         <AdminInvitesPage embedded />
       ) : (
@@ -431,13 +455,17 @@ function UsersList() {
                     muted={user.status === 'disabled'}
                   />
                 </div>
-                {showExtendedIdentityColumn && (
-                  Boolean(user.isOwner) ||
-                  hasEmailCollision(user) ||
-                  (user.identities ?? []).some((i) => i.providerId !== 'email-password' || i.conflictStatus === 'email_collision') ||
-                  (user.roleBindings ?? []).some((b) => b.originType === 'idp-sync') ||
-                  (user.roles ?? []).some((r) => typeof r !== 'string' && r.originType === 'idp-sync')
-                ) && <div>{renderIdentityBadges(user)}</div>}
+                {(Boolean(user.quotaOverride) ||
+                  Boolean(user.quotaExhausted) ||
+                  Boolean(user.quotaSummary?.hasOverride) ||
+                  user.quotaSummary?.health === 'exhausted' ||
+                  (showExtendedIdentityColumn && (
+                    Boolean(user.isOwner) ||
+                    hasEmailCollision(user) ||
+                    (user.identities ?? []).some((i) => i.providerId !== 'email-password' || i.conflictStatus === 'email_collision') ||
+                    (user.roleBindings ?? []).some((b) => b.originType === 'idp-sync') ||
+                    (user.roles ?? []).some((r) => typeof r !== 'string' && r.originType === 'idp-sync')
+                  ))) && <div>{renderIdentityBadges(user)}</div>}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <UISelect
                     aria-label={t('admin.users.roleFor', { email: userLabel }, 'Role for {email}')}
@@ -508,12 +536,17 @@ function UsersList() {
                 const hasSyncedRole =
                   (user.roleBindings ?? []).some((b) => b.originType === 'idp-sync') ||
                   (user.roles ?? []).some((r) => typeof r !== 'string' && r.originType === 'idp-sync');
-                const showBadges = showExtendedIdentityColumn && (
+                const hasQuotaBadge =
+                  Boolean(user.quotaOverride) ||
+                  Boolean(user.quotaExhausted) ||
+                  Boolean(user.quotaSummary?.hasOverride) ||
+                  user.quotaSummary?.health === 'exhausted';
+                const showBadges = hasQuotaBadge || (showExtendedIdentityColumn && (
                   Boolean(user.isOwner) ||
                   hasEmailCollision(user) ||
                   (Array.isArray(user.identities) && user.identities.length > 0) ||
                   hasSyncedRole
-                );
+                ));
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{user.email}</span>
@@ -667,6 +700,7 @@ function UsersList() {
         onCancel={() => setDisableTarget(null)}
         onConfirm={confirmDisable}
       />
+      </div>
     </UIPage>
   );
 }

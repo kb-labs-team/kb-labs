@@ -34,6 +34,11 @@ export {
   type UseLLMOptions,
 } from '@kb-labs/shared-command-kit';
 
+export {
+  useQuotas,
+  type UseQuotasClient,
+} from './use-quotas.js';
+
 // Adapter status — global registry, no plugin context needed.
 // Returns the mode ('real' | 'inmemory' | 'noop') for each platform slot
 // so plugins can branch on capability at runtime.

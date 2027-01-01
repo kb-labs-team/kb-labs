@@ -185,6 +185,19 @@ export interface ResourceRequest {
   /** Max retry attempts (optional, default: 3) */
   maxRetries?: number;
 
+  /**
+   * Optional pre-I/O callback invoked after holding the broker permit and
+   * strictly before calling the executor on attempt 1 (1-indexed) and every retry.
+   * If it throws, the executor is not called, no retry occurs, and the permit is released.
+   */
+  beforeUpstreamAttempt?: (attempt: number) => Promise<void>;
+
+  /**
+   * When true, only retry errors for which `isConfirmedZeroLiabilityError(error)`
+   * returns true. `KB_QUOTA_*` errors are never retried regardless of this flag.
+   */
+  requireZeroLiabilityForRetry?: boolean;
+
   /** Timestamp when request was created */
   createdAt: number;
 }

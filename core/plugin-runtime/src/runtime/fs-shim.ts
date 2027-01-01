@@ -12,6 +12,14 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { FSShim, FileStat, DirEntry, MkdirOptions, RmOptions, WriteFileOptions, GlobOptions, PermissionSpec } from '@kb-labs/plugin-contracts';
 import { PermissionError } from '@kb-labs/plugin-contracts';
+import type { BillingContext, QuotaGovernanceEngine } from '@kb-labs/core-platform';
+import {
+  DEFAULT_FS_MAX_SINGLE_WRITE_BYTES,
+  DEFAULT_FS_RUN_WRITE_BYTES,
+  enforceByteLimit,
+  runWithQuotaReservation,
+  type QuotaExecutionHandle,
+} from '../platform/quota-binding.js';
 
 /**
  * Patterns that are ALWAYS denied (platform security, not configurable)
@@ -97,6 +105,16 @@ export interface CreateFSShimOptions {
   cwd: string;
   outdir?: string;
   strictPermissions?: boolean;
+  /** Maximum single write/copy/move size in bytes (defaults to 50 MiB for container/remote). */
+  maxSingleWriteBytes?: bigint;
+  /** Maximum cumulative bytes written in this execution (`per_execution:<executionId>`). */
+  runWriteBytes?: bigint;
+  /** Per-execution quota handle bound from trusted `BillingContext`. */
+  quotaExecutionHandle?: QuotaExecutionHandle;
+  /** Trusted `BillingContext` (used for `platform_system` exemption checks). */
+  billing?: BillingContext;
+  /** Authoritative quota engine for dynamic SQLite fs.max_single_write_bytes / fs.run_write_bytes policies. */
+  quotaEngine?: QuotaGovernanceEngine;
 }
 
 /**
@@ -124,8 +142,114 @@ function matchesGlobPattern(filePath: string, pattern: string, cwd: string): boo
  * Create a sandboxed filesystem shim
  */
 export function createFSShim(options: CreateFSShimOptions): FSShim {
-  const { permissions, cwd, outdir, pluginId, strictPermissions = false } = options;
+  const {
+    permissions,
+    cwd,
+    outdir,
+    pluginId,
+    strictPermissions = false,
+    maxSingleWriteBytes,
+    runWriteBytes,
+    quotaExecutionHandle,
+    billing,
+    quotaEngine,
+  } = options;
+  const effectiveBilling = quotaExecutionHandle?.billing ?? billing;
+  const enforceDefaultFsLimits =
+    strictPermissions || effectiveBilling?.mode === 'secured';
+  const effectiveMaxSingleWriteBytes: bigint | undefined =
+    maxSingleWriteBytes !== undefined
+      ? maxSingleWriteBytes
+      : enforceDefaultFsLimits
+        ? DEFAULT_FS_MAX_SINGLE_WRITE_BYTES
+        : undefined;
+  const effectiveRunWriteBytes: bigint | undefined =
+    runWriteBytes !== undefined
+      ? runWriteBytes
+      : quotaExecutionHandle !== undefined && enforceDefaultFsLimits
+        ? DEFAULT_FS_RUN_WRITE_BYTES
+        : undefined;
   const permissionDetails = (permission: string) => ({ plugin: pluginId, permission });
+
+  function calculateContentBytes(
+    content: string | Uint8Array,
+    encoding: BufferEncoding = 'utf-8',
+  ): bigint {
+    if (typeof content === 'string') {
+      return BigInt(Buffer.byteLength(content, encoding));
+    }
+    return BigInt(content.byteLength);
+  }
+
+  async function measureExistingFileSize(filePath: string): Promise<bigint> {
+    try {
+      const stats = await fs.lstat(filePath);
+      return stats.isFile() ? BigInt(stats.size) : 0n;
+    } catch (error) {
+      if (isMissingPathError(error)) {
+        return 0n;
+      }
+      throw error;
+    }
+  }
+
+  async function measurePathBytes(targetPath: string): Promise<bigint> {
+    const stats = await fs.lstat(targetPath);
+    if (stats.isSymbolicLink()) {
+      return 0n;
+    }
+    if (stats.isFile()) {
+      return BigInt(stats.size);
+    }
+    if (!stats.isDirectory()) {
+      return 0n;
+    }
+    let total = 0n;
+    const entries = await fs.readdir(targetPath);
+    for (const entry of entries) {
+      total += await measurePathBytes(path.join(targetPath, entry));
+    }
+    return total;
+  }
+
+  async function enforceWriteQuota(singleBytes: bigint, runDeltaBytes: bigint): Promise<void> {
+    if (effectiveBilling?.fundingClass === 'platform_system') {
+      return;
+    }
+    if (quotaEngine && effectiveBilling) {
+      await quotaEngine.enforceMatchingPerCallLimits({
+        billing: effectiveBilling,
+        resource: 'runtime.fs',
+        metric: 'fs.max_single_write_bytes',
+        value: singleBytes,
+        ...(effectiveMaxSingleWriteBytes !== undefined
+          ? { explicitLimit: effectiveMaxSingleWriteBytes }
+          : {}),
+        recoveryActions: ['reduce_write_size', 'request_limit_increase'],
+      });
+    } else if (effectiveMaxSingleWriteBytes !== undefined) {
+      enforceByteLimit({
+        resource: 'runtime.fs',
+        metric: 'fs.max_single_write_bytes',
+        bytes: singleBytes,
+        limit: effectiveMaxSingleWriteBytes,
+        billing: effectiveBilling,
+      });
+    }
+    if (quotaExecutionHandle && effectiveRunWriteBytes !== undefined) {
+      quotaExecutionHandle.consumeRunWriteBytes(runDeltaBytes, effectiveRunWriteBytes);
+    }
+    if (quotaEngine && effectiveBilling && runDeltaBytes > 0n) {
+      await runWithQuotaReservation({
+        engine: quotaEngine,
+        billing: effectiveBilling,
+        resource: 'runtime.fs',
+        metric: 'fs.run_write_bytes',
+        requestedHoldFemto: runDeltaBytes,
+        execute: async () => undefined,
+      });
+    }
+  }
 
   // Store patterns for glob matching (not resolved to absolute paths yet)
   const readablePatterns: string[] = [
@@ -261,13 +385,21 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
       content: string | Uint8Array,
       options?: WriteFileOptions
     ): Promise<void> {
+      // Security denied-pattern checks MUST execute before quota checks.
       const resolved = await checkWritePermission(filePath);
+
+      const encoding: BufferEncoding = options?.encoding ?? 'utf-8';
+      const deltaBytes = calculateContentBytes(content, encoding);
+      const singleWriteBytes = options?.append
+        ? (await measureExistingFileSize(resolved)) + deltaBytes
+        : deltaBytes;
+      await enforceWriteQuota(singleWriteBytes, deltaBytes);
 
       // Ensure parent directory exists
       await fs.mkdir(path.dirname(resolved), { recursive: true });
 
       const writeOptions: { encoding?: BufferEncoding; flag?: string } = {
-        encoding: options?.encoding ?? 'utf-8',
+        encoding,
       };
 
       if (options?.append) {
@@ -330,8 +462,12 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
     },
 
     async copy(src: string, dest: string): Promise<void> {
+      // Security denied-pattern checks MUST execute before quota checks.
       const resolvedSrc = await checkReadPermission(src);
       const resolvedDest = await checkWritePermission(dest);
+
+      const bytes = await measurePathBytes(resolvedSrc);
+      await enforceWriteQuota(bytes, bytes);
 
       // Ensure parent directory exists
       await fs.mkdir(path.dirname(resolvedDest), { recursive: true });
@@ -346,8 +482,12 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
     },
 
     async move(src: string, dest: string): Promise<void> {
+      // Security denied-pattern checks MUST execute before quota checks.
       const resolvedSrc = await checkWritePermission(src); // Need write to delete source
       const resolvedDest = await checkWritePermission(dest);
+
+      const bytes = await measurePathBytes(resolvedSrc);
+      await enforceWriteQuota(bytes, bytes);
 
       // Ensure parent directory exists
       await fs.mkdir(path.dirname(resolvedDest), { recursive: true });

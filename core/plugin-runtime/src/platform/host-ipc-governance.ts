@@ -6,10 +6,19 @@
  * derives a host-side adapter allowlist that never exposes `processExecutor`.
  */
 
-import { bindPluginActivity, bindPluginAnalytics, type IPlatformAdapters } from '@kb-labs/core-platform';
+import {
+  bindPluginActivity,
+  bindPluginAnalytics,
+  type BillingContext,
+  type IPlatformAdapters,
+  type IQuotasClient,
+  type QuotaGovernanceEngine,
+} from '@kb-labs/core-platform';
 import { PermissionError, type PermissionSpec, type PluginContextDescriptor } from '@kb-labs/plugin-contracts';
-import { applyPluginGovernance } from './pipeline.js';
+import { applyPluginGovernance, getPlatformQuotaEngine, getPlatformQuotaMetadata } from './pipeline.js';
 import { encodeScopeSegment, normalizeExecutionScope } from './execution-scope.js';
+import { resolveBillingContext } from './billing-context.js';
+import { createHostQuotasClient } from './quota-binding.js';
 import { wrapCache } from './adapter-registry.js';
 import {
   extractSafeCallerAuthHeaders,
@@ -73,6 +82,9 @@ export function computeAllowedIpcAdapters(
   if (Boolean(p?.mcp)) {
     allowed.push('mcp');
   }
+  if (Boolean(p?.notifier?.emit) || Boolean(p?.notifier?.subscribe)) {
+    allowed.push('notifier');
+  }
   if (Boolean(permissions.invoke?.allow?.length)) {
     allowed.push('invoke');
   }
@@ -133,6 +145,36 @@ export function createHostGovernedIpcPlatform(
   const isAutomation = isAutomationMcpCaller(descriptor, descriptor.caller);
   const mcpAuthHeaders = extractSafeCallerAuthHeaders(descriptor.hostContext);
 
+  const platformMeta = getPlatformQuotaMetadata(rawPlatform);
+  const billing = resolveBillingContext({
+    installationId: platformMeta?.installationId ?? process.env.KB_INSTALLATION_ID ?? 'default',
+    mode,
+    tenantId: descriptor.tenantId,
+    projectId: descriptor.projectId,
+    userId: descriptor.userId,
+    caller: descriptor.caller,
+    executingPluginId: descriptor.pluginId,
+    executionId: descriptor.executionId,
+  });
+  const platformWithQuota = rawPlatform as IPlatformAdapters & {
+    readonly quotaEngine?: QuotaGovernanceEngine;
+    readonly quotas?: IQuotasClient;
+    readonly billing?: BillingContext;
+  };
+  const quotaEngine = platformWithQuota.quotaEngine ?? getPlatformQuotaEngine(rawPlatform);
+  const quotasClient =
+    platformWithQuota.quotas ??
+    (quotaEngine ? createHostQuotasClient(quotaEngine, billing) : undefined);
+
+  const mergedLlmQuotaOptions =
+    platformMeta?.usagePricing || platformMeta?.usesQueuedLlm || platformMeta?.llmModel
+      ? {
+          ...(platformMeta.llmModel ? { pinnedModel: platformMeta.llmModel } : {}),
+          ...(platformMeta.usagePricing ? { analyticsPricing: platformMeta.usagePricing } : {}),
+          ...(platformMeta.usesQueuedLlm ? { usesQueuedLlm: true } : {}),
+        }
+      : undefined;
+
   const governedServices = applyPluginGovernance(
     scopedPlatform,
     descriptor.permissions,
@@ -143,6 +185,13 @@ export function createHostGovernedIpcPlatform(
     scope,
     false,
     { allowPersonalMcp, isAutomation, mcpAuthHeaders },
+    {
+      billing,
+      ...(quotaEngine ? { quotaEngine } : {}),
+      ...(quotasClient ? { quotas: quotasClient } : {}),
+      ...(platformMeta?.usagePricing ? { usagePricing: platformMeta.usagePricing } : {}),
+      ...(mergedLlmQuotaOptions ? { llmQuotaOptions: mergedLlmQuotaOptions } : {}),
+    },
   );
 
   // If only `state.namespaces` is granted (not general `platform.cache`), allow
@@ -297,6 +346,18 @@ export function createHostGovernedIpcPlatform(
     invoke,
     ...(mcp ? { mcp } : {}),
   };
+
+  if (quotasClient) {
+    Object.defineProperty(governed, 'quotas', {
+      value: quotasClient,
+      enumerable: true,
+      writable: false,
+      configurable: false,
+    });
+    if (!allowedAdapters.includes('quotas')) {
+      allowedAdapters.push('quotas');
+    }
+  }
 
   return { governed, allowedAdapters };
 }

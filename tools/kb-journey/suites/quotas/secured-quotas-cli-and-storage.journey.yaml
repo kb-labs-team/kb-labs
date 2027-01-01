@@ -1,0 +1,558 @@
+schema: kb.journey-spec/v1
+name: secured-quotas-cli-and-storage
+description: Linear single-mode secured Journey covering legacy env import non-overwrite (S-501.11), storage object limit/shrink policy contracts (S-502.3), KV store hard validation & write_ops contracts (S-502.9), and interactive CLI parity with kbl_pat_* 403 rejection (S-503.10).
+cases:
+  - S-501.11
+  - S-502.3
+  - S-502.9
+  - S-503.10
+vars:
+  kbBin: kb
+  baseUrl: "http://127.0.0.1:5050"
+  orgAdminEmail: "org-admin@kb-labs.local"
+  orgAdminPasswordEnv: KB_JOURNEY_ORG_ADMIN_PASSWORD
+  patToken: "${{ env.KB_JOURNEY_VASYA_PAT_TOKEN }}"
+  projectAlphaId: project-alpha
+  cliHome: "${{ env.KB_JOURNEY_CLI_HOME }}"
+  cliKbHome: "${{ env.KB_HOME }}"
+  cliPlatformRoot: "${{ env.KB_PLATFORM_ROOT }}"
+  workDir: "${{ env.KB_JOURNEY_PROJECT_ALPHA_DIR }}"
+scenarios:
+  - id: secured-env-import-and-cli-parity
+    name: Verify imported tenant daily token policy stays editable, full kb quotas CLI parity in secured mode, and kbl_pat_* mutation rejection
+    cases:
+      - S-501.11
+      - S-503.10
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: verify-secured-gateway-health
+        name: Confirm secured gateway health before quota CLI checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: org-admin-login
+        name: Authenticate org-admin browser-operator session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.orgAdminEmail }}"
+          passwordEnv: "${{ vars.orgAdminPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: inspect-imported-env-policy
+        name: List tenant policies to verify imported KB_LLM_TENANT_DAILY_MAX_TOKENS record exists and is editable
+        cases:
+          - S-501.11
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/quotas?scopeType=tenant"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - '"policies"'
+          noSecret: true
+      - id: update-imported-token-policy
+        name: Edit tenant daily LLM token limit to 500000 tokens
+        cases:
+          - S-501.11
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/admin/quotas"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+            Content-Type: application/json
+          json:
+            scopeType: tenant
+            metric: llm.tokens
+            window: day
+            limitCanonical: "500000"
+            mode: hard
+            thresholdsPct: [80, 100]
+        expect:
+          status: 200
+          contains:
+            - '"500000"'
+            - '"llm.tokens"'
+          noSecret: true
+      - id: cli-status-human
+        name: Verify interactive CLI kb quotas status human output
+        cases:
+          - S-503.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - status
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - 'No quota limits configured (unlimited).'
+          noSecret: true
+      - id: cli-status-json
+        name: Verify interactive CLI kb quotas status --json schema parity
+        cases:
+          - S-503.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - status
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"items"'
+            - '"parentHealth"'
+          noSecret: true
+      - id: cli-list-json
+        name: Verify kb quotas list --json returns active policies and policyRevision
+        cases:
+          - S-503.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - list
+            - --scope
+            - tenant
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"policies"'
+          noSecret: true
+      - id: cli-preset-preview
+        name: Verify kb quotas preset apply balanced-team --dry-run --json previews without mutation
+        cases:
+          - S-503.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - preset
+            - apply
+            - balanced-team
+            - --dry-run
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"balanced-team"'
+          noSecret: true
+      - id: cli-reconcile-json
+        name: Verify kb quotas reconcile --project project-alpha --json succeeds
+        cases:
+          - S-503.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - reconcile
+            - --project
+            - "${{ vars.projectAlphaId }}"
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"gauges"'
+            - '"expiredUnstarted"'
+          noSecret: true
+      - id: cli-set-boost-reset-unset
+        name: Verify kb quotas set, boost, reset-window, and unset cycle via interactive CLI
+        cases:
+          - S-503.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - set
+            - --scope
+            - tenant
+            - --metric
+            - eventBus.publishes_per_min
+            - --window
+            - minute
+            - --limit
+            - "120"
+            - --mode
+            - hard
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"eventBus.publishes_per_min"'
+          noSecret: true
+      - id: cli-boost-policy
+        name: Grant +25 percent temporary boost via kb quotas boost
+        cases:
+          - S-503.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - boost
+            - "${{ steps.cli-set-boost-reset-unset.out.json.policy.policyId }}"
+            - --percent
+            - "25"
+            - --reason
+            - "journey CLI parity check"
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"policy"'
+            - '"boost"'
+            - '"30"'
+          noSecret: true
+      - id: cli-reset-window-policy
+        name: Reset active accounting window via kb quotas reset-window
+        cases:
+          - S-503.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - reset-window
+            - "${{ steps.cli-set-boost-reset-unset.out.json.policy.policyId }}"
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"balance"'
+            - '"resetGeneration"'
+          noSecret: true
+      - id: cli-unset-policy
+        name: Remove temporary policy via kb quotas unset
+        cases:
+          - S-503.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - unset
+            - "${{ steps.cli-set-boost-reset-unset.out.json.policy.policyId }}"
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            deleted: true
+          noSecret: true
+      - id: deny-pat-quota-mutation
+        name: Reject delegated kbl_pat_* quota mutation with 403 KB_AUTH_FORBIDDEN
+        cases:
+          - S-503.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/admin/quotas"
+          useAuth: false
+          headers:
+            Authorization: "Bearer ${{ vars.patToken }}"
+            Content-Type: application/json
+          json:
+            scopeType: tenant
+            metric: ai.cost_nano_usd
+            window: day
+            limitCanonical: "50000000000"
+            mode: hard
+        expect:
+          status: 403
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_FORBIDDEN
+          noSecret: true
+
+  - id: secured-storage-and-kv-policy-contracts
+    name: Configure storage max_object_bytes/stored_bytes/write_bytes policies and verify kvStore policy validation boundaries
+    cases:
+      - S-502.3
+      - S-502.9
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: org-admin-login
+        name: Authenticate org-admin browser-operator session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.orgAdminEmail }}"
+          passwordEnv: "${{ vars.orgAdminPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: configure-storage-stored-bytes
+        name: Set project-alpha storage.stored_bytes cap to 10 MiB
+        cases:
+          - S-502.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - set
+            - --scope
+            - project
+            - --scope-id
+            - "${{ vars.projectAlphaId }}"
+            - --project
+            - "${{ vars.projectAlphaId }}"
+            - --metric
+            - storage.stored_bytes
+            - --window
+            - gauge
+            - --limit
+            - 10MiB
+            - --mode
+            - hard
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"storage.stored_bytes"'
+            - '"10485760"'
+          noSecret: true
+      - id: configure-storage-write-bytes
+        name: Set project-alpha storage.write_bytes daily cap to 10 MiB
+        cases:
+          - S-502.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - set
+            - --scope
+            - project
+            - --scope-id
+            - "${{ vars.projectAlphaId }}"
+            - --project
+            - "${{ vars.projectAlphaId }}"
+            - --metric
+            - storage.write_bytes
+            - --window
+            - day
+            - --limit
+            - 10MiB
+            - --mode
+            - hard
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"storage.write_bytes"'
+            - '"10485760"'
+          noSecret: true
+      - id: configure-storage-max-object-override
+        name: Set explicit per-policy storage.max_object_bytes override to 4 MiB
+        cases:
+          - S-502.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - set
+            - --scope
+            - project
+            - --scope-id
+            - "${{ vars.projectAlphaId }}"
+            - --project
+            - "${{ vars.projectAlphaId }}"
+            - --metric
+            - storage.max_object_bytes
+            - --window
+            - per_call
+            - --limit
+            - 4MiB
+            - --mode
+            - hard
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"storage.max_object_bytes"'
+            - '"4194304"'
+          noSecret: true
+      - id: inspect-storage-breakdown
+        name: Verify storage breakdown endpoint returns byte totals for project-alpha
+        cases:
+          - S-502.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/quotas/storage-breakdown"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - '"prefixes"'
+          noSecret: true
+      - id: configure-kv-max-value-bytes
+        name: Configure kvStore.max_value_bytes cap to 512 KiB
+        cases:
+          - S-502.9
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - set
+            - --scope
+            - project
+            - --scope-id
+            - "${{ vars.projectAlphaId }}"
+            - --project
+            - "${{ vars.projectAlphaId }}"
+            - --metric
+            - kvStore.max_value_bytes
+            - --window
+            - per_call
+            - --limit
+            - 512KiB
+            - --mode
+            - hard
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"kvStore.max_value_bytes"'
+            - '"524288"'
+          noSecret: true
+      - id: configure-kv-write-ops
+        name: Configure kvStore.write_ops daily counter policy on project-alpha
+        cases:
+          - S-502.9
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - set
+            - --scope
+            - project
+            - --scope-id
+            - "${{ vars.projectAlphaId }}"
+            - --project
+            - "${{ vars.projectAlphaId }}"
+            - --metric
+            - kvStore.write_ops
+            - --window
+            - day
+            - --limit
+            - "1000"
+            - --mode
+            - hard
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"kvStore.write_ops"'
+            - '"1000"'
+          noSecret: true
+      - id: cleanup-storage-and-kv-policies
+        name: Verify project policy listing includes configured storage and KV policies
+        cases:
+          - S-502.3
+          - S-502.9
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/quotas"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - '"storage.stored_bytes"'
+            - '"storage.max_object_bytes"'
+            - '"kvStore.max_value_bytes"'
+            - '"kvStore.write_ops"'
+          noSecret: true

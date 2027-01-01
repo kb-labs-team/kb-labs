@@ -17,6 +17,66 @@ import type { IAnalytics } from '../adapters/analytics.js';
 import { priceLLMUsage, type UsagePricingConfig } from '../usage-pricing.js';
 
 /**
+ * Terminal usage payload emitted by streaming LLM adapters when available.
+ */
+export type LLMStreamUsage = LLMResponse['usage'] & {
+  model?: string;
+  cacheWrite5mTokens?: number;
+  cacheWrite1hTokens?: number;
+  reasoningTokens?: number;
+  costUsd?: number | string;
+};
+
+type StreamUsageCallback = (usage: LLMStreamUsage) => void;
+
+type StreamOptionsWithUsage = LLMOptions & {
+  onUsage?: StreamUsageCallback;
+  metadata?: LLMOptions['metadata'] & {
+    onUsage?: StreamUsageCallback;
+  };
+};
+
+const STREAM_COST_USD_RE = /^\d+(?:\.\d{1,15})?$/;
+
+function resolveStreamOnUsage(options?: LLMOptions): StreamUsageCallback | undefined {
+  if (options && 'onUsage' in options) {
+    const candidate = (options as { onUsage?: unknown }).onUsage;
+    if (typeof candidate === 'function') {
+      return candidate as StreamUsageCallback;
+    }
+  }
+  const metadata = options?.metadata;
+  if (metadata && typeof metadata === 'object' && 'onUsage' in metadata) {
+    const candidate = (metadata as { onUsage?: unknown }).onUsage;
+    if (typeof candidate === 'function') {
+      return candidate as StreamUsageCallback;
+    }
+  }
+  return undefined;
+}
+
+function parseStreamCostUsd(raw: number | string | undefined): {
+  costUsdNumber?: number;
+  providerCostUsd?: string;
+} {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!STREAM_COST_USD_RE.test(trimmed)) {
+      return {};
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      return {};
+    }
+    return { costUsdNumber: parsed, providerCostUsd: trimmed };
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+    return { costUsdNumber: raw };
+  }
+  return {};
+}
+
+/**
  * ILLM wrapper that tracks all LLM calls to analytics.
  *
  * Features:
@@ -45,6 +105,10 @@ export class AnalyticsLLM implements ILLM {
     private analytics: IAnalytics,
     private pricing?: UsagePricingConfig
   ) {}
+
+  get hasQueuedBroker(): boolean {
+    return (this.realLLM as { hasQueuedBroker?: boolean }).hasQueuedBroker === true;
+  }
 
   async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
     if (!this.realLLM.getProtocolCapabilities) {
@@ -165,32 +229,102 @@ export class AnalyticsLLM implements ILLM {
     try {
       let totalChunks = 0;
       let totalLength = 0;
+      let capturedUsage: LLMStreamUsage | undefined;
 
-      for await (const chunk of this.realLLM.stream(prompt, options)) {
+      const callerOnUsage = resolveStreamOnUsage(options);
+      const onUsage: StreamUsageCallback = (usage) => {
+        capturedUsage = usage;
+        callerOnUsage?.(usage);
+      };
+      const streamOptions: StreamOptionsWithUsage = {
+        ...(options ?? {}),
+        onUsage,
+        ...(options?.metadata
+          ? { metadata: { ...options.metadata, onUsage } }
+          : {}),
+      };
+
+      for await (const chunk of this.realLLM.stream(prompt, streamOptions)) {
         totalChunks++;
         totalLength += chunk.length;
         yield chunk;
       }
 
-      await this.analytics.track('llm.stream.completed', {
-        requestId,
-        pricedCount: 0,
-        pricingSource: 'unknown',
-        usageCategory: metadata?.usageCategory,
-        runId: metadata?.runId,
-        sessionId: metadata?.sessionId,
-        tier: metadata?.tier,
-        provider: metadata?.provider,
-        model: options?.model,
-        cacheRequestedMode: metadata?.cacheDecisionTrace?.cacheRequestedMode,
-        cacheAppliedMode: metadata?.cacheDecisionTrace?.cacheAppliedMode,
-        streamRequestedMode: metadata?.cacheDecisionTrace?.streamRequestedMode,
-        streamAppliedMode: metadata?.cacheDecisionTrace?.streamAppliedMode,
-        streamFallback: metadata?.cacheDecisionTrace?.streamFallback,
-        durationMs: Date.now() - startTime,
-        totalChunks,
-        totalLength,
-      });
+      if (capturedUsage) {
+        const { costUsdNumber, providerCostUsd } = parseStreamCostUsd(capturedUsage.costUsd);
+        const resolvedModel = capturedUsage.model ?? options?.model;
+        const syntheticResponse: LLMResponse = {
+          ...(costUsdNumber !== undefined ? { costUsd: costUsdNumber } : {}),
+          content: '',
+          model: resolvedModel ?? '',
+          usage: {
+            promptTokens: capturedUsage.promptTokens,
+            completionTokens: capturedUsage.completionTokens,
+            ...(capturedUsage.cacheReadTokens !== undefined
+              ? { cacheReadTokens: capturedUsage.cacheReadTokens }
+              : {}),
+            ...(capturedUsage.cacheWriteTokens !== undefined
+              ? { cacheWriteTokens: capturedUsage.cacheWriteTokens }
+              : {}),
+            ...(capturedUsage.billablePromptTokens !== undefined
+              ? { billablePromptTokens: capturedUsage.billablePromptTokens }
+              : {}),
+            ...(capturedUsage.providerUsage !== undefined
+              ? { providerUsage: capturedUsage.providerUsage }
+              : {}),
+          },
+        };
+        await this.trackCacheOutcome(requestId, metadata, syntheticResponse);
+        const usageMetrics = buildUsageAnalytics(syntheticResponse, this.pricing);
+        await this.analytics.track('llm.stream.completed', {
+          requestId,
+          usageCategory: metadata?.usageCategory,
+          runId: metadata?.runId,
+          sessionId: metadata?.sessionId,
+          tier: metadata?.tier,
+          provider: metadata?.provider,
+          model: resolvedModel,
+          cacheRequestedMode: metadata?.cacheDecisionTrace?.cacheRequestedMode,
+          cacheAppliedMode: metadata?.cacheDecisionTrace?.cacheAppliedMode,
+          streamRequestedMode: metadata?.cacheDecisionTrace?.streamRequestedMode,
+          streamAppliedMode: metadata?.cacheDecisionTrace?.streamAppliedMode,
+          streamFallback: metadata?.cacheDecisionTrace?.streamFallback,
+          ...usageMetrics,
+          ...(capturedUsage.cacheWrite5mTokens !== undefined
+            ? { cacheWrite5mTokens: capturedUsage.cacheWrite5mTokens }
+            : {}),
+          ...(capturedUsage.cacheWrite1hTokens !== undefined
+            ? { cacheWrite1hTokens: capturedUsage.cacheWrite1hTokens }
+            : {}),
+          ...(capturedUsage.reasoningTokens !== undefined
+            ? { reasoningTokens: capturedUsage.reasoningTokens }
+            : {}),
+          ...(providerCostUsd !== undefined ? { providerCostUsd } : {}),
+          durationMs: Date.now() - startTime,
+          totalChunks,
+          totalLength,
+        });
+      } else {
+        await this.analytics.track('llm.stream.completed', {
+          requestId,
+          pricedCount: 0,
+          pricingSource: 'unknown',
+          usageCategory: metadata?.usageCategory,
+          runId: metadata?.runId,
+          sessionId: metadata?.sessionId,
+          tier: metadata?.tier,
+          provider: metadata?.provider,
+          model: options?.model,
+          cacheRequestedMode: metadata?.cacheDecisionTrace?.cacheRequestedMode,
+          cacheAppliedMode: metadata?.cacheDecisionTrace?.cacheAppliedMode,
+          streamRequestedMode: metadata?.cacheDecisionTrace?.streamRequestedMode,
+          streamAppliedMode: metadata?.cacheDecisionTrace?.streamAppliedMode,
+          streamFallback: metadata?.cacheDecisionTrace?.streamFallback,
+          durationMs: Date.now() - startTime,
+          totalChunks,
+          totalLength,
+        });
+      }
     } catch (error) {
       await this.analytics.track('llm.stream.error', {
         requestId,

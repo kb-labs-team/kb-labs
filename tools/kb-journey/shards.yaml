@@ -16,6 +16,7 @@ shards:
       - suites/cli/help-and-developer-flows.journey.yaml
       - suites/projects/multi-project-isolation.journey.yaml
       - suites/projects/worktree-scope.journey.yaml
+      - suites/quotas/local-personal-guardrails.journey.yaml
   - name: auth-secured
     tier: core
     description: Authentication, access control, and invites
@@ -23,6 +24,8 @@ shards:
       - suites/auth/access-and-invites.journey.yaml
       - suites/auth/admin-and-settings-secured.journey.yaml
       - suites/auth/audit-and-actor-logs.journey.yaml
+      - suites/auth/quotas-hub-and-spokes-secured.journey.yaml
+      - suites/quotas/secured-quotas-cli-and-storage.journey.yaml
       - suites/studio/audit-and-logs.journey.yaml
   - name: marketplace
     tier: core
@@ -58,6 +61,7 @@ shards:
     specs:
       - suites/studio/admin-and-settings-local.journey.yaml
       - suites/studio/marketplace-ux-and-adapters.journey.yaml
+      - suites/studio/quotas-local-guardrails-ui.journey.yaml
       - suites/studio/release-train-and-parity.journey.yaml
       - suites/studio/responsive-i18n-and-plugins.journey.yaml
       - suites/studio/visual-and-navigation.journey.yaml

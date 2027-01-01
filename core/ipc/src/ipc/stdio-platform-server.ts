@@ -26,7 +26,7 @@ export class StdioPlatformServer {
         await channel.send({ type: 'platform:response', requestId: value.requestId, payload: message });
         return;
       }
-      if (value.type === 'eventbus:push' || value.type === 'llm:delta') {
+      if (value.type === 'eventbus:push' || value.type === 'llm:delta' || value.type === 'ipc.llm.usage') {
         await channel.send({ type: 'platform:push', payload: message });
         return;
       }

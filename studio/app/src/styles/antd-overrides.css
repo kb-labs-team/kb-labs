@@ -1,23 +1,16 @@
 /* Ant Design component overrides — theme-aware patches */
 
-/* Confirmations must remain actionable while a drawer is open. */
-.ant-modal-root .ant-modal-wrap,
-.ant-modal-root .ant-modal-mask {
-  z-index: calc(var(--z-modal) + 1) !important;
-}
-
-.ant-modal-root .ant-modal {
-  z-index: var(--z-modal) !important;
-}
-
+/* Z-index defaults — must sit above sidebar (--z-sidebar: 400) & shell overlay (--z-overlay: 500),
+   with strict hierarchy: Drawer (560) < Modal (620) < ConfirmModal (660) < Popover/Select/Dropdown (720) < Toast (800) < Top (900).
+   Do NOT use !important on .ant-drawer or .ant-modal-wrap/.ant-modal-mask so component zIndex props stack cleanly. */
 .ant-drawer,
 .ant-drawer-root .ant-drawer {
-  z-index: var(--z-modal) !important;
+  z-index: var(--z-drawer, 560);
 }
 
-.ant-drawer .ant-drawer-mask,
-.ant-drawer-root .ant-drawer-mask {
-  z-index: var(--z-overlay) !important;
+.ant-modal-root .ant-modal-mask,
+.ant-modal-root .ant-modal-wrap {
+  z-index: var(--z-modal, 620);
 }
 
 .ant-drawer .ant-drawer-mask,
@@ -37,8 +30,9 @@
 .ant-select-dropdown,
 .ant-dropdown,
 .ant-popover,
-.ant-tooltip {
-  z-index: var(--z-popover) !important;
+.ant-tooltip,
+.ant-picker-dropdown {
+  z-index: var(--z-popover, 720) !important;
 }
 
 .ant-message,

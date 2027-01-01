@@ -92,6 +92,12 @@ export interface Turn {
      */
     clientId?: string;
     threadSenderId?: string;
+    /** Machine-readable stop reason code (e.g. 'quota_exceeded') */
+    stopReasonCode?: string;
+    /** Canonical error envelope when stopped due to a typed platform error */
+    errorEnvelope?: import('@kb-labs/sdk').ErrorEnvelope;
+    /** Whether the session/turn can be resumed after recovery (e.g. quota boost) */
+    resumable?: boolean;
   };
 }
 

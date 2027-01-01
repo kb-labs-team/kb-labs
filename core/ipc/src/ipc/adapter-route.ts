@@ -34,6 +34,13 @@ export function resolveIPCAdapter(
   platform: IPlatformAdapters,
   adapterType: AdapterType,
 ): unknown {
+  if ((adapterType as string) === 'quotas') {
+    const quotas = (platform as IPlatformAdapters & { readonly quotas?: unknown }).quotas;
+    if (quotas === undefined) {
+      throw new Error(`Adapter 'quotas' is not configured for IPC`);
+    }
+    return quotas;
+  }
   const slot = IPC_ADAPTER_ROUTES[adapterType];
   if (!slot) {
     throw new Error(`Adapter '${adapterType}' is not exposed over IPC`);
@@ -60,9 +67,15 @@ function createAllowedIPCMethodMap(): Partial<Record<AdapterType, ReadonlySet<st
 
   for (const policy of Object.values(platformAdapterTransportPolicy)) {
     if (policy.mode === 'ipc') {
-      allowed[policy.adapter] = new Set(Object.keys(policy.operations));
+      allowed[policy.adapter] = new Set(
+        Object.entries(policy.operations)
+          .filter(([, mode]) => mode !== 'local')
+          .map(([method]) => method),
+      );
     }
   }
+
+  (allowed as Record<string, ReadonlySet<string>>)['quotas'] = new Set(['getStatus']);
 
   return Object.freeze(allowed);
 }

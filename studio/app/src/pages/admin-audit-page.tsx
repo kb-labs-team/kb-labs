@@ -1006,7 +1006,9 @@ export function AdminAuditPage() {
                         <span className={styles.mono}>{formatAbsoluteTime(rel.timestamp ?? rel.time)}</span>
                         <span className={styles.mono}>{rel.level}</span>
                       </div>
-                      <div>{rel.msg || rel.event || '—'}</div>
+                      <div className={styles.relatedMessage} data-testid="audit-related-log-message">
+                        {rel.msg || rel.event || '—'}
+                      </div>
                     </div>
                   ))}
                 </div>

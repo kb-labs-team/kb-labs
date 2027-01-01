@@ -13,6 +13,7 @@ import { MEDIA_QUERIES } from '@kb-labs/studio-ui-core';
 import clsx from 'clsx';
 import { useUiKitMediaQuery } from '../internal/use-media-query';
 import { useUIKitLocale } from '../i18n/locale-context';
+import { UI_OVERLAY_Z_INDEX } from './overlay-layers';
 import styles from './UIDrawer.module.css';
 
 export interface UIDrawerProps extends AntDrawerProps {
@@ -70,6 +71,7 @@ export function UIDrawer({
   open,
   onClose,
   title,
+  zIndex = UI_OVERLAY_Z_INDEX.drawer,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledby,
   drawerRender,
@@ -490,6 +492,7 @@ export function UIDrawer({
       placement={useSheet ? 'bottom' : placement}
       height={computedHeight}
       width={useSheet ? undefined : width}
+      zIndex={zIndex}
       rootClassName={clsx(styles.drawerRoot, useSheet && styles.sheetRoot, rootClassName)}
       className={clsx(styles.drawer, useSheet && styles.sheet, useSheet && draggable && styles.sheetDraggable, className)}
       classNames={useSheet ? {
