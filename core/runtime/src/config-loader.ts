@@ -354,21 +354,24 @@ async function loadPluginSettingsDefaults(
       );
     }
     const validator = await resolvePluginSettingsValidator(manifest.settings.schema, plugin.packageRoot, pluginId);
+    const hasDefaults = manifest.settings.defaults !== undefined;
     const data = manifest.settings.defaults ?? {};
-    const validation = await validator.validate(data);
-    if (!validation.valid) {
-      throw new PluginSettingsSchemaLoadError(
-        `Plugin "${pluginId}" declares invalid settings defaults: ${validation.cause}`,
-        validation.cause,
+    if (hasDefaults) {
+      const validation = await validator.validate(data);
+      if (!validation.valid) {
+        throw new PluginSettingsSchemaLoadError(
+          `Plugin "${pluginId}" declares invalid settings defaults: ${validation.cause}`,
+          validation.cause,
+          pluginId,
+        );
+      }
+      defaults.push({
         pluginId,
-      );
+        configSection: manifest.configSection,
+        manifestPath: plugin.manifestPath,
+        data,
+      });
     }
-    defaults.push({
-      pluginId,
-      configSection: manifest.configSection,
-      manifestPath: plugin.manifestPath,
-      data,
-    });
   }
   return defaults;
 }

@@ -46,6 +46,10 @@ describe('scaffold template resolution', () => {
     expect(paths).toContain('src/studio/pages/OverviewPage.tsx');
     expect(paths).toContain('src/studio/pages/OverviewPage.module.css');
 
+    const tsupConfig = result.files.find((f) => f.path === 'tsup.config.ts')!.contents;
+    expect(tsupConfig).toContain("import { createPluginConfig } from '@kb-labs/devkit/tsup/plugin';");
+    expect(tsupConfig).toContain("'!src/studio/**'");
+
     const pkgJson = JSON.parse(result.files.find((f) => f.path === 'package.json')!.contents);
     expect(pkgJson.scripts['build:studio']).toContain('rspack');
 
@@ -86,7 +90,42 @@ describe('scaffold template resolution', () => {
     expect(helloTest).not.toContain("from '../src/hello.js'");
 
     const tsupConfig = result.files.find((f) => f.path === 'tsup.config.ts')!.contents;
+    expect(tsupConfig).toContain("import { defineConfig } from 'tsup';");
+    expect(tsupConfig).toContain("import nodePreset from '@kb-labs/devkit/tsup/node';");
+    expect(tsupConfig).toContain('...nodePreset,');
+    expect(tsupConfig).toContain("tsconfig: 'tsconfig.json'");
     expect(tsupConfig).toContain("'!src/**/*.test.ts'");
     expect(tsupConfig).toContain('dts: { resolve: true }');
+    expect(tsupConfig).not.toContain('createNodeConfig');
+    expect(tsupConfig).not.toContain('@kb-labs/devkit/tsup/plugin');
+    expect(tsupConfig).not.toContain('external:');
+  });
+
+  it('uses the default nodePreset export for standalone adapter build config', async () => {
+    const templatesRoot = join(fileURLToPath(new URL('../../templates', import.meta.url)));
+    const entity = await loadEntity(templatesRoot, 'adapter');
+    const result = await build({
+      entity,
+      selectedBlockIds: ['base', 'provider-example'],
+      context: {
+        name: 'my-llm',
+        scope: '@alice',
+        vars: { description: 'Demo adapter', license: 'MIT', mode: 'standalone' },
+        blocks: ['base', 'provider-example'],
+        mode: 'standalone',
+        versions: { sdk: '2.0.0', devkit: '2.0.0' },
+      },
+    });
+
+    const tsupConfig = result.files.find((f) => f.path === 'tsup.config.ts')!.contents;
+    expect(tsupConfig).toContain("import { defineConfig } from 'tsup';");
+    expect(tsupConfig).toContain("import nodePreset from '@kb-labs/devkit/tsup/node';");
+    expect(tsupConfig).toContain('...nodePreset,');
+    expect(tsupConfig).toContain("tsconfig: 'tsconfig.json'");
+    expect(tsupConfig).toContain("entry: ['src/index.ts', 'src/manifest.ts']");
+    expect(tsupConfig).toContain('dts: { resolve: true }');
+    expect(tsupConfig).not.toContain('createNodeConfig');
+    expect(tsupConfig).not.toContain('@kb-labs/devkit/tsup/plugin');
+    expect(tsupConfig).not.toContain('external:');
   });
 });

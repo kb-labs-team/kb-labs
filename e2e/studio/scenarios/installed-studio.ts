@@ -58,7 +58,13 @@ export async function openInstalledStudio(page: Page, path: string): Promise<voi
 
 export async function readStudioRegistry(request: APIRequestContext) {
   await connectToInstalledStudio(request)
-  const registryUrl = projectId ? `${REST}/studio/registry` : `${GATEWAY}/api/v1/studio/registry`
+  const activeProjectId = studioProjectId ?? projectId
+  const gatewayBase = GATEWAY.replace(/\/+$/, '')
+  const registryUrl = process.env.REST_URL && activeProjectId
+    ? `${REST}/studio/registry`
+    : activeProjectId
+      ? `${gatewayBase}${projectServicePath(activeProjectId, 'rest', 'studio/registry')}`
+      : `${gatewayBase}/api/v1/studio/registry`
   const response = await request.get(registryUrl)
   expect(response.status(), 'The installed Gateway must serve the Studio registry').toBe(200)
   const registry = unwrapGatewaySuccess<{ plugins: { pluginId: string; remoteEntryUrl: string }[] }>(await response.json())

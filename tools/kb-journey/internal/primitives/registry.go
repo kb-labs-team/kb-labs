@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -701,6 +702,26 @@ func RunPlaywright(ctx context.Context, p PlaywrightParams, state *State) (*play
 			mergedEnv["STUDIO_URL"] = kbStudio
 		} else if gw := strings.TrimSpace(mergedEnv["GATEWAY_URL"]); gw != "" {
 			mergedEnv["STUDIO_URL"] = gw
+		}
+	}
+	if gw := strings.TrimRight(strings.TrimSpace(mergedEnv["GATEWAY_URL"]), "/"); gw != "" {
+		projID := strings.TrimSpace(mergedEnv["KB_STUDIO_PROJECT_ID"])
+		if projID == "" {
+			projID = strings.TrimSpace(mergedEnv["KB_PROJECT_ID"])
+		}
+		if strings.TrimSpace(mergedEnv["REST_URL"]) == "" {
+			if projID != "" {
+				mergedEnv["REST_URL"] = gw + "/api/v1/projects/" + url.PathEscape(projID) + "/rest"
+			} else {
+				mergedEnv["REST_URL"] = gw + "/api/v1"
+			}
+		}
+		if strings.TrimSpace(mergedEnv["WORKFLOW_URL"]) == "" {
+			if projID != "" {
+				mergedEnv["WORKFLOW_URL"] = gw + "/api/v1/projects/" + url.PathEscape(projID) + "/workflow"
+			} else {
+				mergedEnv["WORKFLOW_URL"] = gw + "/api/v1"
+			}
 		}
 	}
 	keys := make([]string, 0, len(mergedEnv))

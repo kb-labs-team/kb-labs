@@ -367,7 +367,21 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot.tar
           CANDIDATE_REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry.tar
-        run: bash scripts/ci/kb-journey-create-base-snapshot.sh
+        run: |
+          bash scripts/ci/kb-journey-create-base-snapshot.sh
+          if [[ -f "$CANDIDATE_REG_TAR" && -f "$CANDIDATE_DIR/release-index.json.sig" ]]; then
+            sig_stage="$SNAP_WORK/sig-stage"
+            rm -rf "$sig_stage"
+            mkdir -p "$sig_stage/.journey/release/journey-candidate"
+            tar -C "$sig_stage" -xf "$CANDIDATE_REG_TAR"
+            for companion in release-index.json.sig release-index.pub checksums.txt; do
+              if [[ -f "$CANDIDATE_DIR/$companion" ]]; then
+                cp "$CANDIDATE_DIR/$companion" "$sig_stage/.journey/release/journey-candidate/$companion"
+              fi
+            done
+            tar -C "$sig_stage" -cf "$CANDIDATE_REG_TAR" .
+            rm -rf "$sig_stage"
+          fi
 
       - name: Upload reusable base snapshot artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -455,7 +469,21 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-macos.tar
           CANDIDATE_REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-macos.tar
-        run: bash scripts/ci/kb-journey-create-base-snapshot.sh
+        run: |
+          bash scripts/ci/kb-journey-create-base-snapshot.sh
+          if [[ -f "$CANDIDATE_REG_TAR" && -f "$CANDIDATE_DIR/release-index.json.sig" ]]; then
+            sig_stage="$SNAP_WORK/sig-stage"
+            rm -rf "$sig_stage"
+            mkdir -p "$sig_stage/.journey/release/journey-candidate"
+            tar -C "$sig_stage" -xf "$CANDIDATE_REG_TAR"
+            for companion in release-index.json.sig release-index.pub checksums.txt; do
+              if [[ -f "$CANDIDATE_DIR/$companion" ]]; then
+                cp "$CANDIDATE_DIR/$companion" "$sig_stage/.journey/release/journey-candidate/$companion"
+              fi
+            done
+            tar -C "$sig_stage" -cf "$CANDIDATE_REG_TAR" .
+            rm -rf "$sig_stage"
+          fi
 
       - name: Upload reusable macOS base snapshot artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -580,6 +608,10 @@ jobs:
           KB_STUDIO_ADMIN_LOCAL_JOURNEY: '1'
           KB_STUDIO_ADMIN_SECURED_JOURNEY: '1'
           KB_STUDIO_S393_JOURNEY: '1'
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
           KB_CANDIDATE_ID: ${{ inputs.candidate_artifact }}
           KB_SOURCE_RUN_ID: ${{ inputs.candidate_run_id || github.run_id }}
           KB_SOURCE_COMMIT: ${{ github.sha }}
@@ -821,6 +853,10 @@ jobs:
           KB_STUDIO_ADMIN_LOCAL_JOURNEY: '1'
           KB_STUDIO_ADMIN_SECURED_JOURNEY: '1'
           KB_STUDIO_S393_JOURNEY: '1'
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
           KB_CANDIDATE_ID: ${{ inputs.candidate_artifact }}
           KB_SOURCE_RUN_ID: ${{ inputs.candidate_run_id || github.run_id }}
           KB_SOURCE_COMMIT: ${{ github.sha }}
@@ -1003,6 +1039,10 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
           TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
@@ -1020,7 +1060,7 @@ jobs:
           "$BIN_DIR/kb-journey" snapshot inspect --dir "$SNAP_WORK/root" --json
           t1=$(now_ms)
 
-          mapfile -t suites < <("$BIN_DIR/kb-journey" list-suites --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
+          mapfile -t suites < <("$BIN_DIR/kb-journey" list-suites --exclude-harness --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
           if [[ "${#suites[@]}" -eq 0 ]]; then
             echo "::error::kb-journey list-suites returned 0 suites." >&2
             exit 1
@@ -1184,6 +1224,10 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
           TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
@@ -1206,7 +1250,7 @@ jobs:
             if [[ -n "$suite_name" ]]; then
               suites+=("$suite_name")
             fi
-          done < <("$BIN_DIR/kb-journey" list-suites --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
+          done < <("$BIN_DIR/kb-journey" list-suites --exclude-harness --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
           if [[ "${#suites[@]}" -eq 0 ]]; then
             echo "::error::kb-journey list-suites returned 0 suites." >&2
             exit 1

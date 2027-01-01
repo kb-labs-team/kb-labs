@@ -339,6 +339,16 @@ export function sendGatewayAuthError(
         }),
       });
     }
+    case 'KB_UPDATE_CONFLICT': {
+      return reply.code(status).send({
+        ok: false,
+        error: createErrorEnvelope('KB_UPDATE_CONFLICT', {
+          message: error.message,
+          ...(error.hint ? { hint: error.hint } : {}),
+          correlationId,
+        }),
+      });
+    }
     default: {
       const field = typeof error.details?.field === 'string' ? error.details.field : undefined;
       return reply.code(status).send({

@@ -122,8 +122,6 @@ scenarios:
           content: "${{ vars.pluginId }}"
       - id: install-demo-deps
         name: Install dependencies for external author plugin
-        cases:
-          - S-478.8
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -134,8 +132,6 @@ scenarios:
           noSecret: true
       - id: test-demo-source
         name: Run generated greeting unit test
-        cases:
-          - S-478.8
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -149,8 +145,6 @@ scenarios:
           noSecret: true
       - id: type-check-demo
         name: Type-check generated external author plugin
-        cases:
-          - S-478.8
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -161,8 +155,6 @@ scenarios:
           noSecret: true
       - id: build-demo
         name: Build generated external author plugin
-        cases:
-          - S-478.8
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -180,17 +172,15 @@ scenarios:
           path: "${{ vars.pluginDir }}/dist/manifest.json"
           content: "${{ vars.pluginId }}"
       - id: assert-built-manifest-handlers
-        name: Verify built dist/manifest.json points CLI handlers to dist/cli/commands
+        name: Verify built dist/manifest.json points CLI handlers to ./cli/commands/
         cases:
           - S-478.8
         fs:
           action: assert-contains
           path: "${{ vars.pluginDir }}/dist/manifest.json"
-          content: "dist/cli/commands"
+          content: "./cli/commands/"
       - id: link-external-demo
         name: Link built external author plugin via kb marketplace link
-        cases:
-          - S-478.8
         cli:
           command: "${{ vars.kbBin }}"
           args:

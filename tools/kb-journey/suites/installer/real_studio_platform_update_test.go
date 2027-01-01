@@ -300,13 +300,28 @@ func TestRealStudioPlatformUpdateControlFlow(t *testing.T) {
 		return host.Info{Runner: "journey-host", PID: os.Getpid(), HealthURL: gatewaySrv.URL + "/health"},
 			&journeyHostRunner{healthURL: gatewaySrv.URL + "/health"}, nil
 	}
-	applyV3, err := client.ApplyUpdate(ctx, control.ApplyUpdateRequest{
-		TargetVersion: "3.0.0",
-		Channel:       "stable",
-		CatalogDigest: "sha256:real-journey-v3",
-	})
-	if err != nil {
-		t.Fatalf("ApplyUpdate v3 failed: %v", err)
+	// Wait for the previous restart goroutine to release the OS operation lock
+	// after marking the durable operation record succeeded.
+	var applyV3 control.ApplyUpdateResponse
+	var applyV3Err error
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		applyV3, applyV3Err = client.ApplyUpdate(ctx, control.ApplyUpdateRequest{
+			TargetVersion: "3.0.0",
+			Channel:       "stable",
+			CatalogDigest: "sha256:real-journey-v3",
+		})
+		if applyV3Err == nil {
+			break
+		}
+		var typed *diag.Diag
+		if !errors.As(applyV3Err, &typed) || typed.Code != "KB_UPDATE_CONFLICT" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if applyV3Err != nil {
+		t.Fatalf("ApplyUpdate v3 failed: %v", applyV3Err)
 	}
 	_ = waitForJourneyUpdatePhase(t, ctx, client, applyV3.Operation.OperationID, false)
 

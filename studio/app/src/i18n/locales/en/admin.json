@@ -326,6 +326,7 @@
     "disableError": "Failed to disable user",
     "enableError": "Failed to enable user",
     "resetLinkCopied": "24-hour password reset link for {email} copied to clipboard.",
+    "resetLinkCreated": "24-hour password reset link for {email}: {url}",
     "resetLinkError": "Could not create a password reset link for {email}.",
     "roleChangeError": "Could not change {email}'s role. The last active administrator must remain an admin.",
     "multiRoleError": "Could not update organization roles for {email}.",

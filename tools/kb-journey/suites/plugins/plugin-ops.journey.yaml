@@ -36,20 +36,19 @@ scenarios:
           expectedPluginId: "${{ vars.pluginPkg }}"
           cwd: "${{ vars.repoPath }}"
       - id: write-ops-config
-        name: Write valid empty Ops config fixture in isolated project
-        fs:
-          action: write
-          path: "${{ vars.repoPath }}/.kb/kb.config.local.jsonc"
-          content: |
-            {
-              "plugins": {
-                "ops": {
-                  "hosts": [],
-                  "buckets": [],
-                  "endpoints": []
-                }
-              }
-            }
+        name: Configure valid empty Ops config section in isolated project
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - plugins.ops.hosts
+            - "[]"
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: ops-help
         name: Verify ops CLI subcommands are discovered
         cli:

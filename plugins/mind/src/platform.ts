@@ -7,6 +7,7 @@
  */
 
 import {
+  AdapterUnavailableError,
   useVectorStore,
   useEmbeddings,
   useStorage,
@@ -41,7 +42,9 @@ export function buildServices(): MindServices {
     missing.push('cache');
   }
   if (missing.length > 0) {
-    throw new Error(
+    throw new AdapterUnavailableError(
+      missing[0]!,
+      'not-configured',
       `mind: required platform adapters not configured: ${missing.join(', ')}. ` +
         `Configure them in .kb/kb.config.json under "adapters".`,
     );
@@ -59,7 +62,7 @@ export function buildServices(): MindServices {
 
 /** Resolve the plugin config from the `mind` config section. */
 export async function loadConfig() {
-  const raw = await useConfig<MindConfigInput>();
+  const raw = await useConfig<MindConfigInput>('mind');
   return resolveMindConfig(raw ?? {});
 }
 

@@ -258,7 +258,7 @@ export async function registerRoutes(
 
   await registerObservabilityRoutes(server, config, historicalCollector, platformServices);
 
-  await registerAnalyticsRoutes(server, config);
+  await registerAnalyticsRoutes(server, config, projectExecution);
 
   await registerAdaptersRoutes(server, config);
 

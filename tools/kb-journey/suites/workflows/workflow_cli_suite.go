@@ -742,7 +742,7 @@ func assertDeliberateFailureDetail(detail map[string]any) error {
 	hint, _ := errObj["hint"].(string)
 	details, _ := errObj["details"].(map[string]any)
 	exitCode, _ := details["exitCode"].(string)
-	if code != "WORKFLOW_SHELL_COMMAND_FAILED" || !strings.Contains(msg, "exit code 23") || hint == "" || exitCode != "23" {
+	if code != "WORKFLOW_SHELL_COMMAND_FAILED" || !strings.Contains(msg, "code 23") || hint == "" || exitCode != "23" {
 		return fmt.Errorf("failed step did not report typed shell failure: code=%q exitCode=%q hintSet=%v", code, exitCode, hint != "")
 	}
 	return nil

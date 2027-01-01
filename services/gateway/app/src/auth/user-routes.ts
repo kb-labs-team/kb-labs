@@ -599,6 +599,16 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       return false;
     }
 
+    const decision = await pdp.check(
+      { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
+      permission,
+    );
+
+    if (!decision.allow) {
+      sendAuthError(reply, 403, permission);
+      return false;
+    }
+
     if (options.requireBrowserOperator && isUnifiedPdp(pdp)) {
       const principal = await resolveRequestPrincipal(request);
       if (principal) {
@@ -614,15 +624,6 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       }
     }
 
-    const decision = await pdp.check(
-      { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
-      permission,
-    );
-
-    if (!decision.allow) {
-      sendAuthError(reply, 403, permission);
-      return false;
-    }
     return true;
   }
 

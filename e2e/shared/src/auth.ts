@@ -33,11 +33,18 @@ export async function loginAdmin(request: APIRequestContext): Promise<void> {
   if (loginRes.ok()) {
     return
   }
-  if (loginRes.status() === 404 && process.env['KB_SECURED_MODE'] !== '1') {
+  if (
+    loginRes.status() === 404
+    && process.env['KB_SECURED_MODE'] !== '1'
+    && process.env['KB_SECURED_MODE'] !== 'true'
+    && process.env['KB_ACCESS_MODE'] !== 'secured'
+  ) {
     const healthRes = await request.get(`${GATEWAY}/health/auth`).catch(() => null)
     if (healthRes?.ok()) {
-      const health = await healthRes.json().catch(() => null) as { ok?: unknown; authEnabled?: unknown } | null
-      if (health?.ok === true && health.authEnabled === false) {
+      const health = unwrapGatewaySuccess<{ ok?: unknown; authEnabled?: unknown } | null>(
+        await healthRes.json().catch(() => null),
+      )
+      if (health?.authEnabled === false) {
         return
       }
     }

@@ -223,12 +223,19 @@ export class TrieBackedRegistry {
       if (pluginResult.type === 'command' || pluginResult.type === 'group') {
         return pluginResult;
       }
+      const topPlugin = this.pluginRouter.resolve([tokens[0]!]);
+      if (topPlugin.type === 'group' || topPlugin.type === 'command') {
+        return pluginResult;
+      }
       if (sysResult.type === 'ambiguous') {
-        const topPlugin = this.pluginRouter.resolve([tokens[0]!]);
-        if (topPlugin.type === 'group' || topPlugin.type === 'command') {
-          return pluginResult;
-        }
         return sysResult;
+      }
+      if (pluginResult.type === 'not-found' && sysResult.suggestions.length > 0) {
+        return {
+          type: 'not-found',
+          input: tokens,
+          suggestions: [...new Set([...sysResult.suggestions, ...pluginResult.suggestions])],
+        };
       }
       return pluginResult;
     }

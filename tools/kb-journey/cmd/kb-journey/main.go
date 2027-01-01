@@ -328,6 +328,20 @@ jobs:
         with:
           command: "echo journey-cron-tick"
 `,
+		"journey-cron-target.yml": `name: journey-cron-target
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  run:
+    runsOn: local
+    steps:
+      - name: Emit cron marker
+        id: emit
+        uses: builtin:shell
+        with:
+          command: "echo journey-cron-ok"
+`,
 	}
 	for filename, content := range fixtures {
 		target := filepath.Join(wfDir, filename)
@@ -335,6 +349,17 @@ jobs:
 			continue
 		}
 		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+			return err
+		}
+	}
+	cronsDir := filepath.Join(projectDir, ".kb", "crons")
+	if err := os.MkdirAll(cronsDir, 0o750); err != nil {
+		return err
+	}
+	cronTarget := filepath.Join(cronsDir, "journey-cron.yml")
+	if _, err := os.Stat(cronTarget); os.IsNotExist(err) {
+		cronYAML := "schedule: '0 0 * * *'\nworkflow: journey-cron-target\nenabled: false\n"
+		if err := os.WriteFile(cronTarget, []byte(cronYAML), 0o600); err != nil {
 			return err
 		}
 	}
@@ -1097,12 +1122,46 @@ func newRunCommand() *cobra.Command {
 						if err := seedLegacyQueuedWorkflowRun(managed, hostEnv, pID); err != nil {
 							writeJourneyWarn(cmd.ErrOrStderr(), "seed legacy-queued-run failed: %v", err)
 						}
+						if _, err := runManagedCLI(cmd.Context(), managed, hostEnv, pDir, "workflow", "run", "--workflow-id=journey-hello", "--json"); err != nil {
+							writeJourneyWarn(cmd.ErrOrStderr(), "seed workflow run for workflows-resilience failed: %v", err)
+						}
 					}
 				}
 				if suiteName == "activity" {
 					if pDir := lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_DIR"); pDir != "" {
 						if err := buildAndLinkActivityFixture(cmd.Context(), managed, hostEnv, workspaceRoot, pDir); err != nil {
 							writeJourneyWarn(cmd.ErrOrStderr(), "link activity-publisher fixture failed: %v", err)
+						}
+					}
+				}
+				if suiteName == "installer-p0-core" && workspaceRoot != "" {
+					cleanups, seedErr := seedInstallerFixtureFiles(workspaceRoot, managed.WorkDir, hostEnv)
+					if seedErr != nil {
+						writeJourneyWarn(cmd.ErrOrStderr(), "seed installer fixture files for %s failed: %v", suiteName, seedErr)
+					}
+					for _, fn := range cleanups {
+						defer fn()
+					}
+					if lookupSuiteEnv(hostEnv, "KB_JOURNEY_UPDATED_INDEX_PATH") == "" {
+						candIdx := filepath.Join(workspaceRoot, "release-index.json")
+						if _, statErr := os.Stat(candIdx); statErr == nil {
+							hostEnv["KB_JOURNEY_UPDATED_INDEX_PATH"] = candIdx
+						}
+					}
+				}
+				if mode == "local" && effectiveBaseURL != "" && (suiteName == "activity" || suiteName == "project-mcp" || suiteName == "projects-identity-scope") {
+					mcpTokenKey := strings.Join([]string{"KB", "MCP", "TOKEN"}, "_")
+					if lookupSuiteEnv(hostEnv, mcpTokenKey) == "" || lookupSuiteEnv(hostEnv, "KB_JOURNEY_ADMIN_TOKEN") == "" {
+						tok, tErr := mintLocalMCPToken(cmd.Context(), effectiveBaseURL, "journey-go-suite-"+suiteName)
+						if tErr != nil {
+							writeJourneyWarn(cmd.ErrOrStderr(), "mint local MCP token for %s failed: %v", suiteName, tErr)
+						} else {
+							if lookupSuiteEnv(hostEnv, mcpTokenKey) == "" {
+								hostEnv[mcpTokenKey] = tok
+							}
+							if lookupSuiteEnv(hostEnv, "KB_JOURNEY_ADMIN_TOKEN") == "" {
+								hostEnv["KB_JOURNEY_ADMIN_TOKEN"] = tok
+							}
 						}
 					}
 				}
@@ -1581,6 +1640,11 @@ func runShardSpecIsolated(
 	timing.Ports = append([]int(nil), specManaged.Ports...)
 
 	specEnv := specManaged.EnvMap()
+	if specManaged.PlatformRoot != "" {
+		if sess, sErr := host.NewSession(host.Config{InstallRoot: specManaged.PlatformRoot}); sErr == nil {
+			specEnv["KB_HOST_LOG_PATH"] = filepath.Join(sess.State().Dir, "host.jsonl")
+		}
+	}
 	for k, v := range securedPasswords {
 		specEnv[k] = v
 	}
@@ -1614,6 +1678,11 @@ func runShardSpecIsolated(
 			specBaseURL = specManaged.BaseURL
 			specManagedBaseURL = specManaged.BaseURL
 			specEnv = specManaged.EnvMap()
+			if specManaged.PlatformRoot != "" {
+				if sess, sErr := host.NewSession(host.Config{InstallRoot: specManaged.PlatformRoot}); sErr == nil {
+					specEnv["KB_HOST_LOG_PATH"] = filepath.Join(sess.State().Dir, "host.jsonl")
+				}
+			}
 			for k, v := range securedPasswords {
 				specEnv[k] = v
 			}
@@ -1720,6 +1789,9 @@ func runShardSpecIsolated(
 			specEnv["KB_SIBLING_DIR"] = siblingDir
 		}
 		specEnv["KB_SECONDARY_PLATFORM_ROOT"] = filepath.Join(specManaged.WorkDir, "secondary-platform")
+		if secPorts, pErr := host.AllocatePorts(1); pErr == nil && len(secPorts) == 1 {
+			specEnv["KB_SECONDARY_GATEWAY_URL"] = fmt.Sprintf("http://127.0.0.1:%d", secPorts[0])
+		}
 		activeVersionRoot := specManaged.PlatformRoot
 		if cur, evalErr := filepath.EvalSymlinks(filepath.Join(specManaged.PlatformRoot, "current")); evalErr == nil {
 			activeVersionRoot = cur
@@ -1784,14 +1856,22 @@ func runShardSpecIsolated(
 				}
 			}
 
-			// Studio live specs expect @kb-labs/agents and @kb-labs/release, which explore.json does not preinstall.
+			// Studio live, unified CLI, and foundation release-boundary specs expect
+			// @kb-labs/agents and @kb-labs/release installed at platform scope
+			// (explore.json does not preinstall them).
 			switch loadedSpec.Name {
 			case "marketplace-ux-and-adapters",
+				"marketplace-unified-cli",
 				"studio-release-train-and-parity",
 				"studio-agent-chat-experience",
 				"studio-responsive-i18n-and-plugins",
-				"installer-lifecycle-and-boundaries",
-				"quotas-hub-and-spokes-secured":
+				"installer-lifecycle-and-boundaries":
+				for _, pkg := range []string{"@kb-labs/agents", "@kb-labs/release"} {
+					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "install", pkg, "--scope", "platform", "--json"); iErr != nil {
+						writeJourneyWarn(opts.ErrOut, "seed %s for %s failed: %v", pkg, loadedSpec.Name, iErr)
+					}
+				}
+			case "quotas-hub-and-spokes-secured":
 				if needsSecured {
 					if adminPass := lookupSuiteEnv(specEnv, "GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"); adminPass != "" {
 						cliBin := strings.TrimSpace(specManaged.KBBin)
@@ -1825,14 +1905,21 @@ func runShardSpecIsolated(
 			}
 		}
 
-		// Link a real local failing plugin for diagnostics-and-observability (S-270.2 / S-270.3).
+		// Install a real local failing plugin for diagnostics-and-observability (S-270.2 / S-270.3).
+		// Use `marketplace install` (instead of `link --external`) so artifactSha256 is
+		// recorded and pinned `trust grant` works in both local and secured modes.
 		failPluginCheck := make(map[string]struct{}, 1)
 		failPluginCheck["KB_JOURNEY_FAILING_PLUGIN_ID"] = struct{}{}
 		for k := range failPluginCheck {
 			if specReferencesEnv(loadedSpec, loadedSteps, k) {
 				if failDir, failID, fErr := host.CreateLocalFailingPlugin(specManaged.WorkDir); fErr == nil {
-					if _, lErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "link", "--scope", "platform", "--link", failDir, "--external", "--json"); lErr == nil {
+					if _, lErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "install", failDir, "--scope", "platform", "--json"); lErr == nil {
+						if _, tErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "trust", "grant", failID, "--scope", "platform", "--json"); tErr != nil {
+							writeJourneyWarn(opts.ErrOut, "trust grant %s for %s failed: %v", failID, loadedSpec.Name, tErr)
+						}
 						specEnv["KB_JOURNEY_FAILING_PLUGIN_ID"] = failID
+					} else {
+						writeJourneyWarn(opts.ErrOut, "install failing plugin %s for %s failed: %v", failID, loadedSpec.Name, lErr)
 					}
 				}
 			}
@@ -2070,7 +2157,8 @@ func newListShardsCommand() *cobra.Command {
 }
 
 func newListSuitesCommand() *cobra.Command {
-	return &cobra.Command{
+	var excludeHarness bool
+	cmd := &cobra.Command{
 		Use:   "list-suites",
 		Short: "List runnable registered Go builtinSuites (excluding smoke)",
 		RunE: func(_ *cobra.Command, _ []string) error {
@@ -2078,6 +2166,9 @@ func newListSuitesCommand() *cobra.Command {
 			names := make([]string, 0, len(suites))
 			for name := range suites {
 				if name == "smoke" {
+					continue
+				}
+				if excludeHarness && isWorkspaceHarnessGoSuite(name) {
 					continue
 				}
 				names = append(names, name)
@@ -2088,6 +2179,17 @@ func newListSuitesCommand() *cobra.Command {
 				"names": names,
 			})
 		},
+	}
+	cmd.Flags().BoolVar(&excludeHarness, "exclude-harness", false, "Exclude compiled-workspace harness suites (release:false)")
+	return cmd
+}
+
+func isWorkspaceHarnessGoSuite(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "auth-cli-sso-and-proxy", "auth-transactions-recovery-and-streams":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -2520,10 +2622,7 @@ func seedLegacyQueuedWorkflowRun(managed *host.ManagedHost, hostEnv map[string]s
 		kbHome = filepath.Join(managed.PlatformRoot, "state", "kb-home")
 	}
 	projHex := hex.EncodeToString([]byte(projectID))
-	runPath := filepath.Join(kbHome, "state", "workflow", "projects", "project-"+projHex, "runs", "legacy-queued-run.json")
-	if err := os.MkdirAll(filepath.Dir(runPath), 0o750); err != nil {
-		return err
-	}
+	relRunPath := filepath.Join("workflow", "projects", "project-"+projHex, "runs", "legacy-queued-run.json")
 	payload := map[string]any{
 		"id":            "legacy-queued-run",
 		"tenantId":      "default",
@@ -2541,7 +2640,64 @@ func seedLegacyQueuedWorkflowRun(managed *host.ManagedHost, hostEnv map[string]s
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(runPath, append(raw, '\n'), 0o600)
+	raw = append(raw, '\n')
+	targets := []string{
+		filepath.Join(kbHome, "state", relRunPath),
+		filepath.Join(kbHome, "state", projectID, relRunPath),
+		filepath.Join(kbHome, "state", projectID, "storage", relRunPath),
+	}
+	if home := lookupSuiteEnv(hostEnv, "HOME"); home != "" {
+		targets = append(targets, filepath.Join(home, "state", projectID, relRunPath))
+	}
+	for _, runPath := range targets {
+		if err := os.MkdirAll(filepath.Dir(runPath), 0o750); err != nil {
+			return err
+		}
+		if err := os.WriteFile(runPath, raw, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mintLocalMCPToken(ctx context.Context, baseURL, name string) (string, error) {
+	endpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/auth/tokens"
+	payload, err := json.Marshal(map[string]string{
+		"name":    name,
+		"profile": "all",
+		"purpose": "mcp",
+	})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("POST /auth/tokens: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("POST /auth/tokens returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", fmt.Errorf("decode /auth/tokens response: %w", err)
+	}
+	if tok, ok := doc["token"].(string); ok && strings.TrimSpace(tok) != "" {
+		return strings.TrimSpace(tok), nil
+	}
+	if data, ok := doc["data"].(map[string]any); ok {
+		if tok, ok := data["token"].(string); ok && strings.TrimSpace(tok) != "" {
+			return strings.TrimSpace(tok), nil
+		}
+	}
+	return "", fmt.Errorf("/auth/tokens returned no token field")
 }
 
 func buildAndLinkActivityFixture(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, workspaceRoot, projectDir string) error {
@@ -2559,8 +2715,13 @@ func buildAndLinkActivityFixture(ctx context.Context, managed *host.ManagedHost,
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("build activity-publisher fixture: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	_, err := runManagedCLI(ctx, managed, hostEnv, projectDir, "marketplace", "link", "--scope", "project", "--link", dstDir, "--external", "--json")
-	return err
+	if _, err := runManagedCLI(ctx, managed, hostEnv, projectDir, "marketplace", "link", "--scope", "project", "--link", dstDir, "--external", "--json"); err != nil {
+		return err
+	}
+	if _, err := runManagedCLI(ctx, managed, hostEnv, projectDir, "marketplace", "trust", "grant", "@kb-labs/e2e-activity-publisher", "--scope", "project", "--dev-path", "--json"); err != nil {
+		return err
+	}
+	return nil
 }
 
 func copyDirRecursive(src, dst string) error {

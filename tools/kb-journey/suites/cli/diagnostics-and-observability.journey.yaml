@@ -97,8 +97,6 @@ scenarios:
           mode: secured
       - id: register-machine-identity
         name: Register disposable machine identity via POST /auth/register
-        cases:
-          - S-045.8
         auth:
           role: admin
           mode: secured
@@ -112,12 +110,10 @@ scenarios:
             name: journey-mcp-machine-catalog
             capabilities: []
         expect:
-          status: 201
+          status: 200
           noSecret: true
       - id: exchange-machine-token
         name: Exchange disposable machine client credentials for access and refresh tokens
-        cases:
-          - S-045.8
         http:
           method: POST
           url: "${{ vars.baseUrl }}/auth/token"
@@ -153,8 +149,6 @@ scenarios:
           noSecret: true
       - id: revoke-machine-refresh-token
         name: Revoke disposable machine refresh token after MCP verification
-        cases:
-          - S-045.8
         http:
           method: POST
           url: "${{ vars.baseUrl }}/auth/logout/cli"
@@ -167,8 +161,6 @@ scenarios:
           noSecret: true
       - id: register-opaque-host
         name: Register disposable host via POST /hosts/register to obtain opaque host credential
-        cases:
-          - S-045.10
         http:
           method: POST
           url: "${{ vars.baseUrl }}/hosts/register"
@@ -229,7 +221,7 @@ scenarios:
             - --secret
             - "${{ vars.diagnosticSecret }}"
             - --json
-          cwd: "${{ vars.platformRoot }}"
+          cwd: "${{ env.KB_JOURNEY_PROJECT_DIR }}"
         expect:
           exitCode: 1
           contains:

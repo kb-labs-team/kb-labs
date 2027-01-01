@@ -100,6 +100,8 @@ scenarios:
             KB_GATEWAY_URL: "${{ vars.baseUrl }}"
         expect:
           exitCode: 0
+          contains:
+            - 'No quota limits configured (unlimited).'
           noSecret: true
       - id: cli-status-json
         name: Verify interactive CLI kb quotas status --json schema parity
@@ -190,6 +192,9 @@ scenarios:
             KB_GATEWAY_URL: "${{ vars.baseUrl }}"
         expect:
           exitCode: 0
+          contains:
+            - '"gauges"'
+            - '"expiredUnstarted"'
           noSecret: true
       - id: cli-set-boost-reset-unset
         name: Verify kb quotas set, boost, reset-window, and unset cycle via interactive CLI
@@ -245,6 +250,10 @@ scenarios:
             KB_GATEWAY_URL: "${{ vars.baseUrl }}"
         expect:
           exitCode: 0
+          contains:
+            - '"policy"'
+            - '"boost"'
+            - '"30"'
           noSecret: true
       - id: cli-reset-window-policy
         name: Reset active accounting window via kb quotas reset-window
@@ -265,6 +274,9 @@ scenarios:
             KB_GATEWAY_URL: "${{ vars.baseUrl }}"
         expect:
           exitCode: 0
+          contains:
+            - '"balance"'
+            - '"resetGeneration"'
           noSecret: true
       - id: cli-unset-policy
         name: Remove temporary policy via kb quotas unset

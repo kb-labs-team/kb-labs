@@ -76,6 +76,10 @@ scenarios:
           cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 0
+          contains:
+            - "Indexed "
+            - "file(s)"
+            - "chunk(s)"
           noSecret: true
       - id: status
         name: Inspect Mind index status
@@ -89,6 +93,10 @@ scenarios:
           cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 0
+          contains:
+            - "doc(s)"
+            - "chunk(s)"
+            - "updated "
           noSecret: true
       - id: search-text
         name: Search Mind index in human-readable mode

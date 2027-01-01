@@ -350,8 +350,6 @@ scenarios:
           exitCode: 0
       - id: install-commit-a
         name: Install @kb-labs/commit in project A for worktree plugin invocation
-        cases:
-          - S-198.5
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -388,8 +386,6 @@ scenarios:
           noSecret: true
       - id: lint-workflow-in-worktree
         name: Run built-in workflow lint from project A worktree with conflicting KB_PROJECT_ID
-        cases:
-          - S-198.5
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -620,8 +616,6 @@ scenarios:
           noSecret: true
       - id: run-plugin-inside-nested-worktree
         name: Confirm plugin command runs inside the registered nested worktree subdirectory
-        cases:
-          - S-198.7
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -640,6 +634,9 @@ scenarios:
         cli:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
+          env:
+            KB_PROJECT_ID: ""
+            KB_PROJECT_ROOT: ""
           args:
             - commit
             - commit
@@ -670,6 +667,9 @@ scenarios:
         cli:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
+          env:
+            KB_PROJECT_ID: ""
+            KB_PROJECT_ROOT: ""
           args:
             - commit
             - commit

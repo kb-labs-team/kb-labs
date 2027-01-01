@@ -112,4 +112,52 @@ describe('loadPlatformConfig project plugin settings', () => {
       data: { enabled: true, scope: { scopes: [{ id: 'default' }] } },
     }])
   })
+
+  it('does not inject an empty plugins section that shadows profiles[].products when defaults are omitted', async () => {
+    temporaryRoot = mkdtempSync(path.join(os.tmpdir(), 'kb-runtime-plugin-no-defaults-'))
+    const platformRoot = path.join(temporaryRoot, 'platform')
+    const projectRoot = path.join(temporaryRoot, 'project')
+    const packageRoot = path.join(platformRoot, 'node_modules', '@kb-labs', 'release')
+    const home = path.join(temporaryRoot, 'home')
+    mkdirSync(projectRoot, { recursive: true })
+    mkdirSync(path.join(platformRoot, 'node_modules', '@kb-labs', 'cli-bin'), { recursive: true })
+    writeTestPlatformReceipt(platformRoot)
+    mkdirSync(path.join(platformRoot, '.kb'), { recursive: true })
+    mkdirSync(packageRoot, { recursive: true })
+    const env = { KB_PLATFORM_ROOT: platformRoot, KB_PROJECT_ROOT: projectRoot, KB_HOME: home }
+    const project = await createProjectRegistry({ env }).add(realpathSync(projectRoot))
+    const projectId = project.project.id
+    writeFileSync(path.join(platformRoot, '.kb', 'kb.config.json'), JSON.stringify({
+      profiles: [{ id: 'default', products: { release: { flows: { platform: {} } } } }],
+    }))
+    discoveryResult.plugins = [{
+      id: '@kb-labs/release',
+      version: '1.0.0',
+      packageRoot,
+      packageName: '@kb-labs/release',
+      scope: 'platform',
+      origin: 'node_modules',
+      manifestPath: path.join(packageRoot, 'manifest.json'),
+      manifestKind: 'static',
+      source: { kind: 'marketplace', path: packageRoot },
+      provides: [],
+    }]
+    discoveryResult.manifests = new Map([['@kb-labs/release', {
+      id: '@kb-labs/release',
+      configSection: 'release',
+      settings: {
+        schema: { type: 'object', properties: { flows: { type: 'object' } }, additionalProperties: false },
+      },
+    }]])
+
+    const result = await loadPlatformConfig({
+      startDir: projectRoot,
+      env,
+      projectId,
+      loadEnvFile: false,
+    })
+
+    expect((result.effectiveConfig?.plugins as Record<string, unknown> | undefined)?.release).toBeUndefined()
+    expect(result.pluginSettingsDefaults).toEqual([])
+  })
 })

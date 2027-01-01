@@ -101,8 +101,6 @@ scenarios:
           noSecret: true
       - id: allow-public-registry-catalog
         name: Preserve public Registry catalog browse contract for authenticated readers
-        cases:
-          - S-431.3
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/marketplace/registry/catalog/status"

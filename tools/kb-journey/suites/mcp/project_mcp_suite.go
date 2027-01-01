@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -176,6 +177,7 @@ func runUnregisteredProjectErrors(ctx *cases.Context, cfg Config) error {
 	defer cancel()
 	cmd := exec.CommandContext(cliCtx, cfg.CLIBin, "project", "show", "--json")
 	cmd.Dir = unregDir
+	cmd.Env = mergeEnv(os.Environ(), cfg.Env)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -219,6 +221,8 @@ func runProjectWebSocketAuthGate(ctx *cases.Context, cfg Config) error {
 	}
 	req1.Header.Set("Connection", "Upgrade")
 	req1.Header.Set("Upgrade", "websocket")
+	req1.Header.Set("Sec-WebSocket-Version", "13")
+	req1.Header.Set("Sec-WebSocket-Key", randomWebSocketKey())
 	resp1, err := client.Do(req1)
 	if err != nil {
 		return err
@@ -233,6 +237,8 @@ func runProjectWebSocketAuthGate(ctx *cases.Context, cfg Config) error {
 	}
 	req2.Header.Set("Connection", "Upgrade")
 	req2.Header.Set("Upgrade", "websocket")
+	req2.Header.Set("Sec-WebSocket-Version", "13")
+	req2.Header.Set("Sec-WebSocket-Key", randomWebSocketKey())
 	req2.Header.Set("Authorization", "Bearer unauthorized-readonly-token")
 	resp2, err := client.Do(req2)
 	if err != nil {
@@ -411,9 +417,24 @@ func isIsolatedJourneyAuthStore(cfg Config) bool {
 	}
 	host := u.Hostname()
 	isLoopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
-	return strings.HasPrefix(filepath.Base(homeAbs), "kb-journey-home-") &&
-		platAbs == filepath.Join(homeAbs, "kb-platform") &&
-		isLoopback
+	if !isLoopback {
+		return false
+	}
+	if strings.HasPrefix(filepath.Base(homeAbs), "kb-journey-home-") &&
+		platAbs == filepath.Join(homeAbs, "kb-platform") {
+		return true
+	}
+	// Accept ManagedHost's isolated temp layout: <kb-journey-host-*>/platform/state/home
+	// paired with <kb-journey-host-*>/platform (or .../platform/current).
+	if filepath.Base(homeAbs) == "home" && filepath.Base(filepath.Dir(homeAbs)) == "state" {
+		installRoot := filepath.Dir(filepath.Dir(homeAbs))
+		hostTmpDir := filepath.Dir(installRoot)
+		if strings.HasPrefix(filepath.Base(hostTmpDir), "kb-journey-host-") &&
+			(platAbs == installRoot || platAbs == filepath.Join(installRoot, "current")) {
+			return true
+		}
+	}
+	return false
 }
 
 func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error) {
@@ -741,9 +762,13 @@ func assertMalformed502Parity(ctx *cases.Context, cfg Config) error {
 		return fmt.Errorf("parse gateway BaseURL %q: %w", cfg.BaseURL, err)
 	}
 	proxy := netproxy.New(netproxy.Options{Upstream: upstream})
+	// Scope the malformed 502 fault to the cron-enable POST route so GET /health/identity
+	// proxies transparently to the real Gateway during CLI trusted-target verification.
 	proxy.AddFault(netproxy.FaultRule{
-		Name:   "malformed-gateway-502",
-		Status: http.StatusBadGateway,
+		Name:       "malformed-gateway-502",
+		Method:     http.MethodPost,
+		PathPrefix: "/api/v1/projects/",
+		Status:     http.StatusBadGateway,
 		Headers: map[string]string{
 			"Content-Type": "text/plain; charset=utf-8",
 		},
@@ -755,11 +780,19 @@ func assertMalformed502Parity(ctx *cases.Context, cfg Config) error {
 	}
 	defer func() { _ = proxy.Close() }()
 
-	cliEnv := make(map[string]string, len(cfg.Env)+1)
+	cliEnv := make(map[string]string, len(cfg.Env)+2)
 	for k, v := range cfg.Env {
 		cliEnv[k] = v
 	}
 	cliEnv["KB_GATEWAY_URL"] = proxyURL
+	// CLI intentionally ignores ambient KB_GATEWAY_URL for project-scoped workflow
+	// commands and rejects untrusted --gateway-url overrides. Rebind a temporary
+	// overlay platform root's receipt to proxyURL so the CLI exercises the real
+	// registered/trusted gateway path cleanly without mutating cfg.PlatformRoot.
+	if tmpRoot, cleanup, overlayErr := createReceiptProxyOverlay(cfg.PlatformRoot, proxyURL); overlayErr == nil && tmpRoot != "" {
+		defer cleanup()
+		cliEnv["KB_PLATFORM_ROOT"] = tmpRoot
+	}
 	cliRes, err := runCLI(ctx, cfg, cliEnv, "workflow", "crons", "enable", "journey-cron", "--json")
 	if err != nil {
 		return fmt.Errorf("CLI malformed 502 probe failed: %w", err)
@@ -780,6 +813,86 @@ func assertMalformed502Parity(ctx *cases.Context, cfg Config) error {
 	}
 
 	return assertMatchingProtocolFailure(cliErr, mcpErr, proxyURL)
+}
+
+func createReceiptProxyOverlay(platformRoot, proxyURL string) (string, func(), error) {
+	if strings.TrimSpace(platformRoot) == "" {
+		return "", func() {}, nil
+	}
+	// Accept either the active platform root or an install root containing a
+	// `current` symlink (tools/kb-journey/cmd/kb-journey/main.go passes installRoot).
+	activeRoot := platformRoot
+	receiptPath := filepath.Join(activeRoot, ".kb", "v2", "receipt.json")
+	if _, err := os.Stat(receiptPath); err != nil {
+		candidate := filepath.Join(platformRoot, "current")
+		if _, cErr := os.Stat(filepath.Join(candidate, ".kb", "v2", "receipt.json")); cErr == nil {
+			activeRoot = candidate
+			receiptPath = filepath.Join(activeRoot, ".kb", "v2", "receipt.json")
+		}
+	}
+	raw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		return "", func() {}, err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", func() {}, err
+	}
+	verification, _ := doc["verification"].(map[string]any)
+	if verification == nil {
+		verification = map[string]any{}
+		doc["verification"] = verification
+	}
+	verification["hostHealthUrl"] = strings.TrimRight(proxyURL, "/") + "/health"
+	rewritten, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return "", func() {}, err
+	}
+	tmpRoot, err := os.MkdirTemp("", "kb-journey-502-overlay-*")
+	if err != nil {
+		return "", func() {}, err
+	}
+	cleanup := func() { _ = os.RemoveAll(tmpRoot) }
+	entries, err := os.ReadDir(activeRoot)
+	if err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
+	for _, entry := range entries {
+		if entry.Name() == ".kb" {
+			continue
+		}
+		if err := os.Symlink(filepath.Join(activeRoot, entry.Name()), filepath.Join(tmpRoot, entry.Name())); err != nil {
+			cleanup()
+			return "", func() {}, err
+		}
+	}
+	kbDir := filepath.Join(tmpRoot, ".kb")
+	if err := os.MkdirAll(filepath.Join(kbDir, "v2"), 0o700); err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
+	if kbEntries, err := os.ReadDir(filepath.Join(activeRoot, ".kb")); err == nil {
+		for _, entry := range kbEntries {
+			if entry.Name() == "v2" {
+				continue
+			}
+			_ = os.Symlink(filepath.Join(activeRoot, ".kb", entry.Name()), filepath.Join(kbDir, entry.Name()))
+		}
+	}
+	if v2Entries, err := os.ReadDir(filepath.Join(activeRoot, ".kb", "v2")); err == nil {
+		for _, entry := range v2Entries {
+			if entry.Name() == "receipt.json" {
+				continue
+			}
+			_ = os.Symlink(filepath.Join(activeRoot, ".kb", "v2", entry.Name()), filepath.Join(kbDir, "v2", entry.Name()))
+		}
+	}
+	if err := os.WriteFile(filepath.Join(kbDir, "v2", "receipt.json"), rewritten, 0o600); err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
+	return tmpRoot, cleanup, nil
 }
 
 type protocolFailureDetails struct {
@@ -1219,6 +1332,12 @@ func truncateOutput(s string) string {
 		return trimmed[len(trimmed)-500:]
 	}
 	return trimmed
+}
+
+func randomWebSocketKey() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return base64.StdEncoding.EncodeToString(b[:])
 }
 
 func baseContext(ctx context.Context) context.Context {

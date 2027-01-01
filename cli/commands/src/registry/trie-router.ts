@@ -425,11 +425,8 @@ export class TrieRouter {
       .sort((a, b) => a.d - b.d)
       .map(({ s }) => [...prefix, s, ...tokens.slice(failIdx + 1)].join(' '));
 
-    if (fuzzy.length === 1) {
+    if (fuzzy.length >= 1) {
       return { type: 'not-found', input: tokens, suggestions: fuzzy };
-    }
-    if (fuzzy.length > 1) {
-      return { type: 'ambiguous', input: tokens, candidates: fuzzy };
     }
 
     // 2. findDeep — shorthand: e.g. "clickup create" → all paths ending in "create"

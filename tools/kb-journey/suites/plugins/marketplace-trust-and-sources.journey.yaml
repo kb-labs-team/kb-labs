@@ -117,8 +117,7 @@ scenarios:
           cwd: "${{ vars.trustRepoDir }}"
         expect:
           contains:
-            - "untrusted"
-            - "trust grant"
+            - '"trustApprovalRequired":true'
           noSecret: true
       - id: grant-pinned-trust-before-drift
         name: Grant pinned trust to unsigned local plugin v1.0.0 before mutating artifact
@@ -133,6 +132,8 @@ scenarios:
             - "@acme/untrusted-demo"
             - --scope
             - project
+            - --project-id
+            - "${{ steps.register-trust-repo.out.projectId }}"
             - --json
           cwd: "${{ vars.trustRepoDir }}"
         expect:
@@ -207,8 +208,7 @@ scenarios:
           cwd: "${{ vars.trustRepoDir }}"
         expect:
           contains:
-            - "untrusted"
-            - "trust grant"
+            - '"trustApprovalRequired":true'
           noSecret: true
       - id: verify-studio-trust-gate-and-diff
         name: Run Playwright specs for Module Federation gate, Trust/Revoke buttons, and authoritative PermissionDiffGate
