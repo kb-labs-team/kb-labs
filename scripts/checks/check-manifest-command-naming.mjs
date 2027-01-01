@@ -46,6 +46,7 @@ export const VERBS = new Set([
   'enable', 'disable', 'get', 'set', 'update', 'run', 'validate', 'status', 'doctor', 'start', 'stop', 'commit',
   'search', 'diff', 'plan', 'apply', 'rollback', 'publish', 'send', 'ask',
   'login', 'logout', 'inspect', 'logs', 'diagnose', 'history', 'request', 'sync', 'register', 'recover',
+  'verify', 'archive', 'restore',
 ]);
 
 // read/mutate/analyze per 06 section 3; 'execute' is a valid fourth type (author decision).
