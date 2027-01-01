@@ -118,6 +118,9 @@ scenarios:
           cwd: "${{ vars.projectAPath }}"
         expect:
           exitCode: 0
+          contains:
+            - '"runId"'
+            - '"status"'
           jsonPath:
             ok: true
           noSecret: true
@@ -135,6 +138,9 @@ scenarios:
           cwd: "${{ vars.projectBPath }}"
         expect:
           exitCode: 0
+          contains:
+            - '"runId"'
+            - '"status"'
           jsonPath:
             ok: true
           noSecret: true

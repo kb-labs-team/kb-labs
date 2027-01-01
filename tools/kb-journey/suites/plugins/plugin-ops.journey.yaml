@@ -123,6 +123,9 @@ scenarios:
         expect:
           contains:
             - OPS_HOST_NOT_FOUND
+          jsonPath:
+            ok: false
+            error.code: OPS_HOST_NOT_FOUND
           noSecret: true
       - id: uninstall-ops
         name: Uninstall @kb-labs/ops cleanly from the project

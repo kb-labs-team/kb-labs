@@ -375,6 +375,10 @@ scenarios:
           cwd: "${{ vars.platformRoot }}"
         expect:
           exitCode: 0
+          contains:
+            - '"outRoot"'
+            - '"files"'
+            - demo-adapter
           jsonPath:
             ok: true
           noSecret: true
