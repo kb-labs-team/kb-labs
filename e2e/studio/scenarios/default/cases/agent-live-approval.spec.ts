@@ -112,31 +112,64 @@ test('Ask session edits grant reuses across writes and resets cleanly @S-369.22'
   await openInstalledStudio(page, '/p/agent');
   await page.getByRole('button', { name: 'New chat' }).click();
   const composer = page.getByPlaceholder('Message the agent...').first();
-  await composer.fill('Create a file .session-grant-check.txt containing ok using fs_write.');
-  await composer.press('Enter');
   const panel = page.getByRole('region', { name: 'Tool approval' });
+
+  const completions: { runId: string; turn?: { steps: {
+    type: string; toolName?: string; input?: { path?: string }; success?: boolean;
+  }[] } }[] = [];
+  const confirmations: string[] = [];
+  page.on('websocket', socket => {
+    if (!new URL(socket.url()).pathname.includes('/ws/plugins/agents/session/')) return;
+    socket.on('framereceived', ({ payload }) => {
+      const message = JSON.parse(payload.toString());
+      if (message.type === 'run:completed') completions.push(message.payload);
+      if (message.type === 'tool:confirmation' && message.payload?.runId) {
+        confirmations.push(String(message.payload.runId));
+      }
+    });
+  });
+
+  const startRun = async (prompt: string) => {
+    const started = page.waitForResponse(response => response.request().method() === 'POST'
+      && new URL(response.url()).pathname.endsWith('/plugins/agents/run'));
+    await composer.fill(prompt);
+    await composer.press('Enter');
+    const { data: { runId } } = await (await started).json();
+    expect(runId).toBeTruthy();
+    return String(runId);
+  };
+
+  // Run 1: approve Accept edits in chat and verify fs_write succeeded.
+  const run1 = await startRun('Create a file .session-grant-check.txt containing ok using fs_write.');
   await expect(panel).toBeVisible({ timeout: 30000 });
   await panel.getByRole('button', { name: 'Accept edits in chat', exact: true }).click();
   await expect(panel).toBeHidden({ timeout: 10000 });
+  await expect.poll(() => completions.filter(c => c.runId === run1).length, { timeout: 45000 }).toBe(1);
+  const steps1 = completions.find(c => c.runId === run1)?.turn?.steps.filter(s => s.type === 'tool_use' && s.toolName === 'fs_write') ?? [];
+  expect(steps1.some(s => s.success === true)).toBe(true);
   await expect(page.getByRole('button', { name: 'Tool access' })).toContainText('Ask · Edits', { timeout: 20000 });
   await expect(page.getByRole('button', { name: 'Tool access' })).toBeEnabled({ timeout: 30000 });
 
-  // Second ordinary write must proceed without prompting while session grant is active.
-  await composer.fill('Create a file .session-grant-check-2.txt containing ok2 using fs_write.');
-  await composer.press('Enter');
-  await expect(panel).toHaveCount(0);
+  // Run 2: second ordinary write must succeed with zero confirmation events.
+  const run2 = await startRun('Create a file .session-grant-check-2.txt containing ok2 using fs_write.');
+  await expect.poll(() => completions.filter(c => c.runId === run2).length, { timeout: 45000 }).toBe(1);
+  const steps2 = completions.find(c => c.runId === run2)?.turn?.steps.filter(s => s.type === 'tool_use' && s.toolName === 'fs_write') ?? [];
+  expect(steps2.some(s => s.success === true)).toBe(true);
+  expect(confirmations.filter(id => id === run2)).toHaveLength(0);
   await expect(page.getByRole('button', { name: 'Tool access' })).toBeEnabled({ timeout: 30000 });
 
-  // Resetting for this chat must clear the badge and restore prompting on the next write.
+  // Resetting for this chat must clear the badge and restore prompting on Run 3.
   await page.getByRole('button', { name: 'Tool access' }).click();
   await expect(page.getByText('Active in this chat')).toBeVisible();
   await page.getByRole('button', { name: 'Reset for this chat', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Tool access' })).not.toContainText('Edits', { timeout: 10000 });
   await page.getByRole('button', { name: 'Tool access' }).click();
 
-  await composer.fill('Create a file .session-grant-check-3.txt containing ok3 using fs_write.');
-  await composer.press('Enter');
+  const run3 = await startRun('Create a file .session-grant-check-3.txt containing ok3 using fs_write.');
   await expect(panel).toBeVisible({ timeout: 30000 });
   await panel.getByRole('button', { name: 'Deny', exact: true }).click();
   await expect(panel).toBeHidden({ timeout: 10000 });
+  await expect.poll(() => completions.filter(c => c.runId === run3).length, { timeout: 45000 }).toBe(1);
+  const steps3 = completions.find(c => c.runId === run3)?.turn?.steps.filter(s => s.type === 'tool_use' && s.toolName === 'fs_write') ?? [];
+  expect(steps3.some(s => s.success === false)).toBe(true);
 });

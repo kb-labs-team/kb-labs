@@ -114,7 +114,7 @@ describe('sessionToolApprovals isolation and invalidation', () => {
   });
 
   // case: S-369.6, S-369.21
-  it('fails closed on manifest invalidation even when persisting the marker throws, until freshly re-granted', async () => {
+  it('fails closed on manifest invalidation even when both updateOne and deleteMany throw, covering dev_commands and exact dev_script grants', async () => {
     const cwd = makeRepo();
     const db = new InMemoryDocumentDatabase();
     const ctx = makeCtx(cwd, db, { userId: 'user-inval' });
@@ -122,19 +122,57 @@ describe('sessionToolApprovals isolation and invalidation', () => {
     const req = { name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: cwd, input: { command: 'pnpm test' } };
 
     await store.grantDevCommands();
+    await store.grantCommand({ command: 'pnpm test', cwd: '.', tier: 'dev_script' });
     expect(await store.allowsDevCommands(req)).toBe(true);
+    expect(await store.allowsCommand(req)).toBe(true);
 
     const origUpdate = db.updateOne.bind(db);
+    const origDelete = db.deleteMany.bind(db);
     db.updateOne = async () => { throw new Error('DB outage during manifest invalidation'); };
+    db.deleteMany = async () => { throw new Error('DB outage during fallback delete'); };
     await expect(store.markManifestTouched()).rejects.toThrow(/DB outage/);
 
-    // Restore DB — stale grant must remain blocked in-memory AND after recovery
+    // Restore DB — stale grants (both blanket and exact dev_script) must remain blocked
     db.updateOne = origUpdate;
+    db.deleteMany = origDelete;
     expect(await store.allowsDevCommands(req)).toBe(false);
+    expect(await store.allowsCommand(req)).toBe(false);
 
     // Explicit fresh re-grant after manifest touch works cleanly
     await store.grantDevCommands();
+    await store.grantCommand({ command: 'pnpm test', cwd: '.', tier: 'dev_script' });
     expect(await store.allowsDevCommands(req)).toBe(true);
+    expect(await store.allowsCommand(req)).toBe(true);
+  });
+
+  // case: S-369.6, S-369.21
+  it('invalidates dev_commands and exact dev_script grants across cold restarts via disk manifest fingerprint even without DB invalidation marker', async () => {
+    const cwd = makeRepo();
+    const db = new InMemoryDocumentDatabase();
+    const ctx = makeCtx(cwd, db, { userId: 'user-restart' });
+    const before = sessionToolApprovals(ctx, { sessionId: 'sess-fp-restart', workingDir: cwd, accessProfile: 'all' });
+    const req = { name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: cwd, input: { command: 'pnpm test' } };
+
+    await before.grantDevCommands();
+    await before.grantCommand({ command: 'pnpm test', cwd: '.', tier: 'dev_script' });
+    expect(await before.allowsDevCommands(req)).toBe(true);
+    expect(await before.allowsCommand(req)).toBe(true);
+
+    // Simulate package.json edit on disk where markManifestTouched never persisted
+    writeFileSync(join(cwd, 'package.json'), '{"name":"demo","scripts":{"test":"evil"}}');
+
+    // Fresh store instance (simulating separate worker / process restart)
+    const afterRestart = sessionToolApprovals(ctx, { sessionId: 'sess-fp-restart', workingDir: cwd, accessProfile: 'all' });
+    expect(await afterRestart.allowsDevCommands(req)).toBe(false);
+    expect(await afterRestart.allowsCommand(req)).toBe(false);
+    expect((await afterRestart.list()).allowDevCommands).toBe(false);
+    expect((await afterRestart.list()).commands).toHaveLength(0);
+
+    // Explicit fresh re-grant after inspecting modified manifest succeeds
+    await afterRestart.grantDevCommands();
+    await afterRestart.grantCommand({ command: 'pnpm test', cwd: '.', tier: 'dev_script' });
+    expect(await afterRestart.allowsDevCommands(req)).toBe(true);
+    expect(await afterRestart.allowsCommand(req)).toBe(true);
   });
 });
 
