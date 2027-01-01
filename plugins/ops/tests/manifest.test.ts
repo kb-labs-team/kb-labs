@@ -8,6 +8,7 @@ describe('@kb-labs/ops manifest', () => {
     expect(manifest.id).toBe('@kb-labs/ops');
     expect(manifest.configSection).toBe('ops');
     expect(manifest.platform.requires).toEqual(['documentDatabase']);
+    expect(manifest.platform.optional).toEqual(['analytics']);
     expect(manifest.permissions.shell?.allow).toEqual(expect.arrayContaining(['ssh', 'openssl']));
     expect(manifest.permissions.platform?.database?.document?.owns).toEqual(
       expect.arrayContaining(['snapshots', 'bucket_samples', 'incidents']),
@@ -15,6 +16,7 @@ describe('@kb-labs/ops manifest', () => {
     expect(manifest.permissions.platform?.database?.document?.ddl?.ownCollections).toBe(true);
     expect(manifest.permissions.platform?.notifier?.emit).toBe(true);
     expect(manifest.permissions.platform?.activity?.publish).toBe(true);
+    expect(manifest.permissions.platform?.analytics).toBe(true);
 
     expect(manifest.rest.basePath).toBe('/v1/plugins/ops');
     expect(manifest.rest.routes.map((r) => `${r.method} ${r.path}`)).toEqual(

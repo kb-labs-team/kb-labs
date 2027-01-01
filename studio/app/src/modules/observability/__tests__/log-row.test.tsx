@@ -7,16 +7,19 @@ import { LogRow } from '../components/LogRow';
 describe('LogRow', () => {
   // case: S-270.7
   it('expands and collapses log details with Enter and Space keys', async () => {
-    render(<LogRow log={{ time: '2026-01-01T00:00:00Z', level: 'error', msg: 'Failed request' }} />);
+    const { container } = render(<LogRow log={{ time: '2026-01-01T00:00:00Z', level: 'error', msg: 'Failed request' }} />);
     const user = userEvent.setup();
     const row = screen.getByRole('button', { name: /Failed request/ });
     expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('pre, code')).toBeNull();
     await user.tab();
     await user.keyboard('{Enter}');
     expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('pre, code')).not.toBeNull();
     expect(screen.getByText(/"msg": "Failed request"/)).toBeTruthy();
     await user.keyboard('{Enter}');
     expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('pre, code')).toBeNull();
 
     await user.keyboard(' ');
     expect(row.getAttribute('aria-expanded')).toBe('true');
