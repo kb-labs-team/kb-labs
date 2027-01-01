@@ -47,4 +47,20 @@ describe('CLI unknown command errors', () => {
       pluginDiagnostics: '@kb-labs/e2e-analytics-emitter:COMMAND_HANDLER_MISSING',
     });
   });
+
+  // case: S-197.5
+  it('adds official plugin install guidance for uninstalled product commands', () => {
+    const mindError = createUnknownCommandError('mind ask --text hello');
+    expect(mindError.hint).toContain(`${cliBinaryName} marketplace install @kb-labs/mind`);
+
+    const opsError = createUnknownCommandError('ops', ['docs', 'logs']);
+    expect(opsError.hint).toContain(`Did you mean: ${cliBinaryName} docs, ${cliBinaryName} logs`);
+    expect(opsError.hint).toContain(`${cliBinaryName} marketplace install @kb-labs/ops`);
+
+    const workflowStudioError = createUnknownCommandError('workflow-studio open');
+    expect(workflowStudioError.hint).toContain(`${cliBinaryName} marketplace install @kb-labs/workflow-studio`);
+
+    const unknownError = createUnknownCommandError('foobar');
+    expect(unknownError.hint ?? '').not.toContain('marketplace install');
+  });
 });

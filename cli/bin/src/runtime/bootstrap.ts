@@ -86,6 +86,17 @@ export async function configuredGatewayAddress(
   return resolveActiveGatewayAddress({ cwd, env, platformRoot, transport, explicitGatewayUrl });
 }
 
+const OFFICIAL_PRODUCT_PLUGINS = new Set([
+  'commit',
+  'ops',
+  'mind',
+  'agents',
+  'release',
+  'analytics',
+  'quality',
+  'workflow-studio',
+]);
+
 export function createUnknownCommandError(
   input: string,
   suggestions: string[] = [],
@@ -99,14 +110,20 @@ export function createUnknownCommandError(
   const nextStep = remediation.length > 0
     ? remediation.join(' ')
     : 'Run "kb marketplace doctor --scope platform".';
+  const firstSegment = input.trim().split(/\s+/)[0]?.toLowerCase();
+  const installHint = firstSegment && OFFICIAL_PRODUCT_PLUGINS.has(firstSegment)
+    ? `Install the official plugin with "${cliBinaryName} marketplace install @kb-labs/${firstSegment}".`
+    : undefined;
+  const baseHint = failedPlugins.length > 0
+    ? `Enabled plugin ${failedPlugins.map(item => `${item.pluginId} (${item.code})`).join(', ')} failed to load. ${nextStep} Then retry; run "${cliBinaryName} --help" to review commands.`
+    : suggestions.length > 0
+      ? `Did you mean: ${suggestions.map(s => `${cliBinaryName} ${s}`).join(', ')}? Run "${cliBinaryName} --help" to list available commands.`
+      : undefined;
+  const hint = [baseHint, installHint].filter((part): part is string => Boolean(part)).join(' ') || undefined;
   return createErrorEnvelope("KB_RUNTIME_UNKNOWN_COMMAND", {
     templateValues: { binary: cliBinaryName },
     message: `Unknown command: ${input}`,
-    ...(failedPlugins.length > 0 ? {
-      hint: `Enabled plugin ${failedPlugins.map(item => `${item.pluginId} (${item.code})`).join(', ')} failed to load. ${nextStep} Then retry; run "${cliBinaryName} --help" to review commands.`,
-    } : suggestions.length > 0 ? {
-      hint: `Did you mean: ${suggestions.map(s => `${cliBinaryName} ${s}`).join(', ')}? Run "${cliBinaryName} --help" to list available commands.`,
-    } : {}),
+    ...(hint ? { hint } : {}),
     details: {
       command: input,
       ...(suggestions.length > 0 ? { suggestions: suggestions.join(", ") } : {}),

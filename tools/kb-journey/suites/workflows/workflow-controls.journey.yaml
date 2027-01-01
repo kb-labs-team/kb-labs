@@ -146,8 +146,12 @@ scenarios:
             - --json
           cwd: "${{ vars.projectAPath }}"
         expect:
+          contains:
+            - KB_RUNTIME_CRON_NOT_FOUND
+            - missing-journey-schedule
           jsonPath:
             ok: false
+            error.code: KB_RUNTIME_CRON_NOT_FOUND
           noSecret: true
       - id: history-project-a
         name: Verify owning project A Activity history records enabled and disabled schedule events without secrets

@@ -790,6 +790,9 @@ test('Agent attention reflects the project unread count and opens one chat panel
   const response = await unread
   expect(response.status()).toBe(200)
   const { data } = await response.json() as { data: { count: number } }
+  expect(response.headers()['content-type'] ?? '').toContain('application/json')
+  expect(Object.keys(data)).toContain('count')
+  expect(Number.isInteger(data.count)).toBe(true)
   expect(data.count).toBeGreaterThanOrEqual(0)
   const apps = page.getByRole('menuitem', { name: 'Apps', exact: true })
   if (data.count > 0) {

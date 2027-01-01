@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryDocumentDatabase } from './inmemory/adapters/document-database.js';
+import type { BaseDocument } from './adapters/database.js';
 import { ActivityService, type ActivityContext } from './activity.js';
 
 const context: ActivityContext = {
@@ -110,6 +111,71 @@ describe('Activity service', () => {
     });
     expect((await service.execute(context, 'activity.control.pull', {})).records.map(r => r.id)).toEqual([control.id]);
     expect((await service.execute(context, 'activity.interaction.pull', {})).records.map(r => r.id)).toEqual([answer.id]);
+  });
+
+  // case: S-361.3
+  it('expires open descendant interactions and rejects late answers with CONFLICT after self or parent cancel', async () => {
+    const db = new InMemoryDocumentDatabase();
+    const service = new ActivityService(db);
+
+    const parent = await create(service, 'parent-cancel');
+    const child = await service.execute(context, 'activity.create', {
+      source: 'test', title: 'Child', parentId: parent.id, requestKey: 'child-cancel',
+    });
+    const childReq = await service.execute(context, 'activity.interaction.open', {
+      activityId: child.id, kind: 'acknowledgement', prompt: 'Approve child', inputSchema: { type: 'boolean' }, requestKey: 'open-child-req',
+    });
+    const parentReq = await service.execute(context, 'activity.interaction.open', {
+      activityId: parent.id, kind: 'acknowledgement', prompt: 'Approve parent', inputSchema: { type: 'boolean' }, requestKey: 'open-parent-req',
+    });
+
+    // Cancel via activity.control.acknowledge on the parent
+    const cancelCmd = await service.execute(context, 'activity.control', {
+      id: parent.id, action: 'cancel', expectedVersion: 1, requestKey: 'cmd-cancel-parent',
+    });
+    await service.execute(context, 'activity.control.acknowledge', {
+      id: cancelCmd.id, outcome: 'acknowledged', requestKey: 'ack-cancel-parent',
+    });
+
+    expect((await service.execute(context, 'activity.read', { id: parentReq.id })).record).toMatchObject({ status: 'expired' });
+    expect((await service.execute(context, 'activity.read', { id: childReq.id })).record).toMatchObject({ status: 'expired' });
+    await expect(service.execute(context, 'activity.interaction.answer', {
+      id: childReq.id, expectedVersion: childReq.version + 1, answer: true, requestKey: 'late-child-answer',
+    })).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    // Self cancel via activity.update also expires open interactions on self and descendants
+    const parent2 = await create(service, 'parent-update-cancel');
+    const grandchild = await service.execute(context, 'activity.create', {
+      source: 'test', title: 'Grandchild', parentId: parent2.id, requestKey: 'grandchild-update-cancel',
+    });
+    const req2 = await service.execute(context, 'activity.interaction.open', {
+      activityId: grandchild.id, kind: 'acknowledgement', prompt: 'Approve grandchild', inputSchema: { type: 'boolean' }, requestKey: 'open-gc-req',
+    });
+    await service.execute(context, 'activity.update', {
+      id: parent2.id, expectedVersion: 1, patch: { status: 'cancelled' }, requestKey: 'self-cancel-parent2',
+    });
+    expect((await service.execute(context, 'activity.read', { id: req2.id })).record).toMatchObject({ status: 'expired' });
+
+    // Even if an interaction row is still marked 'open' under a terminal ancestor, answer rejects with CONFLICT
+    const parent3 = await create(service, 'parent-terminal-guard');
+    const child3 = await service.execute(context, 'activity.create', {
+      source: 'test', title: 'Child 3', parentId: parent3.id, requestKey: 'child-3',
+    });
+    const req3 = await service.execute(context, 'activity.interaction.open', {
+      activityId: child3.id, kind: 'acknowledgement', prompt: 'Approve child 3', inputSchema: { type: 'boolean' }, requestKey: 'open-req-3',
+    });
+    await service.execute(context, 'activity.update', {
+      id: parent3.id, expectedVersion: 1, patch: { status: 'cancelled' }, requestKey: 'cancel-parent3',
+    });
+    await db.transaction(async (tx) => {
+      type ActivityDoc = BaseDocument & { recordId: string; category: string; value: { status: string; version: number } };
+      const rows = await tx.find<ActivityDoc>('platform_activity_v1', { recordId: req3.id, category: 'record' }, { limit: 1 });
+      const row = rows[0]!;
+      await tx.updateById<ActivityDoc>('platform_activity_v1', row.id, { $set: { value: { ...row.value, status: 'open', version: 1 } } });
+    });
+    await expect(service.execute(context, 'activity.interaction.answer', {
+      id: req3.id, expectedVersion: 1, answer: true, requestKey: 'late-answer-terminal-ancestor',
+    })).rejects.toMatchObject({ code: 'CONFLICT', message: 'Activity is already terminal.' });
   });
 
   // case: S-358.4
