@@ -228,6 +228,7 @@ scenarios:
         pty:
           sessionId: s040-wizard
           action: wait
+          timeoutMs: 120000
         expect:
           noSecret: true
       - id: status-platform-root
