@@ -52,10 +52,10 @@ function matchScalar<V>(value: V, ops: FilterOperators<V> | V): boolean {
   const o = ops as FilterOperators<V>;
   if ('$eq' in o && o.$eq !== undefined && value !== o.$eq) { return false; }
   if ('$ne' in o && o.$ne !== undefined && value === o.$ne) { return false; }
-  if ('$gt' in o && o.$gt !== undefined && !(value as never > (o.$gt as never))) { return false; }
-  if ('$gte' in o && o.$gte !== undefined && !(value as never >= (o.$gte as never))) { return false; }
-  if ('$lt' in o && o.$lt !== undefined && !(value as never < (o.$lt as never))) { return false; }
-  if ('$lte' in o && o.$lte !== undefined && !(value as never <= (o.$lte as never))) { return false; }
+  if ('$gt' in o && o.$gt !== undefined && (value === null || value === undefined || !(value as never > (o.$gt as never)))) { return false; }
+  if ('$gte' in o && o.$gte !== undefined && (value === null || value === undefined || !(value as never >= (o.$gte as never)))) { return false; }
+  if ('$lt' in o && o.$lt !== undefined && (value === null || value === undefined || !(value as never < (o.$lt as never)))) { return false; }
+  if ('$lte' in o && o.$lte !== undefined && (value === null || value === undefined || !(value as never <= (o.$lte as never)))) { return false; }
   if ('$in' in o && Array.isArray(o.$in) && !o.$in.includes(value as never)) { return false; }
   if ('$nin' in o && Array.isArray(o.$nin) && o.$nin.includes(value as never)) { return false; }
   if ('$exists' in o && typeof o.$exists === 'boolean') {
