@@ -225,7 +225,7 @@ function BranchPicker({ sessionId, turns, onClose, onBranch }: {
 
 function AgentsPage() {
   const { token } = useUITheme();
-  const { t } = usePluginI18n('@kb-labs/agents');
+  const { t, locale } = usePluginI18n('@kb-labs/agents');
   const [messageApi, contextHolder] = useUIMessage();
   const projectId = useProjectScope();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -497,7 +497,7 @@ function AgentsPage() {
     && activeRunnerCaps?.controlledReadOnly === false,
   );
   const quotaExhausted = agentLimits.data?.effective.state === 'exhausted';
-  const quotaResetLabel = formatResetRelative(agentLimits.data?.effective.retryAt, 'en');
+  const quotaResetLabel = formatResetRelative(agentLimits.data?.effective.retryAt, locale);
 
   const agentId = 'orchestrator';
   const wsUrl = currentSessionId ? buildAgentWsUrl(currentSessionId) : null;
@@ -1323,12 +1323,14 @@ function AgentsPage() {
                   ? t('page.runnerReadOnlyBlocked', { runner: activeRunnerCaps?.label ?? backendId }, `${activeRunnerCaps?.label ?? backendId} does not guarantee read-only or Plan mode execution. Your draft is preserved.`)
                   : t('page.runnerPolicyBlocked', {
                     runner: activeRunnerCaps?.label ?? backendId,
-                    required: t('workspace.full', undefined, 'Full'),
+                    required: t('workspace.accessFull', undefined, 'Full access'),
                     current: toolAccess === 'ask'
-                      ? t('workspace.ask', undefined, 'Ask')
+                      ? t('workspace.accessAsk', undefined, 'Ask')
                       : toolAccess === 'auto'
-                        ? t('workspace.auto', undefined, 'Auto')
-                        : t('workspace.full', undefined, 'Full'),
+                        ? t('workspace.accessAuto', undefined, 'Auto')
+                        : toolAccess === 'read-only'
+                          ? t('workspace.accessReadOnly', undefined, 'Read-only')
+                          : t('workspace.accessFull', undefined, 'Full access'),
                   }, `${activeRunnerCaps?.label ?? backendId} requires Full access to execute tools. Your current setting (${toolAccess}) was kept unchanged.`)}
               </UITypographyText>
               {runnerPolicyIncompatible && allowedToolPolicies?.includes('full') && (

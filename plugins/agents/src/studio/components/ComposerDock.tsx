@@ -47,15 +47,16 @@ function parseDurationMs(startedAt: string, completedAt?: string): number | unde
   return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
 }
 
-export function formatDockDuration(ms: number | undefined): string | null {
+export function formatDockDuration(ms: number | undefined, locale = 'en'): string | null {
   if (ms == null || !Number.isFinite(ms) || ms < 0) { return null; }
+  const isRu = locale.startsWith('ru');
   if (ms >= 60_000) {
     const mins = Math.floor(ms / 60_000);
     const secs = Math.round((ms % 60_000) / 1000);
-    return `${mins}m ${secs}s`;
+    return isRu ? `${mins} мин ${secs} с` : `${mins}m ${secs}s`;
   }
-  if (ms >= 1000) { return `${(ms / 1000).toFixed(1)}s`; }
-  return `${Math.round(ms)}ms`;
+  if (ms >= 1000) { return isRu ? `${(ms / 1000).toFixed(1)} с` : `${(ms / 1000).toFixed(1)}s`; }
+  return isRu ? `${Math.round(ms)} мс` : `${Math.round(ms)}ms`;
 }
 
 /**
@@ -249,7 +250,7 @@ export function ComposerDock({
   onOpenFullTree,
   onReviewChanges,
 }: ComposerDockProps) {
-  const { t } = usePluginI18n('@kb-labs/agents');
+  const { t, locale } = usePluginI18n('@kb-labs/agents');
   const [filter, setFilter] = useState<RosterFilter>('all');
 
   const showSwarm = wave.visible;
@@ -345,7 +346,7 @@ export function ComposerDock({
           <div className={styles.rosterList}>
             {filteredItems.map((item) => {
               const icon = statusIcon(item.status);
-              const dur = formatDockDuration(item.durationMs);
+              const dur = formatDockDuration(item.durationMs, locale);
               const detail = item.status === 'failed'
                 ? (item.error ?? item.summary ?? item.task)
                 : (item.summary ?? item.task);

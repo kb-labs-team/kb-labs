@@ -690,7 +690,7 @@ export function RightInspector({
 
   const renderRunNode = (node: RunTreeNode) => {
     const info = statusIconInfo(node.status);
-    const dur = formatDockDuration(parseDurationMs(node.startedAt, node.completedAt));
+    const dur = formatDockDuration(parseDurationMs(node.startedAt, node.completedAt), locale);
     return (
       <div key={node.id} className={styles.runTreeList}>
         <article className={styles.runNodeCard}>
@@ -731,6 +731,7 @@ export function RightInspector({
     const displayError = snapshot?.error ?? (displayStatus === 'failed' ? displaySummary : undefined);
     const displayDuration = formatDockDuration(
       (liveRun?.startedAt ? parseDurationMs(liveRun.startedAt, liveRun.completedAt) : undefined) ?? snapshot?.durationMs,
+      locale,
     );
     const icon = statusIconInfo(displayStatus);
     const runIdForLinks = liveRun?.runId ?? snapshot?.runId;

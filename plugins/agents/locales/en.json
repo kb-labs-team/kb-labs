@@ -213,6 +213,11 @@
     "mcp.proposalEnableWarning": "Confirmation can activate this server and start a connection.",
     "mcp.proposalConfirm": "Confirm change",
     "mcp.proposalDecline": "Decline change",
+    "mcp.op.add": "Add",
+    "mcp.op.update": "Update",
+    "mcp.op.remove": "Remove",
+    "mcp.op.enable": "Enable",
+    "mcp.op.disable": "Disable",
 
     "plan.review": "Review plan",
     "plan.retry": "Retry plan",
@@ -609,6 +614,7 @@
     "page.connectExternalMcp": "Connect external agent",
     "page.runnerLabel": "Runner",
     "page.runnerLockedHint": "Switch in a new chat",
+    "page.retryRunners": "Retry loading runners",
     "page.moreOptions": "More options",
 
     "workspace.profileLabel": "Access profile",
@@ -710,6 +716,8 @@
     "inspector.emptyContext": "Context details appear after the first model request.",
     "inspector.applyWorktree": "Apply to branch",
     "inspector.discardWorktree": "Discard worktree",
+    "inspector.applySuccess": "Worktree changes applied to branch",
+    "inspector.discardSuccess": "Worktree discarded",
     "inspector.reverted": "reverted",
     "inspector.conflict": "conflict",
     "inspector.binary": "binary",

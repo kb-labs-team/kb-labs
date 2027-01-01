@@ -28,13 +28,30 @@ test.beforeEach(async ({ request }) => {
   expect(plugins.some((p) => ['@kb-labs/agents', 'agents'].includes(p.pluginId))).toBe(true);
 });
 
-test('harness discovery, verify, workspace context, and runner honesty @S-492.1 @S-492.2 @S-492.3 @S-492.4 @S-492.5 @S-492.6 @S-492.7 @S-492.8 @S-492.9 @S-492.10 @S-492.11 @S-492.12', async ({ page }) => {
+test('harness discovery, verify, workspace context, and runner honesty @S-492.1 @S-492.2 @S-492.3 @S-492.4 @S-492.5 @S-492.6 @S-492.7 @S-492.8 @S-492.9 @S-492.10 @S-492.11 @S-492.12 @S-492.13 @S-492.14', async ({ page }) => {
   await connectToInstalledStudio(page.request);
   const backendsRes = await page.request.get(GATEWAY + projectPath('backends'));
   expect(backendsRes.ok()).toBe(true);
-  const { backends } = unwrapGatewaySuccess<{ securedMode: boolean; backends: Array<{ id: string; implemented: boolean; available: boolean }> }>(await backendsRes.json());
+  const { securedMode, backends } = unwrapGatewaySuccess<{ securedMode: boolean; backends: Array<{ id: string; implemented: boolean; available: boolean }> }>(await backendsRes.json());
   expect(backends.some((b) => b.id === 'native')).toBe(true);
   expect(backends.filter((b) => b.id === 'gemini').every((b) => !b.available)).toBe(true);
+  if (securedMode) {
+    expect(backends.every((b) => b.id === 'native')).toBe(true);
+  } else {
+    expect(backends.some((b) => b.id === 'agy' && b.implemented)).toBe(true);
+  }
+
+  const limitsRes = await page.request.get(GATEWAY + projectPath('limits'));
+  expect(limitsRes.ok()).toBe(true);
+  const limitsBody = unwrapGatewaySuccess<{
+    schemaVersion: number;
+    snapshots: unknown[];
+    effective: { state: string; bottlenecks: unknown[] };
+  }>(await limitsRes.json());
+  expect(limitsBody.schemaVersion).toBe(1);
+  expect(Array.isArray(limitsBody.snapshots)).toBe(true);
+  expect(['available', 'exhausted', 'unknown']).toContain(limitsBody.effective.state);
+  expect(Array.isArray(limitsBody.effective.bottlenecks)).toBe(true);
 
   const ctxRes = await page.request.get(GATEWAY + projectPath('workspace-context'));
   expect(ctxRes.ok()).toBe(true);
@@ -90,9 +107,10 @@ test('surfaces, workflow drafts, outcomes, logs handoff, and automation handoff 
   await expect(page.getByText('/observability/logs?source=worker')).toBeVisible({ timeout: 15_000 });
 });
 
-test('RBAC boundaries, workspace craft, CLI parity, resilience, i18n, and a11y @S-483.1 @S-483.2 @S-483.3 @S-483.4 @S-483.5 @S-483.6 @S-483.7 @S-483.8 @S-483.9 @S-484.1 @S-484.2 @S-484.3 @S-484.4 @S-484.5 @S-484.6 @S-484.7 @S-484.8 @S-484.9 @S-484.10 @S-484.11 @S-485.1 @S-485.2 @S-485.3 @S-485.4 @S-485.5 @S-485.6 @S-485.7 @S-485.8 @S-485.9 @S-486.1 @S-486.2 @S-486.3 @S-486.4 @S-486.5 @S-486.6 @S-487.1 @S-487.2 @S-487.3 @S-487.4 @S-487.5 @S-487.6', async ({ page }) => {
+test('RBAC boundaries, workspace craft, CLI parity, resilience, i18n, and a11y @S-483.1 @S-483.2 @S-483.3 @S-483.4 @S-483.5 @S-483.6 @S-483.7 @S-483.8 @S-483.9 @S-484.1 @S-484.2 @S-484.3 @S-484.4 @S-484.5 @S-484.6 @S-484.7 @S-484.8 @S-484.9 @S-484.10 @S-484.11 @S-484.12 @S-485.1 @S-485.2 @S-485.3 @S-485.4 @S-485.5 @S-485.6 @S-485.7 @S-485.8 @S-485.9 @S-486.1 @S-486.2 @S-486.3 @S-486.4 @S-486.5 @S-486.6 @S-487.1 @S-487.2 @S-487.3 @S-487.4 @S-487.5 @S-487.6', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openInstalledStudio(page, '/p/agent');
+  await expect(page.getByRole('dialog', { name: /Swarm status|Статус роя/i })).toHaveCount(0);
   const overflowDesktop = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
   expect(overflowDesktop).toBe(true);
 

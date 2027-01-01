@@ -227,7 +227,7 @@ export function parseAgyUsageOutput(stdout: string, observedAt = new Date().toIS
       observedAt,
       stale: false,
       windows: [],
-      code: invalidLines > 0 ? 'KB_LIMITS_PARSE_FAILED' : 'KB_LIMITS_EMPTY',
+      code: invalidLines > 0 ? 'limits_parse_failed' : 'limits_empty',
     }];
   }
 
@@ -363,7 +363,7 @@ function unsupportedSnapshot(backendId: AgentBackendId): UsageLimitSnapshot {
     status: 'unsupported',
     stale: false,
     windows: [],
-    code: 'KB_LIMITS_UNSUPPORTED',
+    code: 'limits_unsupported',
   };
 }
 
@@ -405,7 +405,7 @@ export const agyUsageLimitsProvider: UsageLimitsProvider = {
       status: 'unavailable',
       stale: false,
       windows: [],
-      code: 'KB_LIMITS_NOT_CHECKED',
+      code: 'limits_not_checked',
     }];
   },
 
@@ -444,7 +444,7 @@ export const agyUsageLimitsProvider: UsageLimitsProvider = {
         status: 'unavailable',
         stale: false,
         windows: [],
-        code: 'KB_BACKEND_BINARY_MISSING',
+        code: 'backend_binary_missing',
       }];
     }
 
@@ -475,7 +475,7 @@ export const agyUsageLimitsProvider: UsageLimitsProvider = {
           observedAt,
           stale: false,
           windows: [],
-          code: probe.timedOut ? 'KB_LIMITS_TIMEOUT' : 'KB_LIMITS_PROBE_FAILED',
+          code: probe.timedOut ? 'limits_timeout' : 'limits_probe_failed',
         };
         limitsCache.set(key, {
           snapshots: [failSnapshot],

@@ -18,6 +18,8 @@ export default createPluginConfig({
     'src/tracing/index.ts',
     'src/cli/commands/**/*.ts',   // Auto-include all CLI commands
     'src/rest/handlers/**/*.ts',  // Auto-include all REST handlers
+    '!src/**/*.test.ts',          // Exclude colocated unit tests
+    '!src/**/*.spec.ts',
     'src/rest/schemas/**/*.ts',   // Auto-include all REST schemas
     'src/ws/**/*.ts',             // Auto-include all WebSocket handlers
     'src/studio/widgets/**/*.tsx', // Auto-include all Studio widgets

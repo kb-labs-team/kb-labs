@@ -60,7 +60,7 @@ export function LimitsSummary({
 
   const withWindows = snapshots.filter((s) => s.windows.length > 0);
   const onlyUnsupported = snapshots.length > 0 && snapshots.every((s) => s.status === 'unsupported');
-  const onlyNotChecked = snapshots.length > 0 && snapshots.every((s) => s.code === 'KB_LIMITS_NOT_CHECKED');
+  const onlyNotChecked = snapshots.length > 0 && snapshots.every((s) => s.code === 'limits_not_checked');
   const anyStale = withWindows.some((s) => s.stale);
 
   if (onlyUnsupported && !showWhenUnsupported) {

@@ -113,7 +113,7 @@ setTimeout(() => {
 
     // GET spawns zero subprocesses.
     const initial = getAgentLimits(ctxA);
-    expect(initial.snapshots[0]?.code).toBe('KB_LIMITS_NOT_CHECKED');
+    expect(initial.snapshots[0]?.code).toBe('limits_not_checked');
     expect(() => readFileSync(countFile)).toThrow();
 
     // Concurrent refreshes share one single-flight probe.
@@ -127,7 +127,7 @@ setTimeout(() => {
 
     // Different project scope does not share cached snapshot.
     const ctxB = { ...ctxA, scopeKey: 'local:proj-b:user-1' };
-    expect(getAgentLimits(ctxB).snapshots[0]?.code).toBe('KB_LIMITS_NOT_CHECKED');
+    expect(getAgentLimits(ctxB).snapshots[0]?.code).toBe('limits_not_checked');
 
     // Secured mode returns empty/denied without probing.
     const securedGet = getAgentLimits({ ...ctxA, securedMode: true });

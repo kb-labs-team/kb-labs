@@ -77,7 +77,7 @@ describe('LimitsSummary', () => {
             status: 'unsupported',
             stale: false,
             windows: [],
-            code: 'KB_LIMITS_UNSUPPORTED',
+            code: 'limits_unsupported',
           }],
           effective: { state: 'unknown', bottlenecks: [] },
         }}
@@ -99,7 +99,7 @@ describe('LimitsSummary', () => {
             status: 'unavailable',
             stale: false,
             windows: [],
-            code: 'KB_LIMITS_NOT_CHECKED',
+            code: 'limits_not_checked',
           }],
           effective: { state: 'unknown', bottlenecks: [] },
         }}

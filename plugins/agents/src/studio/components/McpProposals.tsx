@@ -89,13 +89,16 @@ export function McpProposals({ sessionId }: { sessionId: string | null }) {
 
   return (
     <UIStack spacing={2}>
-      {pending.map((p) => (
+      {pending.map((p) => {
+        const opKey = p.operation.toLowerCase();
+        const operationLabel = t(`mcp.op.${opKey}`, undefined, p.operation);
+        return (
         <AgentGateCard
           key={p.proposalId}
           title={t(
             'mcp.proposalTitle',
-            { operation: p.operation, name: p.config?.name ?? p.serverId },
-            `${p.operation} MCP server · ${p.config?.name ?? p.serverId}`,
+            { operation: operationLabel, name: p.config?.name ?? p.serverId },
+            `${operationLabel} MCP server · ${p.config?.name ?? p.serverId}`,
           )}
           risk={p.scope === 'platform' ? 'high' : 'medium'}
           busy={busyId === p.proposalId}
@@ -161,7 +164,8 @@ export function McpProposals({ sessionId }: { sessionId: string | null }) {
             )}
           </UIStack>
         </AgentGateCard>
-      ))}
+        );
+      })}
       {error && <UIAlert variant="error" message={error} />}
     </UIStack>
   );
