@@ -159,11 +159,9 @@ scenarios:
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - config
-            - unset
-            - --scope
-            - platform
-            - platform.adapters.llm
+            - marketplace
+            - unbind
+            - llm
           cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 0

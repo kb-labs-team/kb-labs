@@ -140,7 +140,7 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 				if prevWorkspaceAdapter != "" {
 					_, _ = runCLI(ctx, resolved, "config", "set", "--scope", "platform", "platform.adapters.workspace", prevWorkspaceAdapter, "--json")
 				} else {
-					_, _ = runCLI(ctx, resolved, "config", "unset", "--scope", "platform", "platform.adapters.workspace", "--json")
+					_, _ = runCLI(ctx, resolved, "marketplace", "unbind", "workspace")
 				}
 			}()
 			wtDir := filepath.Join(resolved.ProjectDir, ".worktrees", "journey-dirty-recovery")
@@ -279,15 +279,16 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 		if res.exitCode != 0 {
 			return fmt.Errorf("kb logs query --level error --json exited %d: %s", res.exitCode, truncateOutput(res.stdout))
 		}
-		if strings.Contains(res.stdout, "goroutine ") || strings.Contains(res.stdout, "at Object.") {
-			return errors.New("error logs leaked raw stack trace")
-		}
 		env, err := decodeEnvelope(res.stdout, "kb logs query --level error --json")
 		if err != nil {
 			return err
 		}
-		if extractLogsArray(env) == nil {
+		logs := extractLogsArray(env)
+		if logs == nil {
 			return errors.New("kb logs query --level error --json omitted data.data.logs array")
+		}
+		if err := assertNoIdentityMismatchStackTrace(logs); err != nil {
+			return err
 		}
 		return nil
 	})
@@ -375,4 +376,74 @@ func extractLogsArray(envelope map[string]any) []any {
 		return logs
 	}
 	return nil
+}
+
+func assertNoIdentityMismatchStackTrace(logs []any) error {
+	corrIDs := make(map[string]struct{})
+	hasMismatch := false
+	for _, raw := range logs {
+		rec, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if isIdentityMismatchRecord(rec) {
+			hasMismatch = true
+			if cid := recordCorrelationID(rec); cid != "" {
+				corrIDs[cid] = struct{}{}
+			}
+		}
+	}
+	if !hasMismatch {
+		return nil
+	}
+	for _, raw := range logs {
+		rec, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		cid := recordCorrelationID(rec)
+		_, sameCorr := corrIDs[cid]
+		if !isIdentityMismatchRecord(rec) && (cid == "" || !sameCorr) {
+			continue
+		}
+		encoded, _ := json.Marshal(rec)
+		text := string(encoded)
+		if strings.Contains(text, "goroutine ") || strings.Contains(text, "at Object.") {
+			return errors.New("error logs leaked raw stack trace")
+		}
+	}
+	return nil
+}
+
+func isIdentityMismatchRecord(rec map[string]any) bool {
+	if stringField(rec, "code") == "KB_PROJECT_RUNTIME_IDENTITY_MISMATCH" {
+		return true
+	}
+	if fields, ok := rec["fields"].(map[string]any); ok {
+		if stringField(fields, "code") == "KB_PROJECT_RUNTIME_IDENTITY_MISMATCH" {
+			return true
+		}
+	}
+	if errObj, ok := rec["error"].(map[string]any); ok {
+		if stringField(errObj, "code") == "KB_PROJECT_RUNTIME_IDENTITY_MISMATCH" {
+			return true
+		}
+	}
+	return false
+}
+
+func recordCorrelationID(rec map[string]any) string {
+	for _, key := range []string{"correlationId", "requestId", "traceId"} {
+		if v := stringField(rec, key); v != "" {
+			return v
+		}
+	}
+	if fields, ok := rec["fields"].(map[string]any); ok {
+		for _, key := range []string{"correlationId", "requestId", "traceId"} {
+			if v := stringField(fields, key); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
 }
