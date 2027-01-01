@@ -37,6 +37,13 @@ scenarios:
             - "@kb-labs/agents"
             - "/p/agent"
           noSecret: true
+      - id: mkdir-unregistered-dir
+        name: Create an unregistered directory inside workspace root
+        cases:
+          - S-435.2
+        fs:
+          action: mkdir
+          path: unregistered-marketplace-dir
       - id: reject-project-install-without-project
         name: Refuse silent platform fallback when installing a project plugin outside a registered project
         cases:
@@ -49,7 +56,7 @@ scenarios:
             - install
             - "@kb-labs/commit"
             - --json
-          cwd: /tmp
+          cwd: unregistered-marketplace-dir
         expect:
           contains:
             - "--scope"

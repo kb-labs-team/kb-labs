@@ -396,6 +396,8 @@ scenarios:
           command: "${{ vars.pnpmBin }}"
           args:
             - install
+            - --ignore-workspace
+            - --no-frozen-lockfile
           cwd: "${{ vars.adapterDir }}"
         expect:
           exitCode: 0

@@ -265,7 +265,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 			"activityId":  actID,
 			"kind":        "text",
 			"prompt":      "Confirm resume",
-			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}}, "required": []string{"text"}},
+			"inputSchema": map[string]any{"type": "string", "minLength": 1},
 			"requestKey":  randomRequestKey(),
 		})
 		if err != nil {
@@ -279,7 +279,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if _, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "interaction-answer", map[string]any{
 			"id":              reqID,
 			"expectedVersion": reqVer,
-			"answer":          map[string]any{"text": "resumed"},
+			"answer":          "resumed",
 			"requestKey":      randomRequestKey(),
 		}); err != nil {
 			return err
@@ -511,7 +511,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		}
 		resp, err := callProjectMCP(ctx, resolved, resolved.ProjectID, "tools/call", map[string]any{
 			"name":      "kb-labs__activity_unsubscribe",
-			"arguments": map[string]any{"id": rootID},
+			"arguments": map[string]any{"id": rootID, "requestKey": randomRequestKey()},
 		})
 		if err != nil {
 			return err
@@ -523,17 +523,18 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("publish activity from plugin fixture without explicit endpoint or token", []string{"S-359.1"}, func(ctx *cases.Context) error {
-		res, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity-fixture", "publish", "--json")
+		marker := "s359-1-" + randomRequestKey()[:8]
+		res, err := runCLI(ctx, resolved, resolved.ProjectDir, "journey-activity", "publish", "--operation", "create", "--marker", marker, "--json")
 		if err != nil {
 			return err
 		}
-		data, err := requireSuccessData(res, "kb activity-fixture publish --json")
+		data, err := requireSuccessData(res, "kb journey-activity publish --operation create --json")
 		if err != nil {
 			return err
 		}
-		id := stringField(data, "id")
+		id := extractFixtureActivityID(data)
 		if id == "" {
-			return errors.New("activity-fixture publish returned no activity id")
+			return fmt.Errorf("journey-activity publish create returned no activity id: %+v", data)
 		}
 		ctx.Provide("pluginActivityId", id)
 		return nil
@@ -559,33 +560,39 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("publish plugin activity inside workflow step and read with read-only command", []string{"S-359.4"}, func(ctx *cases.Context) error {
-		res, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity-fixture", "read-only", "--json")
+		marker := "s359-4-" + randomRequestKey()[:8]
+		res, err := runCLI(ctx, resolved, resolved.ProjectDir, "journey-activity", "publish", "--operation", "history", "--marker", marker, "--json")
 		if err != nil {
 			return err
 		}
-		if _, err := requireSuccessData(res, "kb activity-fixture read-only --json"); err != nil {
+		if _, err := requireSuccessData(res, "kb journey-activity publish --operation history --json"); err != nil {
 			return err
 		}
 		return nil
 	})
 
 	suite.Step("open text request from plugin fixture and answer via CLI", []string{"S-359.5"}, func(ctx *cases.Context) error {
-		opened, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity-fixture", "ask", "--json")
+		actID, _ := ctx.MustRequireString("pluginActivityId")
+		if actID == "" {
+			return errors.New("S-359.5 requires pluginActivityId from S-359.1")
+		}
+		marker := "s359-5-" + randomRequestKey()[:8]
+		opened, err := runCLI(ctx, resolved, resolved.ProjectDir, "journey-activity", "publish", "--operation", "open", "--marker", marker, "--id", actID, "--json")
 		if err != nil {
 			return err
 		}
-		data, err := requireSuccessData(opened, "kb activity-fixture ask --json")
+		data, err := requireSuccessData(opened, "kb journey-activity publish --operation open --json")
 		if err != nil {
 			return err
 		}
-		reqID := stringField(data, "interactionId")
+		reqID := extractFixtureInteractionID(data)
 		if reqID == "" {
-			return errors.New("activity-fixture ask returned no interactionId")
+			return fmt.Errorf("journey-activity publish open returned no interactionId: %+v", data)
 		}
 		answerPayload, _ := json.Marshal(map[string]any{
 			"id":              reqID,
 			"expectedVersion": 1,
-			"answer":          map[string]any{"text": "approved-reply"},
+			"answer":          "approved-reply",
 			"requestKey":      randomRequestKey(),
 		})
 		answered, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity", "interaction-answer", "--input", string(answerPayload), "--json")
@@ -599,22 +606,24 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("enforce plugin manifest read-own-only activity scope", []string{"S-359.6"}, func(ctx *cases.Context) error {
-		res, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity-fixture", "scope-own", "--json")
+		marker := "s359-6-" + randomRequestKey()[:8]
+		res, err := runCLI(ctx, resolved, resolved.ProjectDir, "journey-activity", "publish", "--operation", "snapshot", "--marker", marker, "--json")
 		if err != nil {
 			return err
 		}
-		if _, err := requireSuccessData(res, "kb activity-fixture scope-own --json"); err != nil {
+		if _, err := requireSuccessData(res, "kb journey-activity publish --operation snapshot --json"); err != nil {
 			return err
 		}
 		return nil
 	})
 
 	suite.Step("allow granted additional source while keeping third source hidden", []string{"S-359.7"}, func(ctx *cases.Context) error {
-		res, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity-fixture", "scope-granted", "--json")
+		marker := "s359-7-" + randomRequestKey()[:8]
+		res, err := runCLI(ctx, resolved, resolved.ProjectDir, "journey-activity", "publish", "--operation", "observe", "--marker", marker, "--json")
 		if err != nil {
 			return err
 		}
-		if _, err := requireSuccessData(res, "kb activity-fixture scope-granted --json"); err != nil {
+		if _, err := requireSuccessData(res, "kb journey-activity publish --operation observe --json"); err != nil {
 			return err
 		}
 		return nil
@@ -778,8 +787,32 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("enforce single-winner concurrent decision and idempotent retry", []string{"S-355.2"}, func(ctx *cases.Context) error {
+		act, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+			"source":     "release",
+			"title":      "Single-winner decision check",
+			"requestKey": randomRequestKey(),
+		})
+		if err != nil {
+			return err
+		}
+		actID := stringField(act, "id")
+		opened, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "interaction-open", map[string]any{
+			"activityId": actID,
+			"kind":       "choice",
+			"prompt":     "Approve or reject release",
+			"choices":    []string{"approve", "reject"},
+			"requestKey": randomRequestKey(),
+		})
+		if err != nil {
+			return err
+		}
+		intID := stringField(opened, "id")
+		intVer := intField(opened, "version")
+		if intVer < 1 {
+			intVer = 1
+		}
 		winKey := randomRequestKey()
-		approvePayload, _ := json.Marshal(map[string]any{"id": "int-race-1", "expectedVersion": 1, "answer": map[string]any{"action": "approve"}, "requestKey": winKey})
+		approvePayload, _ := json.Marshal(map[string]any{"id": intID, "expectedVersion": intVer, "answer": "approve", "requestKey": winKey})
 		winRes, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity", "interaction-answer", "--input", string(approvePayload), "--json")
 		if err != nil {
 			return err
@@ -787,7 +820,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if _, err := requireSuccessData(winRes, "winning approve interaction-answer"); err != nil {
 			return err
 		}
-		losePayload, _ := json.Marshal(map[string]any{"id": "int-race-1", "expectedVersion": 1, "answer": map[string]any{"action": "reject"}, "requestKey": randomRequestKey()})
+		losePayload, _ := json.Marshal(map[string]any{"id": intID, "expectedVersion": intVer, "answer": "reject", "requestKey": randomRequestKey()})
 		loseRes, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity", "interaction-answer", "--input", string(losePayload), "--json")
 		if err != nil {
 			return err
@@ -804,7 +837,31 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("reject empty text answer with hint and accept valid retry", []string{"S-355.3", "S-355.4", "S-355.5", "S-355.6"}, func(ctx *cases.Context) error {
-		emptyPayload, _ := json.Marshal(map[string]any{"id": "int-empty", "expectedVersion": 1, "answer": map[string]any{"text": ""}, "requestKey": randomRequestKey()})
+		act, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+			"source":     "release",
+			"title":      "Empty text answer validation check",
+			"requestKey": randomRequestKey(),
+		})
+		if err != nil {
+			return err
+		}
+		actID := stringField(act, "id")
+		opened, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "interaction-open", map[string]any{
+			"activityId":  actID,
+			"kind":        "text",
+			"prompt":      "Provide release note",
+			"inputSchema": map[string]any{"type": "string", "minLength": 1},
+			"requestKey":  randomRequestKey(),
+		})
+		if err != nil {
+			return err
+		}
+		intID := stringField(opened, "id")
+		intVer := intField(opened, "version")
+		if intVer < 1 {
+			intVer = 1
+		}
+		emptyPayload, _ := json.Marshal(map[string]any{"id": intID, "expectedVersion": intVer, "answer": "", "requestKey": randomRequestKey()})
 		res, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity", "interaction-answer", "--input", string(emptyPayload), "--json")
 		if err != nil {
 			return err
@@ -813,7 +870,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if res.exitCode == 0 || !strings.Contains(combined, `"code"`) || !strings.Contains(combined, `"hint"`) {
 			return fmt.Errorf("expected empty text answer to fail with typed error code and hint, got exit=%d out=%s", res.exitCode, strings.TrimSpace(combined))
 		}
-		validPayload, _ := json.Marshal(map[string]any{"id": "int-empty", "expectedVersion": 1, "answer": map[string]any{"text": "confirmed"}, "requestKey": randomRequestKey()})
+		validPayload, _ := json.Marshal(map[string]any{"id": intID, "expectedVersion": intVer, "answer": "confirmed", "requestKey": randomRequestKey()})
 		validRes, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity", "interaction-answer", "--input", string(validPayload), "--json")
 		if err != nil {
 			return err
@@ -858,12 +915,38 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("retry failed activity idempotently with same requestKey", []string{"S-358.2"}, func(ctx *cases.Context) error {
-		reqKey := randomRequestKey()
-		first, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "control", map[string]any{"id": "act-fail-1", "action": "retry", "expectedVersion": 1, "requestKey": reqKey})
+		act, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+			"source":     "release",
+			"title":      "Retry failed activity check",
+			"requestKey": randomRequestKey(),
+		})
 		if err != nil {
 			return err
 		}
-		second, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "control", map[string]any{"id": "act-fail-1", "action": "retry", "expectedVersion": 1, "requestKey": reqKey})
+		actID := stringField(act, "id")
+		actVer := intField(act, "version")
+		if actVer < 1 {
+			actVer = 1
+		}
+		failed, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "update", map[string]any{
+			"id":              actID,
+			"expectedVersion": actVer,
+			"patch":           map[string]any{"status": "failed", "summary": "simulated failure"},
+			"requestKey":      randomRequestKey(),
+		})
+		if err != nil {
+			return err
+		}
+		failVer := intField(failed, "version")
+		if failVer < 1 {
+			failVer = actVer
+		}
+		reqKey := randomRequestKey()
+		first, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "control", map[string]any{"id": actID, "action": "retry", "expectedVersion": failVer, "requestKey": reqKey})
+		if err != nil {
+			return err
+		}
+		second, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "control", map[string]any{"id": actID, "action": "retry", "expectedVersion": failVer, "requestKey": reqKey})
 		if err != nil {
 			return err
 		}
@@ -877,7 +960,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		rootID, _ := ctx.MustRequireString("activityRootId")
 		resp, err := callProjectMCP(ctx, resolved, resolved.ProjectID, "tools/call", map[string]any{
 			"name":      "kb-labs__activity_unsubscribe",
-			"arguments": map[string]any{"id": rootID},
+			"arguments": map[string]any{"id": rootID, "requestKey": randomRequestKey()},
 		})
 		if err != nil {
 			return err
@@ -1086,7 +1169,7 @@ func callProjectMCPJSON(ctx *cases.Context, cfg Config, projectID, toolName stri
 			} `json:"content"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &env); err != nil {
+	if err := json.Unmarshal(extractMCPJSONBytes(raw), &env); err != nil {
 		return nil, fmt.Errorf("MCP %s returned invalid JSON: %w", toolName, err)
 	}
 	if env.Error != nil {
@@ -1179,4 +1262,57 @@ func randomRequestKey() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+func extractMCPJSONBytes(raw string) []byte {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		return []byte(trimmed)
+	}
+	var lastData string
+	for _, line := range strings.Split(trimmed, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "data:") {
+			payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if strings.HasPrefix(payload, "{") || strings.HasPrefix(payload, "[") {
+				lastData = payload
+			}
+		}
+	}
+	if lastData != "" {
+		return []byte(lastData)
+	}
+	return []byte(trimmed)
+}
+
+func extractFixtureActivityID(data map[string]any) string {
+	if id := stringField(data, "id"); id != "" {
+		return id
+	}
+	if res, ok := data["result"].(map[string]any); ok {
+		if id := stringField(res, "id"); id != "" {
+			return id
+		}
+		if root, ok := res["root"].(map[string]any); ok {
+			if id := stringField(root, "id"); id != "" {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+func extractFixtureInteractionID(data map[string]any) string {
+	if id := stringField(data, "interactionId"); id != "" {
+		return id
+	}
+	if res, ok := data["result"].(map[string]any); ok {
+		if id := stringField(res, "interactionId"); id != "" {
+			return id
+		}
+		if id := stringField(res, "id"); id != "" {
+			return id
+		}
+	}
+	return stringField(data, "id")
 }

@@ -235,11 +235,12 @@ node -e '(() => {
   };
   const input = rawInput && rawInput.startsWith("{") ? JSON.parse(rawInput) : {};
 
-  if (cmd === "activity-fixture") {
-    if (sub === "publish") return ok({ id: "act-plugin-1" });
-    if (sub === "ask") return ok({ interactionId: "int-plugin-1" });
-    if (["read-only", "scope-own", "scope-granted"].includes(sub)) return ok({ ok: true });
-    return fail("KB_RUNTIME_INPUT_INVALID", "unexpected fixture subcommand " + sub);
+  if (cmd === "journey-activity" && sub === "publish") {
+    const op = rawInput;
+    if (op === "create") return ok({ ok: true, result: { root: { id: "act-plugin-1" } } });
+    if (op === "open") return ok({ ok: true, result: { id: "int-plugin-1" } });
+    if (["history", "snapshot", "observe"].includes(op)) return ok({ ok: true, result: { records: [] } });
+    return fail("KB_RUNTIME_INPUT_INVALID", "unexpected fixture operation " + op);
   }
   if (cmd !== "activity") return fail("KB_RUNTIME_INPUT_INVALID", "unexpected cmd " + cmd);
 
@@ -325,7 +326,7 @@ node -e '(() => {
     return ok(ev);
   }
   if (sub === "interaction-open") {
-    if (!input.activityId || !input.kind || !input.prompt || !input.inputSchema || !input.requestKey) {
+    if (!input.activityId || !input.kind || !input.prompt || !input.requestKey) {
       return fail("KB_ACTIVITY_INVALID_INPUT", "interaction-open missing required fields");
     }
     db.seq += 1;
@@ -337,7 +338,8 @@ node -e '(() => {
       activityId: input.activityId,
       kind: input.kind,
       prompt: input.prompt,
-      inputSchema: input.inputSchema,
+      ...(input.inputSchema ? { inputSchema: input.inputSchema } : {}),
+      ...(input.choices ? { choices: input.choices } : {}),
       status: "open",
       version: 1,
     };
@@ -348,28 +350,32 @@ node -e '(() => {
     return ok(inter);
   }
   if (sub === "interaction-answer") {
-    if (input.id === "int-empty") {
-      if (input.answer && input.answer.text === "") {
-        return fail("KB_VALIDATION_FAILED", "empty text", "Provide non-empty text.");
-      }
-      return ok({ answered: true });
-    }
     if (input.id === "int-human-only") return fail("KB_AUTH_FORBIDDEN", "human only");
-    if (input.id === "int-race-1") {
-      if (input.answer && input.answer.action === "reject") return fail("KB_ACTIVITY_ALREADY_RESOLVED", "already resolved");
-      return ok({ answered: true });
-    }
     const rec = db.records[input.id];
-    if (rec && rec.recordType === "interaction") {
-      rec.status = "accepted";
-      rec.version += 1;
-      db.eventSeq += 1;
-      db.transitions.push({ sequence: db.eventSeq, recordId: rec.id, type: "interaction.accepted", data: { ...rec } });
-      save(db);
+    if (!rec || rec.recordType !== "interaction") {
+      if (input.id === "int-plugin-1") return ok({ answered: true });
+      return fail("KB_ACTIVITY_NOT_FOUND", "interaction not found");
     }
-    return ok({ answered: true });
+    if (rec.kind === "text" && (typeof input.answer !== "string" || !input.answer.trim())) {
+      return fail("KB_ACTIVITY_INVALID_INPUT", "Text is required.", "Correct the answer and submit it again.");
+    }
+    if (rec.status === "accepted") {
+      if (db.byKey["ans:" + input.requestKey]) return ok(db.byKey["ans:" + input.requestKey]);
+      return fail("KB_ACTIVITY_CONFLICT", "already resolved");
+    }
+    rec.status = "accepted";
+    rec.version += 1;
+    db.byKey["ans:" + input.requestKey] = { answered: true, id: rec.id };
+    db.eventSeq += 1;
+    db.transitions.push({ sequence: db.eventSeq, recordId: rec.id, type: "interaction.accepted", data: { ...rec } });
+    save(db);
+    return ok({ answered: true, id: rec.id });
   }
-  if (sub === "control") return ok({ id: "rcpt-retry-1" });
+  if (sub === "control") {
+    const rec = db.records[input.id];
+    if (!rec || rec.recordType !== "activity") return fail("KB_ACTIVITY_NOT_FOUND", "not found");
+    return ok({ id: "rcpt-retry-1" });
+  }
   if (sub === "snapshot") {
     if (!["live", "inbox", "history"].includes(input.view)) return fail("KB_ACTIVITY_INVALID_INPUT", "invalid view");
     if ("limit" in input) return fail("KB_ACTIVITY_INVALID_INPUT", "use pageSize not limit");

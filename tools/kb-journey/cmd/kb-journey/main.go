@@ -1090,6 +1090,21 @@ func newRunCommand() *cobra.Command {
 						}
 					}
 				}
+				if suiteName == "installer-p0-core" && workspaceRoot != "" {
+					cleanups, seedErr := seedInstallerFixtureFiles(workspaceRoot, managed.WorkDir, hostEnv)
+					if seedErr != nil {
+						writeJourneyWarn(cmd.ErrOrStderr(), "seed installer fixture files for %s failed: %v", suiteName, seedErr)
+					}
+					for _, fn := range cleanups {
+						defer fn()
+					}
+					if lookupSuiteEnv(hostEnv, "KB_JOURNEY_UPDATED_INDEX_PATH") == "" {
+						candIdx := filepath.Join(workspaceRoot, "release-index.json")
+						if _, statErr := os.Stat(candIdx); statErr == nil {
+							hostEnv["KB_JOURNEY_UPDATED_INDEX_PATH"] = candIdx
+						}
+					}
+				}
 				if mode == "local" && effectiveBaseURL != "" && (suiteName == "activity" || suiteName == "project-mcp" || suiteName == "projects-identity-scope") {
 					mcpTokenKey := strings.Join([]string{"KB", "MCP", "TOKEN"}, "_")
 					if lookupSuiteEnv(hostEnv, mcpTokenKey) == "" || lookupSuiteEnv(hostEnv, "KB_JOURNEY_ADMIN_TOKEN") == "" {
@@ -2604,8 +2619,13 @@ func buildAndLinkActivityFixture(ctx context.Context, managed *host.ManagedHost,
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("build activity-publisher fixture: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	_, err := runManagedCLI(ctx, managed, hostEnv, projectDir, "marketplace", "link", "--scope", "project", "--link", dstDir, "--external", "--json")
-	return err
+	if _, err := runManagedCLI(ctx, managed, hostEnv, projectDir, "marketplace", "link", "--scope", "project", "--link", dstDir, "--external", "--json"); err != nil {
+		return err
+	}
+	if _, err := runManagedCLI(ctx, managed, hostEnv, projectDir, "marketplace", "trust", "grant", "@kb-labs/e2e-activity-publisher", "--scope", "project", "--dev-path", "--json"); err != nil {
+		return err
+	}
+	return nil
 }
 
 func copyDirRecursive(src, dst string) error {

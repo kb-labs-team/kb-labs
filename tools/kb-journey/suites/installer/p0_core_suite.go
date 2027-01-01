@@ -372,8 +372,8 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 		}
 		addData, _ := addEnv["data"].(map[string]any)
 		showData, _ := showEnv["data"].(map[string]any)
-		addID, _ := addData["id"].(string)
-		showID, _ := showData["id"].(string)
+		addID := extractP0ProjectID(addData)
+		showID := extractP0ProjectID(showData)
 		if addID == "" || showID != addID {
 			return fmt.Errorf("project show id %q did not match registered id %q", showID, addID)
 		}
@@ -440,6 +440,18 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 	})
 
 	return suite
+}
+
+func extractP0ProjectID(data map[string]any) string {
+	if id, _ := data["id"].(string); strings.TrimSpace(id) != "" {
+		return strings.TrimSpace(id)
+	}
+	if proj, ok := data["project"].(map[string]any); ok {
+		if id, _ := proj["id"].(string); strings.TrimSpace(id) != "" {
+			return strings.TrimSpace(id)
+		}
+	}
+	return ""
 }
 
 func extractPlatformRoot(env map[string]any) string {

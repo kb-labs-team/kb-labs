@@ -264,14 +264,14 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 		if res.exitCode == 0 || !strings.Contains(res.stdout+res.stderr, `"code"`) {
 			return errors.New("expected unsupported Activity control action to fail closed with typed error code")
 		}
-		pullData, err := callActivityCLI(ctx, resolved, "control-pull", map[string]any{
-			"owner": "workflow",
-		})
+		pullData, err := callActivityCLI(ctx, resolved, "control-pull", map[string]any{})
 		if err != nil {
 			return err
 		}
-		if _, ok := pullData["commands"].([]any); !ok {
-			return errors.New("activity control-pull omitted commands array")
+		if _, ok := pullData["records"].([]any); !ok {
+			if _, okLegacy := pullData["commands"].([]any); !okLegacy {
+				return errors.New("activity control-pull omitted records array")
+			}
 		}
 		return nil
 	})

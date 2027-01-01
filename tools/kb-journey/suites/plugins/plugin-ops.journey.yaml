@@ -39,9 +39,10 @@ scenarios:
         name: Write valid empty Ops config fixture in isolated project
         fs:
           action: write
-          path: "${{ vars.repoPath }}/.kb/kb.config.local.jsonc"
+          path: "${{ vars.repoPath }}/.kb/kb.config.jsonc"
           content: |
             {
+              "ops": {},
               "plugins": {
                 "ops": {
                   "hosts": [],
