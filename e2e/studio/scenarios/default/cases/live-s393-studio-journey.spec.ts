@@ -26,7 +26,7 @@ interface StudioRegistryPlugin {
   pluginId: string
   remoteEntryUrl: string
   pages?: Array<{ path?: string; route?: string }>
-  navigation?: Array<{ path?: string }>
+  navigation?: { section?: string }
 }
 
 interface HostLogRecord {
@@ -95,11 +95,6 @@ function extractPluginRoutes(plugins: StudioRegistryPlugin[]): string[] {
       const candidate = entry.path ?? entry.route
       if (candidate && candidate.startsWith('/')) {
         routes.add(candidate)
-      }
-    }
-    for (const nav of plugin.navigation ?? []) {
-      if (nav.path && nav.path.startsWith('/')) {
-        routes.add(nav.path)
       }
     }
   }

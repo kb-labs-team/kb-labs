@@ -53,6 +53,139 @@ export const manifest = {
   id: '@kb-labs/ops',
   version: '0.1.0',
   configSection: 'ops',
+  settings: {
+    schema: {
+      type: 'object',
+      properties: {
+        hosts: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', minLength: 1 },
+              label: { type: 'string', minLength: 1 },
+              ssh: {
+                type: 'object',
+                properties: {
+                  host: { type: 'string', minLength: 1 },
+                  hostEnv: { type: 'string', minLength: 1 },
+                  port: { type: 'integer', minimum: 1, maximum: 65535 },
+                  user: { type: 'string', minLength: 1 },
+                  userEnv: { type: 'string', minLength: 1 },
+                  keyPath: { type: 'string', minLength: 1 },
+                  keyPathEnv: { type: 'string', minLength: 1 },
+                  connectTimeoutSec: { type: 'integer', minimum: 1, maximum: 120 },
+                  forceCommand: { type: 'boolean' },
+                },
+                additionalProperties: false,
+              },
+              docker: {
+                type: 'object',
+                properties: {
+                  discover: { type: 'boolean' },
+                  expected: { type: 'array', items: { type: 'string', minLength: 1 } },
+                  rootless: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        user: { type: 'string', minLength: 1 },
+                        expected: { type: 'array', items: { type: 'string', minLength: 1 } },
+                      },
+                      required: ['user'],
+                      additionalProperties: false,
+                    },
+                  },
+                },
+                additionalProperties: false,
+              },
+              systemd: { type: 'array', items: { type: 'string', minLength: 1 } },
+              volumes: { type: 'array', items: { type: 'string', minLength: 1 } },
+              backup: {
+                type: 'object',
+                properties: {
+                  systemdService: { type: 'string', minLength: 1 },
+                  resticEnvFile: { type: 'string', minLength: 1 },
+                  journalLines: { type: 'integer', minimum: 1, maximum: 200 },
+                },
+                required: ['systemdService'],
+                additionalProperties: false,
+              },
+              thresholds: {
+                type: 'object',
+                properties: {
+                  diskWarnPct: { type: 'number', minimum: 1, maximum: 100 },
+                  diskCritPct: { type: 'number', minimum: 1, maximum: 100 },
+                  memWarnPct: { type: 'number', minimum: 1, maximum: 100 },
+                  memCritPct: { type: 'number', minimum: 1, maximum: 100 },
+                  inodeWarnPct: { type: 'number', minimum: 1, maximum: 100 },
+                  backupMaxAgeHours: { type: 'number', exclusiveMinimum: 0 },
+                  tlsWarnDays: { type: 'number', minimum: 0 },
+                  tlsCritDays: { type: 'number', minimum: 0 },
+                },
+                additionalProperties: false,
+              },
+            },
+            required: ['id', 'ssh'],
+            additionalProperties: false,
+          },
+        },
+        buckets: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', minLength: 1 },
+              label: { type: 'string', minLength: 1 },
+              endpoint: { type: 'string', minLength: 1 },
+              region: { type: 'string', minLength: 1 },
+              bucket: { type: 'string', minLength: 1 },
+              accessKeyIdEnv: { type: 'string', minLength: 1 },
+              secretAccessKeyEnv: { type: 'string', minLength: 1 },
+              quotaBytes: { type: 'number', exclusiveMinimum: 0 },
+              warnPct: { type: 'number', minimum: 1, maximum: 100 },
+              critPct: { type: 'number', minimum: 1, maximum: 100 },
+            },
+            required: ['id', 'endpoint', 'bucket', 'accessKeyIdEnv', 'secretAccessKeyEnv'],
+            additionalProperties: false,
+          },
+        },
+        endpoints: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', minLength: 1 },
+              label: { type: 'string', minLength: 1 },
+              url: { type: 'string', minLength: 1 },
+              expectedStatus: {
+                type: 'array',
+                minItems: 1,
+                items: { type: 'integer', minimum: 100, maximum: 599 },
+              },
+              timeoutMs: { type: 'integer', minimum: 500, maximum: 60000 },
+              maxLatencyMs: { type: 'integer', exclusiveMinimum: 0 },
+              checkTls: { type: 'boolean' },
+              tlsWarnDays: { type: 'number', minimum: 0 },
+              expectedIp: { type: 'string', minLength: 1 },
+            },
+            required: ['id', 'url'],
+            additionalProperties: false,
+          },
+        },
+        schedule: {
+          type: 'object',
+          properties: {
+            fastCron: { type: 'string', minLength: 1 },
+            slowCron: { type: 'string', minLength: 1 },
+            retentionDays: { type: 'integer', minimum: 1, maximum: 365 },
+          },
+          additionalProperties: false,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
   display: {
     name: 'Ops Monitor',
     description:

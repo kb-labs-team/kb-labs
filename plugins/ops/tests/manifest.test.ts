@@ -46,4 +46,18 @@ describe('@kb-labs/ops manifest', () => {
       './EndpointsPage',
     ]);
   });
+
+  // case: S-379.5
+  it('declares an ADR-0052 settings JSON Schema for configSection ops', () => {
+    expect(manifest.settings?.schema).toMatchObject({
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        hosts: { type: 'array' },
+        buckets: { type: 'array' },
+        endpoints: { type: 'array' },
+        schedule: { type: 'object' },
+      },
+    });
+  });
 });

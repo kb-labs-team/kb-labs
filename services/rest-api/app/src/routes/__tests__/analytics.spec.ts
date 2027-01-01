@@ -63,4 +63,107 @@ describe('registerAnalyticsRoutes', () => {
       hint: createErrorEnvelope('KB_ANALYTICS_PERSISTENCE_VOLATILE').hint,
     });
   });
+
+  // case: S-201.1
+  it('excludes cross-project events by projectId and workspace and preserves pagination totals', async () => {
+    const projectAEvent = {
+      id: 'evt-a-1',
+      schema: 'kb.v1' as const,
+      type: 'workflow.run.created',
+      ts: '2027-01-01T00:00:01.000Z',
+      ingestTs: '2027-01-01T00:00:01.000Z',
+      source: { product: 'kb-labs', version: '1.0.0' },
+      runId: 'run-a-1',
+      ctx: { projectId: 'prj_a', workspace: '/tmp/project-a' },
+      payload: { runId: 'run-a-1' },
+    };
+    const projectAWorkspaceOnly = {
+      id: 'evt-a-2',
+      schema: 'kb.v1' as const,
+      type: 'workflow.job.started',
+      ts: '2027-01-01T00:00:02.000Z',
+      ingestTs: '2027-01-01T00:00:02.000Z',
+      source: { product: 'kb-labs', version: '1.0.0' },
+      runId: 'run-a-1',
+      ctx: { workspace: '/tmp/project-a/packages/app' },
+      payload: { runId: 'run-a-1' },
+    };
+    const projectBById = {
+      id: 'evt-b-1',
+      schema: 'kb.v1' as const,
+      type: 'workflow.run.created',
+      ts: '2027-01-01T00:00:03.000Z',
+      ingestTs: '2027-01-01T00:00:03.000Z',
+      source: { product: 'kb-labs', version: '1.0.0' },
+      runId: '0f2c24c8-c05e-4e5f-ad09-c0e6bd2093f1',
+      ctx: { workspace: '/tmp/project-b' },
+      payload: { projectId: 'prj_b', runId: '0f2c24c8-c05e-4e5f-ad09-c0e6bd2093f1' },
+    };
+    const projectBPrefixCollision = {
+      id: 'evt-b-2',
+      schema: 'kb.v1' as const,
+      type: 'workflow.run.created',
+      ts: '2027-01-01T00:00:04.000Z',
+      ingestTs: '2027-01-01T00:00:04.000Z',
+      source: { product: 'kb-labs', version: '1.0.0' },
+      runId: 'run-b-2',
+      ctx: { workspace: '/tmp/project-a-b' },
+      payload: { runId: 'run-b-2' },
+    };
+
+    mockPlatform.analytics = {
+      getEvents: vi.fn(async () => ({
+        events: [projectAEvent, projectBById, projectAWorkspaceOnly, projectBPrefixCollision],
+        total: 4,
+        hasMore: false,
+      })),
+    };
+
+    const { registerAnalyticsRoutes } = await import('../analytics.js');
+    app = Fastify({ logger: false });
+    await registerAnalyticsRoutes(app, BASE_CONFIG, {
+      projectId: 'prj_a',
+      projectRoot: '/tmp/project-a',
+    });
+
+    const page = await app.inject({ method: 'GET', url: '/api/v1/analytics/events?limit=1&offset=0' });
+    expect(page.statusCode, page.body).toBe(200);
+    expect(page.json().data).toEqual({
+      events: [projectAEvent],
+      total: 2,
+      hasMore: true,
+    });
+
+    const all = await app.inject({ method: 'GET', url: '/api/v1/analytics/events' });
+    expect(all.statusCode, all.body).toBe(200);
+    expect(all.json().data.events.map((e: { id: string }) => e.id)).toEqual(['evt-a-1', 'evt-a-2']);
+    expect(all.json().data.total).toBe(2);
+    expect(all.json().data.hasMore).toBe(false);
+    expect(all.body).not.toContain('0f2c24c8-c05e-4e5f-ad09-c0e6bd2093f1');
+  });
+
+  // case: S-201.1
+  it('scopes the analytics stats cache key per project', async () => {
+    const analytics = new InMemoryAnalyticsBuffer();
+    await analytics.track('workflow.completed');
+    mockPlatform.analytics = analytics;
+    mockPlatform.cache.get.mockClear();
+    mockPlatform.cache.set.mockClear();
+
+    const { registerAnalyticsRoutes } = await import('../analytics.js');
+    app = Fastify({ logger: false });
+    await registerAnalyticsRoutes(app, BASE_CONFIG, {
+      projectId: 'prj_alpha',
+      projectRoot: '/tmp/alpha',
+    });
+
+    const response = await app.inject({ method: 'GET', url: '/api/v1/analytics/stats' });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(mockPlatform.cache.get).toHaveBeenCalledWith('analytics:stats:prj_alpha');
+    expect(mockPlatform.cache.set).toHaveBeenCalledWith(
+      'analytics:stats:prj_alpha',
+      expect.anything(),
+      60 * 1000,
+    );
+  });
 });
