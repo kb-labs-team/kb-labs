@@ -23,6 +23,7 @@ import {
   UIButton,
   UIConfirmModal,
   UIDrawer,
+  UIDropdown,
   UIField,
   UIIcon,
   UIInput,
@@ -32,7 +33,9 @@ import {
   UISegmented,
   UISelect,
   UISkeletonTable,
+  UITabs,
   UITag,
+  type UIDropdownProps,
 } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '@/auth/auth-provider';
 import { getStudioAccess } from '@/auth/studio-access';
@@ -212,7 +215,7 @@ interface EditorState {
 
 export function AdminQuotasPage() {
   const { t } = useLocale();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const auth = useAuth();
   const access = getStudioAccess(auth);
   const canWrite =
@@ -221,6 +224,7 @@ export function AdminQuotasPage() {
       auth.permissions.has(WILDCARD_PERMISSION) ||
       auth.permissions.has('quotas:write'));
   const handledDeepLinkRef = React.useRef<string>('');
+  const didInitScopeRef = React.useRef(false);
 
   const [data, setData] = React.useState<AdminQuotasResponseDto | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -233,6 +237,7 @@ export function AdminQuotasPage() {
   const [hasUndoTarget, setHasUndoTarget] = React.useState(false);
 
   // Preset preview / apply state
+  const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [presetPreview, setPresetPreview] = React.useState<QuotaPresetPreviewResponseDto | null>(null);
   const [presetPreviewLoading, setPresetPreviewLoading] = React.useState<QuotaPresetId | null>(null);
   const [presetApplying, setPresetApplying] = React.useState(false);
@@ -260,18 +265,21 @@ export function AdminQuotasPage() {
       if (response.policyRevision > 0) {
         setHasUndoTarget(true);
       }
-      if (
-        scopeFilter === 'installation' &&
-        !response.policies.some((p) => p.scopeType === 'installation') &&
-        response.policies.some((p) => p.scopeType === 'tenant')
-      ) {
-        setScopeFilter('tenant');
-      } else if (
-        scopeFilter === 'installation' &&
-        !access.isLocalOperator &&
-        !response.canManageInstallation
-      ) {
-        setScopeFilter('tenant');
+      if (!didInitScopeRef.current) {
+        didInitScopeRef.current = true;
+        const hasInst = response.policies.some((p) => p.scopeType === 'installation');
+        const showInst =
+          Boolean(access.isLocalOperator) ||
+          Boolean(response.canManageInstallation && (response.multiTenant || hasInst));
+        if (!showInst) {
+          setScopeFilter('tenant');
+        } else if (
+          access.isLocalOperator &&
+          !hasInst &&
+          response.policies.some((p) => p.scopeType === 'tenant')
+        ) {
+          setScopeFilter('tenant');
+        }
       }
     } catch (err) {
       setLoadError(
@@ -283,7 +291,7 @@ export function AdminQuotasPage() {
     } finally {
       setLoading(false);
     }
-  }, [access.isLocalOperator, scopeFilter, t]);
+  }, [access.isLocalOperator, t]);
 
   React.useEffect(() => {
     void load();
@@ -333,7 +341,15 @@ export function AdminQuotasPage() {
     [data?.entityLabels, projectNames],
   );
 
-  const showInstallationScope = Boolean(access.isLocalOperator || data?.canManageInstallation);
+  const hasInstallationPolicies = React.useMemo(
+    () => Boolean(data?.policies.some((p) => p.scopeType === 'installation')),
+    [data?.policies],
+  );
+
+  const showInstallationScope = Boolean(
+    access.isLocalOperator ||
+      (data?.canManageInstallation && (data?.multiTenant || hasInstallationPolicies)),
+  );
 
   const metricLabel = React.useCallback(
     (metric: QuotaMetric): string => {
@@ -349,11 +365,16 @@ export function AdminQuotasPage() {
   );
 
   const scopeLabel = React.useCallback(
-    (scopeType: QuotaScopeType | 'overrides'): string =>
-      scopeType === 'overrides'
-        ? t('admin.quotas.overridesTab', undefined, 'Overrides')
-        : t(`admin.quotas.scopes.${scopeType}`, undefined, SCOPE_FALLBACKS[scopeType]),
-    [t],
+    (scopeType: QuotaScopeType | 'overrides'): string => {
+      if (scopeType === 'overrides') {
+        return t('admin.quotas.overridesTab', undefined, 'Overrides');
+      }
+      if (scopeType === 'installation' && access.isLocalOperator) {
+        return t('admin.quotas.scopes.localGuardrails', undefined, 'Personal guardrails');
+      }
+      return t(`admin.quotas.scopes.${scopeType}`, undefined, SCOPE_FALLBACKS[scopeType]);
+    },
+    [access.isLocalOperator, t],
   );
 
   const categoryTitle = React.useCallback(
@@ -411,6 +432,7 @@ export function AdminQuotasPage() {
     const defaultMetric: QuotaMetric = opts?.metric ?? 'ai.cost_nano_usd';
     const meta = getQuotaMetricMeta(defaultMetric);
     setDrawerError(null);
+    setActionError(null);
     setBacktest(null);
     setBacktestError(null);
     setEditor({
@@ -433,6 +455,7 @@ export function AdminQuotasPage() {
   const openEditDrawer = React.useCallback((policy: QuotaPolicyDto) => {
     const editable = defaultEditableUnit(policy.metric, policy.limitCanonical);
     setDrawerError(null);
+    setActionError(null);
     setBacktest(null);
     setBacktestError(null);
     const override = isOverrideScopeType(policy.scopeType);
@@ -455,11 +478,15 @@ export function AdminQuotasPage() {
 
   // Auto-open Hub deep-links from Spokes (?scope=app|user|automation|project&scopeId=... or ?resource=...)
   React.useEffect(() => {
+    const queryKey = searchParams.toString();
+    if (!queryKey) {
+      handledDeepLinkRef.current = '';
+      return;
+    }
     if (loading || loadError || !data) {
       return;
     }
-    const queryKey = searchParams.toString();
-    if (!queryKey || handledDeepLinkRef.current === queryKey) {
+    if (handledDeepLinkRef.current === queryKey) {
       return;
     }
     const scopeParam = searchParams.get('scope');
@@ -480,6 +507,7 @@ export function AdminQuotasPage() {
           overrideScopeId: scopeIdParam,
         });
       }
+      setSearchParams({}, { replace: true });
       return;
     }
 
@@ -494,9 +522,10 @@ export function AdminQuotasPage() {
         } else if (canWrite) {
           openCreateDrawer(showInstallationScope ? 'installation' : 'tenant', { metric: resourceMetric });
         }
+        setSearchParams({}, { replace: true });
       }
     }
-  }, [access.isLocalOperator, canWrite, data, loadError, loading, openCreateDrawer, openEditDrawer, searchParams, showInstallationScope]);
+  }, [access.isLocalOperator, canWrite, data, loadError, loading, openCreateDrawer, openEditDrawer, searchParams, setSearchParams, showInstallationScope]);
 
   const handleRunBacktest = async () => {
     if (!editor) {
@@ -734,7 +763,8 @@ export function AdminQuotasPage() {
     }
   };
 
-  const handlePreviewPreset = async (presetId: QuotaPresetId) => {
+  const handlePreviewPreset = React.useCallback(async (presetId: QuotaPresetId) => {
+    setMoreMenuOpen(false);
     setPresetPreviewLoading(presetId);
     setActionError(null);
     try {
@@ -742,12 +772,19 @@ export function AdminQuotasPage() {
       setPresetPreview(preview);
     } catch (err) {
       setActionError(
-        extractQuotaErrorMessage(err, t('admin.quotas.presetPreviewError', undefined, 'Failed to preview preset changes.')),
+        extractQuotaErrorMessage(
+          err,
+          t(
+            'admin.quotas.presetPreviewError',
+            undefined,
+            'Failed to preview preset changes. Check your server connection and try again.',
+          ),
+        ),
       );
     } finally {
       setPresetPreviewLoading(null);
     }
-  };
+  }, [t]);
 
   const handleApplyPreset = async () => {
     if (!presetPreview) {
@@ -777,7 +814,14 @@ export function AdminQuotasPage() {
       await load();
     } catch (err) {
       setActionError(
-        extractQuotaErrorMessage(err, t('admin.quotas.presetApplyError', undefined, 'Failed to apply preset.')),
+        extractQuotaErrorMessage(
+          err,
+          t(
+            'admin.quotas.presetApplyError',
+            undefined,
+            'Failed to apply preset. Check your server connection and try again.',
+          ),
+        ),
       );
     } finally {
       setPresetApplying(false);
@@ -807,6 +851,17 @@ export function AdminQuotasPage() {
 
   const scopeOptions = React.useMemo(() => {
     const opts: Array<{ label: string; value: ScopeFilter }> = [];
+    if (access.isLocalOperator) {
+      opts.push({ label: scopeLabel('installation'), value: 'installation' });
+      if (data?.policies.some((p) => p.scopeType === 'tenant')) {
+        opts.push({ label: scopeLabel('tenant'), value: 'tenant' });
+      }
+      opts.push({ label: scopeLabel('project_default'), value: 'project_default' });
+      if (data?.policies.some((p) => p.scopeType === 'user_default')) {
+        opts.push({ label: scopeLabel('user_default'), value: 'user_default' });
+      }
+      return opts;
+    }
     if (showInstallationScope) {
       opts.push({ label: scopeLabel('installation'), value: 'installation' });
     }
@@ -814,12 +869,16 @@ export function AdminQuotasPage() {
       { label: scopeLabel('tenant'), value: 'tenant' },
       { label: scopeLabel('project_default'), value: 'project_default' },
       { label: scopeLabel('user_default'), value: 'user_default' },
+      { label: scopeLabel('overrides'), value: 'overrides' },
     );
-    if (!access.isLocalOperator) {
-      opts.push({ label: scopeLabel('overrides'), value: 'overrides' });
-    }
     return opts;
-  }, [access.isLocalOperator, showInstallationScope, scopeLabel]);
+  }, [access.isLocalOperator, data?.policies, showInstallationScope, scopeLabel]);
+
+  React.useEffect(() => {
+    if (!loading && data && scopeOptions.length > 0 && !scopeOptions.some((o) => o.value === scopeFilter)) {
+      setScopeFilter(scopeOptions[0]!.value);
+    }
+  }, [data, loading, scopeFilter, scopeOptions]);
 
   const metricOptions = React.useMemo(
     () =>
@@ -831,6 +890,77 @@ export function AdminQuotasPage() {
   );
 
   const isGlobalEmpty = !loading && !loadError && data !== null && data.policies.length === 0;
+  const isPopulated = !isGlobalEmpty && !loading && !loadError && data !== null;
+  const isBroadestScope =
+    scopeFilter === 'installation' || (scopeFilter === 'tenant' && !showInstallationScope);
+
+  const headerMenuItems = React.useMemo<NonNullable<UIDropdownProps['menu']>['items']>(() => {
+    if (!isPopulated || !canWrite || !data) {
+      return [];
+    }
+    const items: NonNullable<UIDropdownProps['menu']>['items'] = [];
+    if (data.presets.length > 0) {
+      items.push({
+        type: 'group',
+        key: 'presets-group',
+        label: t('admin.quotas.presetsMenuGroup', undefined, 'Apply preset'),
+        children: PRESET_ORDER.flatMap((presetId) => {
+          const preset = data.presets.find((p) => p.presetId === presetId);
+          if (!preset) {
+            return [];
+          }
+          return [
+            {
+              key: `preset:${presetId}`,
+              label: presetLabel(presetId, preset.label),
+              disabled: Boolean(presetPreviewLoading),
+              onClick: () => {
+                setMoreMenuOpen(false);
+                void handlePreviewPreset(presetId);
+              },
+            },
+          ];
+        }),
+      });
+      items.push({ type: 'divider' });
+    }
+    if (hasUndoTarget) {
+      items.push({
+        key: 'undo',
+        icon: <UIIcon name="undo-2" size="sm" />,
+        label: t('admin.quotas.undoRevision', undefined, 'Restore previous revision'),
+        disabled: undoing,
+        onClick: () => {
+          setMoreMenuOpen(false);
+          void handleUndo();
+        },
+      });
+    }
+    items.push({
+      key: 'reconcile',
+      icon: <UIIcon name="refresh" size="sm" />,
+      label: t('admin.quotas.reconcile', undefined, 'Reconcile'),
+      disabled: reconciling,
+      onClick: () => {
+        setMoreMenuOpen(false);
+        void handleReconcile(false);
+      },
+    });
+    return items;
+  }, [
+    canWrite,
+    data,
+    handlePreviewPreset,
+    handleReconcile,
+    handleUndo,
+    hasUndoTarget,
+    isPopulated,
+    presetLabel,
+    presetPreviewLoading,
+    reconciling,
+    t,
+    undoing,
+  ]);
 
   return (
     <UIPage width="narrow">
@@ -841,20 +971,59 @@ export function AdminQuotasPage() {
           undefined,
           'Guardrails for AI spend, storage capacity, and rate limits across your installation.',
         )}
+        tabs={
+          isPopulated ? (
+            <UITabs
+              activeKey={scopeFilter}
+              onChange={(key) => {
+                setActionError(null);
+                setScopeFilter(key as ScopeFilter);
+              }}
+              items={scopeOptions.map((opt) => ({
+                key: opt.value,
+                label: opt.label,
+                children: null,
+              }))}
+            />
+          ) : undefined
+        }
         actions={
-          !isGlobalEmpty && !loading && !loadError && canWrite ? (
-            <UIButton
-              variant="primary"
-              icon={<UIIcon name="plus" size="sm" />}
-              onClick={() => openCreateDrawer()}
-            >
-              {t('admin.quotas.addLimit', undefined, 'Add limit')}
-            </UIButton>
+          isPopulated && data ? (
+            <div className={styles.headerActions}>
+              <span className={styles.revisionText} data-testid="quota-policy-revision">
+                {t('admin.quotas.revisionLabel', { revision: data.policyRevision }, 'Revision {revision}')}
+              </span>
+              {canWrite && (
+                <>
+                  <UIDropdown
+                    open={moreMenuOpen}
+                    onOpenChange={setMoreMenuOpen}
+                    trigger={['click']}
+                    placement="bottomRight"
+                    menu={{ items: headerMenuItems }}
+                  >
+                    <UIButton
+                      data-testid="quota-more-actions"
+                      aria-label={t('admin.quotas.moreActionsAria', undefined, 'More quota actions')}
+                      icon={<UIIcon name="more-horizontal" size="sm" />}
+                      loading={Boolean(presetPreviewLoading) || undoing || reconciling}
+                    />
+                  </UIDropdown>
+                  <UIButton
+                    variant="primary"
+                    icon={<UIIcon name="plus" size="sm" />}
+                    onClick={() => openCreateDrawer(scopeFilter)}
+                  >
+                    {t('admin.quotas.addLimit', undefined, 'Add limit')}
+                  </UIButton>
+                </>
+              )}
+            </div>
           ) : undefined
         }
       />
 
-      <div className={styles.root}>
+      <div className={`${styles.root} ${isPopulated ? styles.rootWithTabs : ''}`}>
         {/* Degraded state: volatile KV warning */}
         {data?.volatileKvWarning && (
           <UIAlert
@@ -1005,93 +1174,6 @@ export function AdminQuotasPage() {
         {/* State 3: Populated hub */}
         {!loading && !loadError && data && !isGlobalEmpty && (
           <>
-            <div className={styles.toolbar}>
-              <div className={styles.scopeDesktop}>
-                <UISegmented
-                  aria-label={t('admin.quotas.scopeFilterAria', undefined, 'Quota scope filter')}
-                  value={scopeFilter}
-                  options={scopeOptions}
-                  onChange={(val) => setScopeFilter(val as ScopeFilter)}
-                />
-              </div>
-              <div
-                className={styles.scopeMobile}
-                role="tablist"
-                aria-label={t('admin.quotas.scopeFilterAria', undefined, 'Quota scope filter')}
-              >
-                {scopeOptions.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="tab"
-                    aria-selected={scopeFilter === opt.value}
-                    className={`${styles.scopeMobileBtn} ${scopeFilter === opt.value ? styles.scopeMobileBtnActive : ''}`}
-                    onClick={() => setScopeFilter(opt.value as ScopeFilter)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Quiet utility bar: presets (left) + revision/undo/reconcile (right) */}
-            <div className={styles.utilityBar}>
-              {canWrite && data.presets.length > 0 ? (
-                <div className={styles.presetRow}>
-                  <span className={styles.revisionText}>
-                    {t('admin.quotas.presetsLabel', undefined, 'Presets:')}
-                  </span>
-                  {PRESET_ORDER.map((presetId) => {
-                    const preset = data.presets.find((p) => p.presetId === presetId);
-                    if (!preset) {
-                      return null;
-                    }
-                    return (
-                      <UIButton
-                        key={presetId}
-                        size="small"
-                        variant="text"
-                        loading={presetPreviewLoading === presetId}
-                        onClick={() => void handlePreviewPreset(presetId)}
-                      >
-                        {presetLabel(presetId, preset.label)}
-                      </UIButton>
-                    );
-                  })}
-                </div>
-              ) : (
-                <span />
-              )}
-
-              <div className={styles.toolbarMeta}>
-                <span className={styles.revisionText} data-testid="quota-policy-revision">
-                  {t('admin.quotas.revisionLabel', { revision: data.policyRevision }, 'Revision {revision}')}
-                </span>
-                {canWrite && hasUndoTarget && (
-                  <UIButton
-                    size="small"
-                    variant="text"
-                    icon={<UIIcon name="undo-2" size="sm" />}
-                    loading={undoing}
-                    onClick={() => void handleUndo()}
-                  >
-                    {t('admin.quotas.undoRevision', undefined, 'Restore previous revision')}
-                  </UIButton>
-                )}
-                {canWrite && (
-                  <UIButton
-                    size="small"
-                    variant="text"
-                    icon={<UIIcon name="refresh" size="sm" />}
-                    loading={reconciling}
-                    onClick={() => void handleReconcile(false)}
-                  >
-                    {t('admin.quotas.reconcile', undefined, 'Reconcile')}
-                  </UIButton>
-                )}
-              </div>
-            </div>
-
             {/* Effective bottleneck summary (only when signal is non-zero or non-healthy) */}
             {data.effectiveBottleneck &&
               (data.effectiveBottleneck.percentUsed > 0 || data.effectiveBottleneck.health !== 'healthy') && (
@@ -1140,20 +1222,44 @@ export function AdminQuotasPage() {
                         )}
                   </h2>
                   <p className={styles.calmEmptyDesc}>
-                    {t(
-                      'admin.quotas.scopeEmptyDesc',
-                      undefined,
-                      'Limits from broader scopes still apply. Add a rule here to customize this tier.',
-                    )}
+                    {isBroadestScope
+                      ? t(
+                          'admin.quotas.topScopeEmptyDesc',
+                          undefined,
+                          'No limits are configured at this broadest tier — only more specific rules below apply. Add a limit manually or apply a ready-made preset.',
+                        )
+                      : t(
+                          'admin.quotas.scopeEmptyDesc',
+                          undefined,
+                          'Limits from broader scopes still apply. Add a rule here to customize this tier.',
+                        )}
                   </p>
                 </div>
                 {canWrite && (
                   <div className={styles.calmActions}>
-                    <UIButton onClick={() => openCreateDrawer(scopeFilter)}>
+                    <UIButton
+                      variant={isBroadestScope && data.presets.length > 0 ? 'primary' : undefined}
+                      onClick={() => openCreateDrawer(scopeFilter)}
+                    >
                       {scopeFilter === 'overrides'
                         ? t('admin.quotas.addOverrideLimit', undefined, 'Add override limit')
                         : t('admin.quotas.addLimitForScope', { scope: scopeLabel(scopeFilter) }, 'Add {scope} limit')}
                     </UIButton>
+                    {isBroadestScope && PRESET_ORDER.map((presetId) => {
+                      const preset = data.presets.find((p) => p.presetId === presetId);
+                      if (!preset) {
+                        return null;
+                      }
+                      return (
+                        <UIButton
+                          key={presetId}
+                          loading={presetPreviewLoading === presetId}
+                          onClick={() => void handlePreviewPreset(presetId)}
+                        >
+                          {presetLabel(presetId, preset.label)}
+                        </UIButton>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1303,6 +1409,7 @@ export function AdminQuotasPage() {
       {/* Preset Diff Preview Modal */}
       <UIModal
         open={Boolean(presetPreview)}
+        width={580}
         title={
           presetPreview
             ? t(
@@ -1829,15 +1936,6 @@ export function AdminQuotasPage() {
                       {t('admin.quotas.resetWindow', undefined, 'Reset window')}
                     </UIButton>
                   )}
-                  <UIButton
-                    size="small"
-                    icon={<UIIcon name="refresh" size="sm" />}
-                    loading={drawerBusy === 'reconcile'}
-                    disabled={drawerBusy !== null}
-                    onClick={() => void handleReconcile(true)}
-                  >
-                    {t('admin.quotas.reconcile', undefined, 'Reconcile')}
-                  </UIButton>
                 </div>
               </div>
             )}

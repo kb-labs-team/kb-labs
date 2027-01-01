@@ -405,8 +405,30 @@ const wrapEmbeddings: AdapterMiddlewareFn<EmbeddingsAdapter> = (adapter, ctx) =>
     }
   };
 
+  const checkBatchSize = async (itemCount: number): Promise<void> => {
+    if (ctx.quotaEngine && ctx.billing) {
+      await ctx.quotaEngine.enforceMatchingPerCallLimits({
+        billing: ctx.billing,
+        resource: 'embeddings',
+        metric: 'embeddings.max_batch_items',
+        value: BigInt(itemCount),
+        explicitLimit: BigInt(maxBatchItems),
+        recoveryActions: ['reduce_batch_size', 'request_limit_increase'],
+      });
+      return;
+    }
+    enforceBatchItemLimit({
+      resource: 'embeddings',
+      metric: 'embeddings.max_batch_items',
+      itemCount,
+      limit: maxBatchItems,
+      billing: ctx.billing,
+    });
+  };
+
   return {
     embed: async (text) => {
+      await checkBatchSize(1);
       const usageResult = await runEmbeddingsWithQuota([text], async () => {
         if (adapter.embedWithUsage) {
           return adapter.embedWithUsage(text);
@@ -417,13 +439,7 @@ const wrapEmbeddings: AdapterMiddlewareFn<EmbeddingsAdapter> = (adapter, ctx) =>
       return usageResult.vectors[0] ?? [];
     },
     embedBatch: async (texts) => {
-      enforceBatchItemLimit({
-        resource: 'embeddings',
-        metric: 'embeddings.max_batch_items',
-        itemCount: texts.length,
-        limit: maxBatchItems,
-        billing: ctx.billing,
-      });
+      await checkBatchSize(texts.length);
       if (texts.length === 0) {
         return [];
       }
@@ -438,20 +454,16 @@ const wrapEmbeddings: AdapterMiddlewareFn<EmbeddingsAdapter> = (adapter, ctx) =>
     },
     ...(adapter.embedWithUsage
       ? {
-          embedWithUsage: async (text) =>
-            runEmbeddingsWithQuota([text], () => adapter.embedWithUsage!(text)),
+          embedWithUsage: async (text) => {
+            await checkBatchSize(1);
+            return runEmbeddingsWithQuota([text], () => adapter.embedWithUsage!(text));
+          },
         }
       : {}),
     ...(adapter.embedBatchWithUsage
       ? {
           embedBatchWithUsage: async (texts) => {
-            enforceBatchItemLimit({
-              resource: 'embeddings',
-              metric: 'embeddings.max_batch_items',
-              itemCount: texts.length,
-              limit: maxBatchItems,
-              billing: ctx.billing,
-            });
+            await checkBatchSize(texts.length);
             if (texts.length === 0) {
               return { vectors: [], totalTokens: 0, costUsd: 0 };
             }
@@ -547,13 +559,24 @@ const wrapVectorStore: AdapterMiddlewareFn<VectorStoreAdapter> = (adapter, ctx) 
     },
     upsert: async (vectors: VectorRecord[], ns?: string) => {
       const effectiveNamespace = resolveEffectiveNamespace(ns);
-      enforceBatchItemLimit({
-        resource: 'vectorStore',
-        metric: 'vectorStore.max_upsert_batch',
-        itemCount: vectors.length,
-        limit: maxUpsertBatch,
-        billing: ctx.billing,
-      });
+      if (ctx.quotaEngine && ctx.billing) {
+        await ctx.quotaEngine.enforceMatchingPerCallLimits({
+          billing: ctx.billing,
+          resource: 'vectorStore',
+          metric: 'vectorStore.max_upsert_batch',
+          value: BigInt(vectors.length),
+          explicitLimit: BigInt(maxUpsertBatch),
+          recoveryActions: ['reduce_batch_size', 'request_limit_increase'],
+        });
+      } else {
+        enforceBatchItemLimit({
+          resource: 'vectorStore',
+          metric: 'vectorStore.max_upsert_batch',
+          itemCount: vectors.length,
+          limit: maxUpsertBatch,
+          billing: ctx.billing,
+        });
+      }
       if (vectors.length === 0) {
         return adapter.upsert([], resolveCallNs(ns, effectiveNamespace));
       }
@@ -719,11 +742,23 @@ const wrapCache: AdapterMiddlewareFn<CacheAdapter> = (adapter, ctx) => {
   };
 
   const maxValueBytes = ctx.cacheLimits?.maxValueBytes ?? DEFAULT_CACHE_MAX_VALUE_BYTES;
-  const checkValueSize = (value: unknown): void => {
+  const checkValueSize = async (value: unknown): Promise<void> => {
+    const bytes = measureCanonicalJsonBytes(value);
+    if (ctx.quotaEngine && ctx.billing) {
+      await ctx.quotaEngine.enforceMatchingPerCallLimits({
+        billing: ctx.billing,
+        resource: 'cache',
+        metric: 'cache.max_value_bytes',
+        value: bytes,
+        explicitLimit: maxValueBytes,
+        recoveryActions: ['reduce_payload_size', 'request_limit_increase'],
+      });
+      return;
+    }
     enforceByteLimit({
       resource: 'cache',
       metric: 'cache.max_value_bytes',
-      bytes: measureCanonicalJsonBytes(value),
+      bytes,
       limit: maxValueBytes,
       billing: ctx.billing,
     });
@@ -733,7 +768,7 @@ const wrapCache: AdapterMiddlewareFn<CacheAdapter> = (adapter, ctx) => {
     get: async (key) => adapter.get(toPhysical(key)),
     set: async (key, value, ttl) => {
       const physical = toPhysical(key);
-      checkValueSize(value);
+      await checkValueSize(value);
       return adapter.set(physical, value, ttl);
     },
     delete: async (key) => adapter.delete(toPhysical(key)),
@@ -753,14 +788,14 @@ const wrapCache: AdapterMiddlewareFn<CacheAdapter> = (adapter, ctx) => {
     },
     zadd: async (key, score, member) => {
       const physical = toPhysical(key);
-      checkValueSize(member);
+      await checkValueSize(member);
       return adapter.zadd(physical, score, member);
     },
     zrangebyscore: async (key, min, max) => adapter.zrangebyscore(toPhysical(key), min, max),
     zrem: async (key, member) => adapter.zrem(toPhysical(key), member),
     setIfNotExists: async (key, value, ttl) => {
       const physical = toPhysical(key);
-      checkValueSize(value);
+      await checkValueSize(value);
       return adapter.setIfNotExists(physical, value, ttl);
     },
     ...(adapter.refreshIfEquals
@@ -779,7 +814,7 @@ const wrapCache: AdapterMiddlewareFn<CacheAdapter> = (adapter, ctx) => {
       ? {
           replaceIfEquals: async (key, expectedValue, nextValue, ttl) => {
             const physical = toPhysical(key);
-            checkValueSize(nextValue);
+            await checkValueSize(nextValue);
             return adapter.replaceIfEquals!(physical, expectedValue, nextValue, ttl);
           },
         }
@@ -871,16 +906,27 @@ const wrapStorage: AdapterMiddlewareFn<StorageAdapter> = (adapter, ctx) => {
     prevSize: bigint | undefined,
     performWrite: () => Promise<void>,
   ): Promise<void> => {
-    enforceByteLimit({
-      resource: 'storage',
-      metric: 'storage.max_object_bytes',
-      bytes: newSize,
-      limit: maxObjectBytes,
-      billing: ctx.billing,
-    });
-
     const engine = ctx.quotaEngine;
     const billing = ctx.billing;
+    if (engine && billing) {
+      await engine.enforceMatchingPerCallLimits({
+        billing,
+        resource: 'storage',
+        metric: 'storage.max_object_bytes',
+        value: newSize,
+        explicitLimit: maxObjectBytes,
+        recoveryActions: ['reduce_payload_size', 'request_limit_increase'],
+      });
+    } else {
+      enforceByteLimit({
+        resource: 'storage',
+        metric: 'storage.max_object_bytes',
+        bytes: newSize,
+        limit: maxObjectBytes,
+        billing: ctx.billing,
+      });
+    }
+
     if (!engine || !billing || billing.fundingClass === 'platform_system') {
       await performWrite();
       return;
@@ -1266,13 +1312,24 @@ const wrapStorage: AdapterMiddlewareFn<StorageAdapter> = (adapter, ctx) => {
               prevSize = await getObjectSize(physical);
               const status = await engine.getCallerStatus({ billing, resource: 'storage' });
               for (const item of status.items) {
+                if (item.mode !== 'hard') {
+                  continue;
+                }
                 if (
-                  item.mode === 'hard' &&
                   item.available !== undefined &&
                   (item.metric === 'storage.stored_bytes' || item.metric === 'storage.write_bytes')
                 ) {
                   candidates.push({
                     limit: BigInt(item.available),
+                    metric: item.metric,
+                    window: item.window,
+                  });
+                } else if (
+                  item.metric === 'storage.max_object_bytes' &&
+                  item.effectiveLimit !== undefined
+                ) {
+                  candidates.push({
+                    limit: BigInt(item.effectiveLimit),
                     metric: item.metric,
                     window: item.window,
                   });
@@ -1340,13 +1397,25 @@ const wrapEventBus: AdapterMiddlewareFn<PlatformServices['eventBus']> = (adapter
   return {
     publish: async (topic, event) => {
       checkTopic(topic, 'publish');
-      enforceByteLimit({
-        resource: 'eventBus',
-        metric: 'eventBus.max_payload_bytes',
-        bytes: measureCanonicalJsonBytes(event),
-        limit: maxPayloadBytes,
-        billing: ctx.billing,
-      });
+      const payloadBytes = measureCanonicalJsonBytes(event);
+      if (ctx.quotaEngine && ctx.billing) {
+        await ctx.quotaEngine.enforceMatchingPerCallLimits({
+          billing: ctx.billing,
+          resource: 'eventBus',
+          metric: 'eventBus.max_payload_bytes',
+          value: payloadBytes,
+          explicitLimit: maxPayloadBytes,
+          recoveryActions: ['reduce_payload_size', 'request_limit_increase'],
+        });
+      } else {
+        enforceByteLimit({
+          resource: 'eventBus',
+          metric: 'eventBus.max_payload_bytes',
+          bytes: payloadBytes,
+          limit: maxPayloadBytes,
+          billing: ctx.billing,
+        });
+      }
       if (ctx.quotaEngine && ctx.billing) {
         await ctx.quotaEngine.enforceMatchingBurstLimits({
           billing: ctx.billing,

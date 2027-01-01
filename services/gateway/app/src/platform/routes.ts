@@ -379,9 +379,7 @@ export function registerPlatformRoutes(
 ): void {
   const securedMode = options?.authEnabled !== false;
   const now = options?.now ?? Date.now;
-  const quotaEngine = securedMode
-    ? (options?.quotaEngine ?? createGatewayQuotaEngine({ logger, now }))
-    : undefined;
+  const quotaEngine = options?.quotaEngine ?? createGatewayQuotaEngine({ logger, now });
 
   app.get<{ Querystring: { resource?: string } }>(
     '/platform/v1/quotas/self',
@@ -594,6 +592,7 @@ export function registerPlatformRoutes(
       let method: unknown;
       let platformAppRecord: Awaited<ReturnType<PlatformAppsStore['findActiveById']>> = null;
       let effectiveAuth = auth;
+      let governedByPluginPipeline = false;
       if (auth.source === 'platform-app') {
         const appId = auth.appId ?? auth.userId;
         const appRecord = await options?.platformApps?.findActiveById(appId, auth.namespaceId);
@@ -648,6 +647,12 @@ export function registerPlatformRoutes(
             actorType: 'app',
             principalId: appRecord.appId,
           });
+          const appBilling = buildGatewayBillingContext(effectiveAuth, {
+            installationId: options?.installationId,
+            mode: 'secured',
+            operationId: String(request.id),
+            appRecord,
+          });
           const governed = applyPluginGovernance(
             buildRawPlatformView(),
             appRecord.manifestPermissions as PermissionSpec,
@@ -656,7 +661,15 @@ export function registerPlatformRoutes(
             undefined,
             undefined,
             scope,
+            false,
+            undefined,
+            {
+              billing: appBilling,
+              ...(adapterName !== 'llm' && quotaEngine ? { quotaEngine } : {}),
+              ...(options?.pricingConfig ? { usagePricing: options.pricingConfig } : {}),
+            },
           );
+          governedByPluginPipeline = adapterName !== 'llm' && Boolean(quotaEngine);
           adapter = (governed as unknown as Record<string, unknown>)[adapterName];
           if (!adapter) {
             return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
@@ -704,6 +717,11 @@ export function registerPlatformRoutes(
             actorType: 'plugin',
             principalId: `_principal_${effectiveAuth.type}`,
           });
+          const userBilling = buildGatewayBillingContext(effectiveAuth, {
+            installationId: options?.installationId,
+            mode: 'secured',
+            operationId: String(request.id),
+          });
           const callerPermissions = buildSecuredCallerPermissions(adapterName, methodName, args);
           const governed = applyPluginGovernance(
             buildRawPlatformView(),
@@ -713,7 +731,15 @@ export function registerPlatformRoutes(
             undefined,
             undefined,
             scope,
+            false,
+            undefined,
+            {
+              billing: userBilling,
+              ...(adapterName !== 'llm' && quotaEngine ? { quotaEngine } : {}),
+              ...(options?.pricingConfig ? { usagePricing: options.pricingConfig } : {}),
+            },
           );
+          governedByPluginPipeline = adapterName !== 'llm' && Boolean(quotaEngine);
           adapter = (governed as unknown as Record<string, unknown>)[adapterName];
           if (!adapter) {
             return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
@@ -766,7 +792,7 @@ export function registerPlatformRoutes(
       if (admission) {
         estimatedInputTokens = admission.estimatedInputTokens;
       }
-      if (admission && quotaEngine) {
+      if (!governedByPluginPipeline && admission && quotaEngine) {
         const rawAdapterForModel = resolveAdapter(adapterName) as {
           model?: unknown;
           getModel?: () => unknown;
@@ -795,6 +821,70 @@ export function registerPlatformRoutes(
         const appId = auth.appId ?? auth.userId;
 
         try {
+          if (admission.resource === 'llm') {
+            await quotaEngine.enforceMatchingPerCallLimits({
+              billing,
+              resource: 'llm',
+              metric: 'llm.max_tokens_per_request',
+              value: admission.estimatedUnits,
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+            await quotaEngine.enforceMatchingBurstLimits({
+              billing,
+              resource: 'llm',
+              metric: 'llm.rpm',
+              cost: 1,
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+          } else if (admission.resource === 'embeddings') {
+            const batchSize = Array.isArray(args[0]) ? args[0].length : 1;
+            await quotaEngine.enforceMatchingPerCallLimits({
+              billing,
+              resource: 'embeddings',
+              metric: 'embeddings.max_batch_items',
+              value: BigInt(batchSize),
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+            await quotaEngine.enforceMatchingBurstLimits({
+              billing,
+              resource: 'embeddings',
+              metric: 'embeddings.rpm',
+              cost: 1,
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+          } else if (admission.resource === 'vectorStore') {
+            const batchSize = Array.isArray(args[0]) ? args[0].length : 1;
+            await quotaEngine.enforceMatchingPerCallLimits({
+              billing,
+              resource: 'vectorStore',
+              metric: 'vectorStore.max_upsert_batch',
+              value: BigInt(batchSize),
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+            await quotaEngine.enforceMatchingBurstLimits({
+              billing,
+              resource: 'vectorStore',
+              metric: 'vectorStore.write_ops_per_min',
+              cost: batchSize,
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+          } else if (admission.resource === 'storage') {
+            await quotaEngine.enforceMatchingPerCallLimits({
+              billing,
+              resource: 'storage',
+              metric: 'storage.max_object_bytes',
+              value: admission.estimatedUnits,
+              actorScopeType: isPlatformApp ? 'app' : undefined,
+              nowMs: now(),
+            });
+          }
+
           const specs: AdmitGatewayReservationSpec[] = [
             {
               resource: admission.resource,
@@ -1067,6 +1157,16 @@ export function registerPlatformRoutes(
           now(),
           { headersSent: reply.raw.headersSent, streamedBytes },
         );
+        if (!reply.raw.headersSent && isQuotaExceededError(err)) {
+          const envelope = err instanceof ErrorEnvelopeError ? err.envelope : err;
+          return reply.code(429).send(createUxFailureResult(envelope));
+        }
+        if (!reply.raw.headersSent && err instanceof ErrorEnvelopeError) {
+          const status = isErrorCode(err.envelope.code)
+            ? (getCatalogEntry(err.envelope.code).httpStatus ?? 429)
+            : 429;
+          return reply.code(status).send(createUxFailureResult(err.envelope));
+        }
         if (isPermissionDeniedError(err) && !reply.raw.headersSent) {
           return sendPlatformFailure(reply, 403, createErrorEnvelope('KB_AUTH_FORBIDDEN', {
             details: { permission: `platform.${adapterName}` },

@@ -1147,6 +1147,150 @@ function computeSettledFemtoAmount(params: {
   return 0n;
 }
 
+function computeTotalUsageTokens(
+  usage: Partial<CanonicalUsageRecord>,
+  fallbackTokens: bigint,
+): bigint {
+  const sum =
+    Math.max(0, usage.inputTokens ?? 0) +
+    Math.max(0, usage.cachedReadTokens ?? 0) +
+    Math.max(0, usage.cacheWrite5mTokens ?? 0) +
+    Math.max(0, usage.cacheWrite1hTokens ?? 0) +
+    Math.max(0, usage.outputTokens ?? 0) +
+    Math.max(0, usage.reasoningOutputTokens ?? 0);
+  return sum > 0 ? BigInt(sum) : fallbackTokens;
+}
+
+interface LlmActiveReservation {
+  readonly metric: 'llm.tokens' | 'ai.cost_nano_usd';
+  readonly reservationId: string;
+  readonly holdFemto: bigint;
+  readonly fallbackFemtoPerToken?: bigint;
+  ownerEpoch: number;
+  attemptEpoch: number;
+  dispatched: boolean;
+}
+
+async function admitLlmDualReservations(params: {
+  engine: QuotaGovernanceEngine;
+  billing: BillingContext;
+  tokenCeiling: bigint;
+  costHoldFemto: bigint;
+  pricingRevision: string;
+  model: string;
+  provider: string;
+  isPriced: boolean;
+  fallbackHoldTokens: bigint;
+  nowMs: number;
+}): Promise<LlmActiveReservation[]> {
+  const active: LlmActiveReservation[] = [];
+  const tokAdmission = await params.engine.admitAndReserve({
+    billing: params.billing,
+    resource: 'llm',
+    metric: 'llm.tokens',
+    requestedHoldFemto: params.tokenCeiling,
+    pricingRevision: params.pricingRevision,
+    model: params.model,
+    provider: params.provider,
+    nowMs: params.nowMs,
+  });
+  if (tokAdmission.reservation) {
+    active.push({
+      metric: 'llm.tokens',
+      reservationId: tokAdmission.reservation.reservationId,
+      holdFemto: BigInt(tokAdmission.reservation.requestedHoldFemto),
+      ownerEpoch: tokAdmission.reservation.ownerEpoch,
+      attemptEpoch: tokAdmission.reservation.activeAttemptEpoch,
+      dispatched: false,
+    });
+  }
+
+  let costAdmission: Awaited<ReturnType<QuotaGovernanceEngine['admitAndReserve']>>;
+  try {
+    costAdmission = await params.engine.admitAndReserve({
+      billing: params.billing,
+      resource: 'llm',
+      metric: 'ai.cost_nano_usd',
+      requestedHoldFemto: params.costHoldFemto,
+      pricingRevision: params.pricingRevision,
+      model: params.model,
+      provider: params.provider,
+      isPriced: params.isPriced,
+      ...(params.isPriced ? {} : { fallbackHoldTokens: params.fallbackHoldTokens }),
+      nowMs: params.nowMs,
+    });
+  } catch (costErr) {
+    if (tokAdmission.reservation) {
+      await params.engine
+        .releaseZeroLiability(
+          tokAdmission.reservation.reservationId,
+          tokAdmission.reservation.activeAttemptEpoch,
+          costErr instanceof Error ? costErr.message : 'cost_admission_rejected',
+          params.nowMs,
+        )
+        .catch(() => {});
+    }
+    throw costErr;
+  }
+
+  if (costAdmission.reservation) {
+    active.push({
+      metric: 'ai.cost_nano_usd',
+      reservationId: costAdmission.reservation.reservationId,
+      holdFemto: BigInt(costAdmission.reservation.requestedHoldFemto),
+      ...(costAdmission.fallbackFemtoPerToken !== undefined
+        ? { fallbackFemtoPerToken: costAdmission.fallbackFemtoPerToken }
+        : {}),
+      ownerEpoch: costAdmission.reservation.ownerEpoch,
+      attemptEpoch: costAdmission.reservation.activeAttemptEpoch,
+      dispatched: false,
+    });
+  }
+
+  return active;
+}
+
+async function authorizeLlmReservationsDispatch(params: {
+  engine: QuotaGovernanceEngine;
+  reservations: LlmActiveReservation[];
+  isRetry: boolean;
+  verifyActiveCredential?: () => CredentialCheckResult | Promise<CredentialCheckResult>;
+  nowMs: number;
+}): Promise<void> {
+  for (const r of params.reservations) {
+    const res = await params.engine.authorizeDispatchAttempt({
+      reservationId: r.reservationId,
+      expectedOwnerEpoch: r.ownerEpoch,
+      expectedAttemptEpoch: r.attemptEpoch,
+      isRetry: params.isRetry,
+      ...(params.verifyActiveCredential ? { verifyActiveCredential: params.verifyActiveCredential } : {}),
+      nowMs: params.nowMs,
+    });
+    r.dispatched = true;
+    r.ownerEpoch = res.ownerEpoch;
+    r.attemptEpoch = res.activeAttemptEpoch;
+  }
+}
+
+async function finalizeFailedLlmReservations(params: {
+  engine: QuotaGovernanceEngine;
+  reservations: readonly LlmActiveReservation[];
+  reason: string;
+  nowMs: number;
+}): Promise<void> {
+  for (const r of params.reservations) {
+    if (!r.dispatched) {
+      await params.engine
+        .releaseZeroLiability(r.reservationId, r.attemptEpoch, params.reason, params.nowMs)
+        .catch(() => {});
+    } else {
+      await params.engine
+        .markPendingReconciliation(r.reservationId, r.attemptEpoch, params.reason, params.nowMs)
+        .catch(() => {});
+    }
+  }
+}
+
 async function safeSettleReservation(params: {
   engine: QuotaGovernanceEngine;
   logger?: QuotaLLMOptions['logger'];
@@ -1294,12 +1438,19 @@ export function wrapLlmWithQuota(
         rates: effectiveRates ?? ZERO_RATES,
         mode,
       });
-      const fallbackHoldTokens = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
+      const tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
 
       if (billing.fundingClass === 'platform_system') {
         return analyticsWrapped.complete(prompt, opts);
       }
 
+      await engine.enforceMatchingPerCallLimits({
+        billing,
+        resource: 'llm',
+        metric: 'llm.max_tokens_per_request',
+        value: tokenCeiling,
+        nowMs: now(),
+      });
       await engine.enforceMatchingBurstLimits({
         billing,
         resource: 'llm',
@@ -1308,45 +1459,38 @@ export function wrapLlmWithQuota(
         nowMs: now(),
       });
 
-      const admission = await engine.admitAndReserve({
+      const activeReservations = await admitLlmDualReservations({
+        engine,
         billing,
-        resource: 'llm',
-        metric: 'ai.cost_nano_usd',
-        requestedHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
+        tokenCeiling,
+        costHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
         pricingRevision: resolvedPricing.pricingRevision,
         model,
         provider,
         isPriced: resolvedPricing.isPriced,
-        ...(resolvedPricing.isPriced ? {} : { fallbackHoldTokens }),
+        fallbackHoldTokens: tokenCeiling,
         nowMs: now(),
       });
-      const reservation = admission.reservation;
-      if (!reservation) {
+      if (activeReservations.length === 0) {
         return analyticsWrapped.complete(prompt, opts);
       }
-      const holdFemto = BigInt(reservation.requestedHoldFemto);
-      const fallbackFemtoPerToken = admission.fallbackFemtoPerToken;
+      const costRes = activeReservations.find((r) => r.metric === 'ai.cost_nano_usd');
+      const holdFemto = costRes?.holdFemto ?? 0n;
+      const fallbackFemtoPerToken = costRes?.fallbackFemtoPerToken;
 
-      let dispatched = false;
       let lastAuthorizedAttempt = 0;
-      let ownerEpoch = reservation.ownerEpoch;
-      let attemptEpoch = reservation.activeAttemptEpoch;
       const beforeUpstreamAttempt: BeforeUpstreamAttempt = async (attempt: number) => {
         if (attempt <= lastAuthorizedAttempt) {
           return;
         }
-        const res = await engine.authorizeDispatchAttempt({
-          reservationId: reservation.reservationId,
-          expectedOwnerEpoch: ownerEpoch,
-          expectedAttemptEpoch: attemptEpoch,
+        await authorizeLlmReservationsDispatch({
+          engine,
+          reservations: activeReservations,
           isRetry: attempt > 1,
-          ...(verifyActiveCredential ? { verifyActiveCredential } : {}),
+          verifyActiveCredential,
           nowMs: now(),
         });
-        dispatched = true;
         lastAuthorizedAttempt = attempt;
-        ownerEpoch = res.ownerEpoch;
-        attemptEpoch = res.activeAttemptEpoch;
       };
 
       const callOptions: LLMOptions & {
@@ -1368,21 +1512,12 @@ export function wrapLlmWithQuota(
         };
         response = brokerWait ? await brokerWait(runCall) : await runCall();
       } catch (err) {
-        if (!dispatched) {
-          await engine.releaseZeroLiability(
-            reservation.reservationId,
-            attemptEpoch,
-            err instanceof Error ? err.message : 'pre_dispatch_error',
-            now(),
-          );
-        } else {
-          await engine.markPendingReconciliation(
-            reservation.reservationId,
-            attemptEpoch,
-            err instanceof Error ? err.message : 'post_dispatch_error',
-            now(),
-          );
-        }
+        await finalizeFailedLlmReservations({
+          engine,
+          reservations: activeReservations,
+          reason: err instanceof Error ? err.message : 'llm_call_error',
+          nowMs: now(),
+        });
         throw err;
       }
 
@@ -1400,23 +1535,26 @@ export function wrapLlmWithQuota(
         fallbackFemtoPerToken,
         computeSettledFemto,
       });
+      const settledTokens = computeTotalUsageTokens(canonicalUsage, tokenCeiling);
       const usageStatus =
         !effectiveRates && fallbackFemtoPerToken !== undefined
           ? 'finalized_conservative_ceiling'
           : canonicalUsage.usageStatus;
 
-      await safeSettleReservation({
-        engine,
-        logger,
-        reservationId: reservation.reservationId,
-        ownerEpoch,
-        attemptEpoch,
-        settledFemto,
-        usageStatus,
-        usage: canonicalUsage,
-        model,
-        nowMs: now(),
-      });
+      for (const r of activeReservations) {
+        await safeSettleReservation({
+          engine,
+          logger,
+          reservationId: r.reservationId,
+          ownerEpoch: r.ownerEpoch,
+          attemptEpoch: r.attemptEpoch,
+          settledFemto: r.metric === 'ai.cost_nano_usd' ? settledFemto : settledTokens,
+          usageStatus: r.metric === 'ai.cost_nano_usd' ? usageStatus : canonicalUsage.usageStatus,
+          usage: canonicalUsage,
+          model,
+          nowMs: now(),
+        });
+      }
 
       return {
         ...response,
@@ -1455,13 +1593,20 @@ export function wrapLlmWithQuota(
         rates: effectiveRates ?? ZERO_RATES,
         mode,
       });
-      const fallbackHoldTokens = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
+      const tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
 
       if (billing.fundingClass === 'platform_system') {
         yield* analyticsWrapped.stream(prompt, opts);
         return;
       }
 
+      await engine.enforceMatchingPerCallLimits({
+        billing,
+        resource: 'llm',
+        metric: 'llm.max_tokens_per_request',
+        value: tokenCeiling,
+        nowMs: now(),
+      });
       await engine.enforceMatchingBurstLimits({
         billing,
         resource: 'llm',
@@ -1470,46 +1615,41 @@ export function wrapLlmWithQuota(
         nowMs: now(),
       });
 
-      const admission = await engine.admitAndReserve({
+      const activeReservations = await admitLlmDualReservations({
+        engine,
         billing,
-        resource: 'llm',
-        metric: 'ai.cost_nano_usd',
-        requestedHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
+        tokenCeiling,
+        costHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
         pricingRevision: resolvedPricing.pricingRevision,
         model,
         provider,
         isPriced: resolvedPricing.isPriced,
-        ...(resolvedPricing.isPriced ? {} : { fallbackHoldTokens }),
+        fallbackHoldTokens: tokenCeiling,
         nowMs: now(),
       });
-      const reservation = admission.reservation;
-      if (!reservation) {
+      if (activeReservations.length === 0) {
         yield* analyticsWrapped.stream(prompt, opts);
         return;
       }
-      const holdFemto = BigInt(reservation.requestedHoldFemto);
-      const fallbackFemtoPerToken = admission.fallbackFemtoPerToken;
+      const costRes = activeReservations.find((r) => r.metric === 'ai.cost_nano_usd');
+      const holdFemto = costRes?.holdFemto ?? 0n;
+      const fallbackFemtoPerToken = costRes?.fallbackFemtoPerToken;
 
       let dispatched = false;
       let lastAuthorizedAttempt = 0;
-      let ownerEpoch = reservation.ownerEpoch;
-      let attemptEpoch = reservation.activeAttemptEpoch;
       const beforeUpstreamAttempt: BeforeUpstreamAttempt = async (attempt: number) => {
         if (attempt <= lastAuthorizedAttempt) {
           return;
         }
-        const res = await engine.authorizeDispatchAttempt({
-          reservationId: reservation.reservationId,
-          expectedOwnerEpoch: ownerEpoch,
-          expectedAttemptEpoch: attemptEpoch,
+        await authorizeLlmReservationsDispatch({
+          engine,
+          reservations: activeReservations,
           isRetry: attempt > 1,
-          ...(verifyActiveCredential ? { verifyActiveCredential } : {}),
+          verifyActiveCredential,
           nowMs: now(),
         });
         dispatched = true;
         lastAuthorizedAttempt = attempt;
-        ownerEpoch = res.ownerEpoch;
-        attemptEpoch = res.activeAttemptEpoch;
       };
 
       let capturedUsage: StreamUsagePayload | undefined;
@@ -1633,21 +1773,12 @@ export function wrapLlmWithQuota(
         }
       } catch (err) {
         streamFailed = true;
-        if (!dispatched) {
-          await engine.releaseZeroLiability(
-            reservation.reservationId,
-            attemptEpoch,
-            err instanceof Error ? err.message : 'pre_dispatch_error',
-            now(),
-          );
-        } else {
-          await engine.markPendingReconciliation(
-            reservation.reservationId,
-            attemptEpoch,
-            err instanceof Error ? err.message : 'stream_error',
-            now(),
-          );
-        }
+        await finalizeFailedLlmReservations({
+          engine,
+          reservations: activeReservations,
+          reason: err instanceof Error ? err.message : 'stream_error',
+          nowMs: now(),
+        });
         throw err;
       } finally {
         if (!streamFailed && dispatched) {
@@ -1667,44 +1798,49 @@ export function wrapLlmWithQuota(
               fallbackFemtoPerToken,
               computeSettledFemto,
             });
+            const settledTokens = computeTotalUsageTokens(canonicalUsage, tokenCeiling);
             const usageStatus =
               !effectiveRates && fallbackFemtoPerToken !== undefined
                 ? 'finalized_conservative_ceiling'
                 : canonicalUsage.usageStatus;
-            await safeSettleReservation({
-              engine,
-              logger,
-              reservationId: reservation.reservationId,
-              ownerEpoch,
-              attemptEpoch,
-              settledFemto,
-              usageStatus,
-              usage: canonicalUsage,
-              model,
-              nowMs: now(),
-            });
+            for (const r of activeReservations) {
+              await safeSettleReservation({
+                engine,
+                logger,
+                reservationId: r.reservationId,
+                ownerEpoch: r.ownerEpoch,
+                attemptEpoch: r.attemptEpoch,
+                settledFemto: r.metric === 'ai.cost_nano_usd' ? settledFemto : settledTokens,
+                usageStatus: r.metric === 'ai.cost_nano_usd' ? usageStatus : canonicalUsage.usageStatus,
+                usage: canonicalUsage,
+                model,
+                nowMs: now(),
+              });
+            }
           } else {
             const effectiveCeiling = holdFemto > 0n ? holdFemto : ceiling.totalCeilingFemto;
             const settledFemto = computeSettledFemto
               ? computeSettledFemto(undefined, { provider, model }, effectiveCeiling)
               : effectiveCeiling;
-            await safeSettleReservation({
-              engine,
-              logger,
-              reservationId: reservation.reservationId,
-              ownerEpoch,
-              attemptEpoch,
-              settledFemto,
-              usageStatus: 'finalized_conservative_ceiling',
-              usage: {
-                provider,
+            for (const r of activeReservations) {
+              await safeSettleReservation({
+                engine,
+                logger,
+                reservationId: r.reservationId,
+                ownerEpoch: r.ownerEpoch,
+                attemptEpoch: r.attemptEpoch,
+                settledFemto: r.metric === 'ai.cost_nano_usd' ? settledFemto : r.holdFemto,
+                usageStatus: 'finalized_conservative_ceiling',
+                usage: {
+                  provider,
+                  model,
+                  pricingRevision: resolvedPricing.pricingRevision,
+                  pricingSource: resolvedPricing.isPriced ? 'config' : 'unknown',
+                },
                 model,
-                pricingRevision: resolvedPricing.pricingRevision,
-                pricingSource: resolvedPricing.isPriced ? 'config' : 'unknown',
-              },
-              model,
-              nowMs: now(),
-            });
+                nowMs: now(),
+              });
+            }
           }
         }
       }
@@ -1749,12 +1885,19 @@ export function wrapLlmWithQuota(
               rates: effectiveRates ?? ZERO_RATES,
               mode,
             });
-            const fallbackHoldTokens = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
+            const tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
 
             if (billing.fundingClass === 'platform_system') {
               return analyticsWrapped.chatWithTools!(messages, opts);
             }
 
+            await engine.enforceMatchingPerCallLimits({
+              billing,
+              resource: 'llm',
+              metric: 'llm.max_tokens_per_request',
+              value: tokenCeiling,
+              nowMs: now(),
+            });
             await engine.enforceMatchingBurstLimits({
               billing,
               resource: 'llm',
@@ -1763,45 +1906,38 @@ export function wrapLlmWithQuota(
               nowMs: now(),
             });
 
-            const admission = await engine.admitAndReserve({
+            const activeReservations = await admitLlmDualReservations({
+              engine,
               billing,
-              resource: 'llm',
-              metric: 'ai.cost_nano_usd',
-              requestedHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
+              tokenCeiling,
+              costHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
               pricingRevision: resolvedPricing.pricingRevision,
               model,
               provider,
               isPriced: resolvedPricing.isPriced,
-              ...(resolvedPricing.isPriced ? {} : { fallbackHoldTokens }),
+              fallbackHoldTokens: tokenCeiling,
               nowMs: now(),
             });
-            const reservation = admission.reservation;
-            if (!reservation) {
+            if (activeReservations.length === 0) {
               return analyticsWrapped.chatWithTools!(messages, opts);
             }
-            const holdFemto = BigInt(reservation.requestedHoldFemto);
-            const fallbackFemtoPerToken = admission.fallbackFemtoPerToken;
+            const costRes = activeReservations.find((r) => r.metric === 'ai.cost_nano_usd');
+            const holdFemto = costRes?.holdFemto ?? 0n;
+            const fallbackFemtoPerToken = costRes?.fallbackFemtoPerToken;
 
-            let dispatched = false;
             let lastAuthorizedAttempt = 0;
-            let ownerEpoch = reservation.ownerEpoch;
-            let attemptEpoch = reservation.activeAttemptEpoch;
             const beforeUpstreamAttempt: BeforeUpstreamAttempt = async (attempt: number) => {
               if (attempt <= lastAuthorizedAttempt) {
                 return;
               }
-              const res = await engine.authorizeDispatchAttempt({
-                reservationId: reservation.reservationId,
-                expectedOwnerEpoch: ownerEpoch,
-                expectedAttemptEpoch: attemptEpoch,
+              await authorizeLlmReservationsDispatch({
+                engine,
+                reservations: activeReservations,
                 isRetry: attempt > 1,
-                ...(verifyActiveCredential ? { verifyActiveCredential } : {}),
+                verifyActiveCredential,
                 nowMs: now(),
               });
-              dispatched = true;
               lastAuthorizedAttempt = attempt;
-              ownerEpoch = res.ownerEpoch;
-              attemptEpoch = res.activeAttemptEpoch;
             };
 
             const callOptions: LLMToolCallOptions & {
@@ -1823,21 +1959,12 @@ export function wrapLlmWithQuota(
               };
               response = brokerWait ? await brokerWait(runCall) : await runCall();
             } catch (err) {
-              if (!dispatched) {
-                await engine.releaseZeroLiability(
-                  reservation.reservationId,
-                  attemptEpoch,
-                  err instanceof Error ? err.message : 'pre_dispatch_error',
-                  now(),
-                );
-              } else {
-                await engine.markPendingReconciliation(
-                  reservation.reservationId,
-                  attemptEpoch,
-                  err instanceof Error ? err.message : 'post_dispatch_error',
-                  now(),
-                );
-              }
+              await finalizeFailedLlmReservations({
+                engine,
+                reservations: activeReservations,
+                reason: err instanceof Error ? err.message : 'llm_tool_call_error',
+                nowMs: now(),
+              });
               throw err;
             }
 
@@ -1855,23 +1982,26 @@ export function wrapLlmWithQuota(
               fallbackFemtoPerToken,
               computeSettledFemto,
             });
+            const settledTokens = computeTotalUsageTokens(canonicalUsage, tokenCeiling);
             const usageStatus =
               !effectiveRates && fallbackFemtoPerToken !== undefined
                 ? 'finalized_conservative_ceiling'
                 : canonicalUsage.usageStatus;
 
-            await safeSettleReservation({
-              engine,
-              logger,
-              reservationId: reservation.reservationId,
-              ownerEpoch,
-              attemptEpoch,
-              settledFemto,
-              usageStatus,
-              usage: canonicalUsage,
-              model,
-              nowMs: now(),
-            });
+            for (const r of activeReservations) {
+              await safeSettleReservation({
+                engine,
+                logger,
+                reservationId: r.reservationId,
+                ownerEpoch: r.ownerEpoch,
+                attemptEpoch: r.attemptEpoch,
+                settledFemto: r.metric === 'ai.cost_nano_usd' ? settledFemto : settledTokens,
+                usageStatus: r.metric === 'ai.cost_nano_usd' ? usageStatus : canonicalUsage.usageStatus,
+                usage: canonicalUsage,
+                model,
+                nowMs: now(),
+              });
+            }
 
             return {
               ...response,

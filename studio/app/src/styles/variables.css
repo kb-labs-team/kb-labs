@@ -70,10 +70,12 @@
   --z-sticky: 200;
   --z-header: 300;
   --z-sidebar: 400;
-  --z-overlay: 500;       /* Modal backdrop */
-  --z-modal: 600;         /* Modal, drawer */
-  --z-popover: 700;       /* Tooltip, popover, select dropdown */
-  --z-toast: 800;         /* Notifications */
+  --z-overlay: 500;       /* Shell / tablet sidebar overlay */
+  --z-drawer: 560;        /* UIDrawer panel & backdrop */
+  --z-modal: 620;         /* UIModal dialog & backdrop (above drawer) */
+  --z-confirm: 660;       /* UIConfirmModal (above drawer & modal) */
+  --z-popover: 720;       /* Select, dropdown, popover, popconfirm, tooltip, picker */
+  --z-toast: 800;         /* Notifications & messages */
   --z-top: 900;           /* Command palette, spotlight */
 
   /* Safe-area insets & responsive shell chrome */

@@ -209,8 +209,10 @@ describe('Wave 2B quota binding and BillingContext propagation', () => {
       'utf8',
     );
     const expectedHold = (BigInt(postRedactionBytes + 64 * 2) + 10n) * 1_000n;
-    expect(admitSpy).toHaveBeenCalledTimes(1);
-    expect(admitSpy.mock.calls[0]![0].requestedHoldFemto).toBe(expectedHold);
+    expect(admitSpy).toHaveBeenCalledTimes(2);
+    expect(admitSpy.mock.calls[0]![0].metric).toBe('llm.tokens');
+    expect(admitSpy.mock.calls[1]![0].metric).toBe('ai.cost_nano_usd');
+    expect(admitSpy.mock.calls[1]![0].requestedHoldFemto).toBe(expectedHold);
 
     const chunks: string[] = [];
     for await (const chunk of wrapped.stream(`Contact ${email}`, { model: 'gpt-4o-mini' })) {
@@ -296,7 +298,7 @@ describe('Wave 2B quota binding and BillingContext propagation', () => {
     expect(resolved.model).toBe('gpt-4o-mini');
 
     await resolved.adapter.complete('hello');
-    expect(order).toEqual(['tx1', 'brokerWait', 'tx_dispatch', 'io', 'tx2']);
+    expect(order).toEqual(['tx1', 'tx1', 'brokerWait', 'tx_dispatch', 'io', 'tx2']);
   });
 
   it('enforces notifier permissions and notifier.deliveries quota (platform_system bypasses)', async () => {

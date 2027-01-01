@@ -4108,6 +4108,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       },
       {
+        "name": "zIndex",
+        "type": "number | undefined",
+        "required": false,
+        "description": "Optional z-index override (defaults to UI_OVERLAY_Z_INDEX.confirmModal = 660, above UIDrawer and UIModal)",
+        "kind": "number",
+        "options": []
+      },
+      {
         "name": "onConfirm",
         "type": "() => void | Promise<void>",
         "required": true,
@@ -4351,6 +4359,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "required": false,
         "description": "Destroy modal content when closed",
         "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "zIndex",
+        "type": "number | undefined",
+        "required": false,
+        "description": "Optional z-index override (defaults to UI_OVERLAY_Z_INDEX.modal = 620, above UIDrawer)",
+        "kind": "number",
         "options": []
       },
       {

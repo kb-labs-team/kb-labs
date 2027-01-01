@@ -51,7 +51,11 @@ function getDefaultQuotaEngine(now?: () => number): QuotaGovernanceEngine | unde
     kvStore?: IKVStore;
     logger?: typeof platform.logger;
   };
-  if (!view.documentDatabase) {
+  if (
+    !view.documentDatabase ||
+    typeof view.documentDatabase.transaction !== 'function' ||
+    view.documentDatabase.constructor?.name?.includes('NoOp')
+  ) {
     return undefined;
   }
   return new QuotaGovernanceEngine({
@@ -261,11 +265,27 @@ export async function runGovernedLlmComplete(
   };
 
   try {
+    const tokenCeiling = BigInt(inputTokenBound + maxOutputTokens);
+    await engine.enforceMatchingPerCallLimits({
+      billing,
+      resource: 'llm',
+      metric: 'llm.max_tokens_per_request',
+      value: tokenCeiling,
+      nowMs: now(),
+    });
+    await engine.enforceMatchingBurstLimits({
+      billing,
+      resource: 'llm',
+      metric: 'llm.rpm',
+      cost: 1,
+      nowMs: now(),
+    });
+
     const tokRes = await engine.admitAndReserve({
       billing,
       resource: 'llm',
       metric: 'llm.tokens',
-      requestedHoldFemto: BigInt(inputTokenBound + maxOutputTokens),
+      requestedHoldFemto: tokenCeiling,
       pricingRevision: 'rest-v1',
       model,
       nowMs: now(),

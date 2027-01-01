@@ -56,7 +56,7 @@ export function createGatewayQuotaEngine(
     logger?: ILogger;
   };
   const docs = options.docs ?? platformView.documentDatabase;
-  if (!docs) {
+  if (!docs || typeof docs.transaction !== 'function' || docs.constructor?.name?.includes('NoOp')) {
     return undefined;
   }
   const kv = options.kv ?? platformView.kvStore;

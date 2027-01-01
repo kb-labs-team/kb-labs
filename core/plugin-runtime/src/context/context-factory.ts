@@ -329,6 +329,7 @@ export function createPluginContextV3<TConfig = unknown>(
     runWriteBytes: options.fsLimits?.runWriteBytes,
     quotaExecutionHandle,
     billing,
+    quotaEngine,
   });
 
   // 5. Apply adapter middlewares + permission governance to platform services.

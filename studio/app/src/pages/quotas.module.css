@@ -7,50 +7,18 @@
   min-width: 0;
 }
 
+.rootWithTabs {
+  margin-top: 20px;
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }
 
-.toolbar {
+.headerActions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  min-width: 0;
-}
-
-.scopeDesktop {
-  display: block;
-}
-
-.scopeMobile {
-  display: none;
-}
-
-.utilityBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  min-height: 28px;
-  margin-top: -10px;
-  padding: 0;
-}
-
-.toolbarMeta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
-.presetRow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px 6px;
+  gap: 8px;
 }
 
 .revisionText {
@@ -58,6 +26,7 @@
   line-height: 18px;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* L1 Inset hairline grouped surface */
@@ -541,6 +510,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  flex-shrink: 0;
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -625,48 +595,9 @@
     grid-template-columns: 1fr;
   }
 
-  .scopeDesktop {
-    display: none;
-  }
-
-  .scopeMobile {
-    display: flex;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
+  .headerActions {
     width: 100%;
-    gap: 4px;
-    padding: 4px;
-    border-radius: 10px;
-    border: 1px solid var(--border-primary);
-    background: var(--bg-tertiary);
-  }
-
-  .scopeMobile::-webkit-scrollbar {
-    display: none;
-  }
-
-  .scopeMobileBtn {
-    flex: 0 0 auto;
-    white-space: nowrap;
-    min-height: 38px;
-    padding: 6px 12px;
-    border: 1px solid transparent;
-    border-radius: 7px;
-    background: transparent;
-    color: var(--text-secondary);
-    font-size: 13px;
-    font-weight: 500;
-    line-height: 1.2;
-    text-align: center;
-    cursor: pointer;
-  }
-
-  .scopeMobileBtnActive {
-    background: var(--bg-secondary);
-    color: var(--text-primary);
-    border-color: var(--border-primary);
+    flex-wrap: wrap;
   }
 
   .policyRow {
@@ -684,57 +615,10 @@
     text-align: left;
   }
 
-  .presetRow {
-    display: flex;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    align-items: center;
-    width: 100%;
-    gap: 8px;
-    padding-bottom: 2px;
-  }
-
-  .presetRow::-webkit-scrollbar {
-    display: none;
-  }
-
-  .presetRow > span {
-    flex: 0 0 auto;
-    white-space: nowrap;
-  }
-
-  .presetRow button {
-    flex: 0 0 auto;
-    min-height: 36px;
-    height: auto;
-    padding: 6px 8px;
-    font-size: 13px;
-    white-space: nowrap;
-    line-height: 1.25;
-  }
-
   .groupHeader {
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
-  }
-
-  .toolbarMeta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    width: 100%;
-    gap: 8px;
-  }
-
-  .toolbarMeta .revisionText {
-    width: 100%;
-  }
-
-  .toolbarMeta button {
-    min-height: 40px;
   }
 
   .calmActions button,

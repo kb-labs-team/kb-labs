@@ -2,7 +2,7 @@
  * Runtime shims for sandboxed plugin execution
  */
 
-import type { BillingContext } from '@kb-labs/core-platform';
+import type { BillingContext, QuotaGovernanceEngine } from '@kb-labs/core-platform';
 import type { RuntimeAPI, PermissionSpec } from '@kb-labs/plugin-contracts';
 import type { QuotaExecutionHandle } from '../platform/quota-binding.js';
 import { createFSShim } from './fs-shim.js';
@@ -24,6 +24,7 @@ export interface CreateRuntimeAPIOptions {
   runWriteBytes?: bigint;
   quotaExecutionHandle?: QuotaExecutionHandle;
   billing?: BillingContext;
+  quotaEngine?: QuotaGovernanceEngine;
 }
 
 /**
@@ -41,6 +42,7 @@ export function createRuntimeAPI(options: CreateRuntimeAPIOptions): RuntimeAPI {
     runWriteBytes,
     quotaExecutionHandle,
     billing,
+    quotaEngine,
   } = options;
 
   return {
@@ -54,6 +56,7 @@ export function createRuntimeAPI(options: CreateRuntimeAPIOptions): RuntimeAPI {
       runWriteBytes,
       quotaExecutionHandle,
       billing,
+      quotaEngine,
     }),
     fetch: createFetchShim({ permissions, pluginId }),
     env: createEnvShim({ permissions, environment }),

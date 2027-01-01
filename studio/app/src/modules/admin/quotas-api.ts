@@ -191,6 +191,7 @@ export interface AdminQuotasResponseDto {
   };
   effectiveBottleneck: QuotaEffectiveBottleneckDto | null;
   canManageInstallation: boolean;
+  multiTenant?: boolean;
   entityLabels?: Record<string, string>;
 }
 
@@ -628,7 +629,11 @@ export function extractQuotaErrorMessage(err: unknown, fallback: string): string
       return body.message;
     }
     if (err instanceof Error && err.message.trim()) {
-      return err.message;
+      const msg = err.message.trim();
+      if (/^(failed to fetch|load failed|networkerror\b|fetch failed|http 5\d\d$)/i.test(msg)) {
+        return fallback;
+      }
+      return msg;
     }
   }
   return fallback;

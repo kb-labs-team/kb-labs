@@ -605,6 +605,7 @@ export class QuotaGovernanceEngine {
             { path: ['installationId', 'tenantId', 'projectId', 'resource', 'metric'] },
           ],
         });
+        await this.docs.ensureCollection(PLATFORM_AUDIT_COLLECTION);
       })();
       this.initialized = pending;
       void pending.catch(() => {
@@ -807,6 +808,97 @@ export class QuotaGovernanceEngine {
     };
 
     for (const coord of chain) {
+      if (coord.scopeType === 'user' || coord.scopeType === 'app' || coord.scopeType === 'automation') {
+        if (!isOrgWide) {
+          const direct = byScopeKey.get(coord.scopeKey);
+          if (direct) {
+            push(
+              direct,
+              direct.scopeType,
+              direct.scopeId,
+              direct.scopeKey,
+              direct.projectId,
+            );
+          } else if (coord.scopeType === 'user') {
+            const defaultKey = buildScopeKey({
+              installationId: billing.installationId,
+              tenantId: billing.tenantId,
+              projectId: billing.projectId,
+              scopeType: 'user_default',
+              scopeId: '_default',
+            });
+            push(
+              byScopeKey.get(defaultKey),
+              'user',
+              coord.scopeId,
+              coord.scopeKey,
+              coord.projectId,
+            );
+          }
+
+          const orgActorNorm = normalizeScopeCoordinate({
+            installationId: billing.installationId,
+            tenantId: billing.tenantId,
+            projectId: '_org',
+            scopeType: coord.scopeType,
+            scopeId: coord.scopeId,
+          });
+          const orgActorKey = buildScopeKey(orgActorNorm);
+          const directOrgActor = byScopeKey.get(orgActorKey);
+          if (directOrgActor) {
+            push(
+              directOrgActor,
+              directOrgActor.scopeType,
+              directOrgActor.scopeId,
+              directOrgActor.scopeKey,
+              directOrgActor.projectId,
+            );
+          } else if (coord.scopeType === 'user') {
+            const orgUserDefaultKey = buildScopeKey({
+              installationId: billing.installationId,
+              tenantId: billing.tenantId,
+              projectId: '_org',
+              scopeType: 'user_default',
+              scopeId: '_default',
+            });
+            push(
+              byScopeKey.get(orgUserDefaultKey),
+              'user',
+              orgActorNorm.scopeId,
+              orgActorKey,
+              '_org',
+            );
+          }
+        } else {
+          const direct = byScopeKey.get(coord.scopeKey);
+          if (direct) {
+            push(
+              direct,
+              direct.scopeType,
+              direct.scopeId,
+              direct.scopeKey,
+              direct.projectId,
+            );
+          } else if (coord.scopeType === 'user') {
+            const orgUserDefaultKey = buildScopeKey({
+              installationId: billing.installationId,
+              tenantId: billing.tenantId,
+              projectId: '_org',
+              scopeType: 'user_default',
+              scopeId: '_default',
+            });
+            push(
+              byScopeKey.get(orgUserDefaultKey),
+              'user',
+              coord.scopeId,
+              coord.scopeKey,
+              '_org',
+            );
+          }
+        }
+        continue;
+      }
+
       const direct = byScopeKey.get(coord.scopeKey);
       if (direct) {
         push(
@@ -818,7 +910,7 @@ export class QuotaGovernanceEngine {
         );
         continue;
       }
-      // Fallback to default policies, keyed on the concrete project/user coordinate.
+      // Fallback to default policies, keyed on the concrete project coordinate.
       if (coord.scopeType === 'project' && !isOrgWide) {
         const defaultKey = buildScopeKey({
           installationId: billing.installationId,
@@ -830,21 +922,6 @@ export class QuotaGovernanceEngine {
         push(
           byScopeKey.get(defaultKey),
           'project',
-          coord.scopeId,
-          coord.scopeKey,
-          coord.projectId,
-        );
-      } else if (coord.scopeType === 'user' && !isOrgWide) {
-        const defaultKey = buildScopeKey({
-          installationId: billing.installationId,
-          tenantId: billing.tenantId,
-          projectId: billing.projectId,
-          scopeType: 'user_default',
-          scopeId: '_default',
-        });
-        push(
-          byScopeKey.get(defaultKey),
-          'user',
           coord.scopeId,
           coord.scopeKey,
           coord.projectId,
@@ -920,7 +997,7 @@ export class QuotaGovernanceEngine {
       if (existing) {
         const shouldClearBoost =
           existing.boost !== undefined &&
-          (existing.window !== input.window || input.limitCanonical === '0');
+          (existing.window !== input.window || existing.limitCanonical !== input.limitCanonical);
         const updated = await tx.updateById<QuotaPolicyRecord>(
           QUOTA_COLLECTIONS.policies,
           existing.id,
@@ -1065,9 +1142,10 @@ export class QuotaGovernanceEngine {
           balance.providerMismatchDebtFemto,
           'providerMismatchDebtFemto',
         );
+        const scale = policy.metric === 'ai.cost_nano_usd' ? FEMTO_PER_NANO : 1n;
         const limitFemto = effectivePolicyLimitFemto(policy, nowMs);
         const committedAndHeldFemto =
-          settledNano * FEMTO_PER_NANO + carryFemto + heldFemto + debtFemto;
+          settledNano * scale + carryFemto + heldFemto + debtFemto;
         const availableFemto =
           limitFemto > committedAndHeldFemto ? limitFemto - committedAndHeldFemto : 0n;
         loadedMatched.push({
@@ -1108,7 +1186,10 @@ export class QuotaGovernanceEngine {
               metric: input.metric,
               window: policy.window,
               effectiveLimit: formatAmountForDetails(limitFemto, input.metric),
-              settled: formatAmountForDetails(settledNano * FEMTO_PER_NANO + carryFemto, input.metric),
+              settled: formatAmountForDetails(
+                settledNano * (policy.metric === 'ai.cost_nano_usd' ? FEMTO_PER_NANO : 1n) + carryFemto,
+                input.metric,
+              ),
               held: formatHeldForDetails(heldFemto, input.metric),
               available: formatAmountForDetails(availableFemto, input.metric),
               resetsAt,
@@ -1209,7 +1290,10 @@ export class QuotaGovernanceEngine {
             metric: input.metric,
             window: policy.window,
             effectiveLimit: formatAmountForDetails(limitFemto, input.metric),
-            settled: formatAmountForDetails(settledNano * FEMTO_PER_NANO + carryFemto, input.metric),
+            settled: formatAmountForDetails(
+              settledNano * (policy.metric === 'ai.cost_nano_usd' ? FEMTO_PER_NANO : 1n) + carryFemto,
+              input.metric,
+            ),
             held: formatHeldForDetails(heldFemto, input.metric),
             available: formatAmountForDetails(availableFemto, input.metric),
             resetsAt,
@@ -1968,10 +2052,20 @@ export class QuotaGovernanceEngine {
           throw new Error(`Balance heldFemto underflow on ${balance.balanceId}`);
         }
 
-        const combinedSettledFemto =
-          prevSettledNano * FEMTO_PER_NANO + prevCarryFemto + baseSettledFemto;
-        const { nano: nextSettledNano, carryFemto: nextCarryFemto } =
-          euclideanDivideFemtoToNano(combinedSettledFemto);
+        let nextSettledNano: bigint;
+        let nextCarryFemto: bigint;
+        let combinedSettledScaled: bigint;
+        if (res.metric === 'ai.cost_nano_usd') {
+          combinedSettledScaled =
+            prevSettledNano * FEMTO_PER_NANO + prevCarryFemto + baseSettledFemto;
+          const divided = euclideanDivideFemtoToNano(combinedSettledScaled);
+          nextSettledNano = divided.nano;
+          nextCarryFemto = divided.carryFemto;
+        } else {
+          nextSettledNano = prevSettledNano + baseSettledFemto;
+          nextCarryFemto = prevCarryFemto;
+          combinedSettledScaled = nextSettledNano + nextCarryFemto;
+        }
         const nextDebtFemto = prevDebtFemto + overageFemto;
 
         const settleEvent = await this.appendLedgerEvent(tx, {
@@ -2023,7 +2117,7 @@ export class QuotaGovernanceEngine {
           },
         });
 
-        const totalCommitted = combinedSettledFemto + nextHeldFemto + nextDebtFemto;
+        const totalCommitted = combinedSettledScaled + nextHeldFemto + nextDebtFemto;
         alertsEnqueued += await this.evaluateThresholdsInTx(
           tx,
           alloc,
@@ -2447,13 +2541,24 @@ export class QuotaGovernanceEngine {
         if (nextDebtFemto < 0n) {
           throw new Error(`providerMismatchDebtFemto underflow on ${balance.balanceId}`);
         }
-        const nextCombinedSettled =
-          prevSettledNano * FEMTO_PER_NANO + prevCarryFemto + settledDeltaFemto;
-        if (nextCombinedSettled < 0n) {
-          throw new Error(`settledFemto underflow on ${balance.balanceId}`);
+        let nextSettledNano: bigint;
+        let nextCarryFemto: bigint;
+        if (receipt.metric === 'ai.cost_nano_usd') {
+          const nextCombinedSettled =
+            prevSettledNano * FEMTO_PER_NANO + prevCarryFemto + settledDeltaFemto;
+          if (nextCombinedSettled < 0n) {
+            throw new Error(`settledFemto underflow on ${balance.balanceId}`);
+          }
+          const divided = euclideanDivideFemtoToNano(nextCombinedSettled);
+          nextSettledNano = divided.nano;
+          nextCarryFemto = divided.carryFemto;
+        } else {
+          nextSettledNano = prevSettledNano + settledDeltaFemto;
+          if (nextSettledNano < 0n) {
+            throw new Error(`settledFemto underflow on ${balance.balanceId}`);
+          }
+          nextCarryFemto = prevCarryFemto;
         }
-        const { nano: nextSettledNano, carryFemto: nextCarryFemto } =
-          euclideanDivideFemtoToNano(nextCombinedSettled);
 
         let latestSeq = balance.monotonicSeq;
         if (overageReversalFemto > 0n) {
@@ -2784,6 +2889,7 @@ export class QuotaGovernanceEngine {
                 unpricedModelPolicy: spec.unpricedModelPolicy,
                 revision: nextRev,
               },
+              ...(match.boost !== undefined ? { $unset: { boost: 1 } } : {}),
             },
           );
           appliedPolicies.push(updated!);
@@ -3178,6 +3284,105 @@ export class QuotaGovernanceEngine {
           retryable: false as const,
           recoveryActions: ['wait_for_reset', 'request_limit_increase'],
           ...(res.volatileKvWarning ? { volatileKvWarning: true } : {}),
+        };
+        throw new ErrorEnvelopeError(
+          createQuotaExceededEnvelope(redactQuotaDetailsForCaller(rawDetails, isOwnScope)),
+        );
+      }
+    }
+  }
+
+  /**
+   * Enforce Class-D per-call limits across the caller's full scope hierarchy
+   * (`installation`, `tenant`, `project`/`project_default`, and
+   * `user`/`user_default`/`app`/`automation`), plus an optional static
+   * operational ceiling (`explicitLimit`).
+   */
+  async enforceMatchingPerCallLimits(input: {
+    billing: BillingContext;
+    resource: QuotaResource;
+    metric: QuotaMetric;
+    value: bigint;
+    explicitLimit?: bigint;
+    nowMs?: number;
+    actorScopeType?: 'user' | 'automation' | 'app';
+    recoveryActions?: string[];
+  }): Promise<void> {
+    if (input.billing.fundingClass === 'platform_system') {
+      return;
+    }
+    const nowMs = input.nowMs ?? this.now();
+    const recoveryActions = input.recoveryActions ?? ['reduce_request_size', 'request_limit_increase'];
+
+    if (input.explicitLimit !== undefined && input.value > input.explicitLimit) {
+      throw new ErrorEnvelopeError(
+        createQuotaExceededEnvelope({
+          scopeType: 'project',
+          scopeId: input.billing.projectId,
+          resource: input.resource,
+          metric: input.metric,
+          window: 'per_call',
+          effectiveLimit: input.explicitLimit.toString(),
+          settled: input.value.toString(),
+          held: '0',
+          available: '0',
+          resetsAt: 'never',
+          parentHealth: 'healthy',
+          retryable: false,
+          recoveryActions,
+        }),
+      );
+    }
+
+    await this.ensureCollections();
+    if (await this.isLocalFastPathHit(input.billing, nowMs)) {
+      return;
+    }
+
+    const active = await this.docs.find<QuotaPolicyRecord>(QUOTA_COLLECTIONS.policies, {
+      installationId: input.billing.installationId,
+      metric: input.metric,
+    });
+    const candidates = active.filter(
+      (p) =>
+        p.archivedAtMs === undefined &&
+        p.window === 'per_call' &&
+        metricMatches(p, input.resource, input.metric),
+    );
+    if (candidates.length === 0) {
+      return;
+    }
+
+    const matched = this.matchPoliciesForChain(
+      candidates,
+      input.billing,
+      input.actorScopeType,
+    );
+    for (const item of matched) {
+      if (item.policy.mode !== 'hard') {
+        continue;
+      }
+      const limit = effectivePolicyLimitFemto(item.policy, nowMs);
+      if (input.value > limit) {
+        const isOwnScope = isOwnQuotaScope(
+          item.effectiveScopeType,
+          item.effectiveScopeId,
+          input.billing.subjectId,
+        );
+        const rawDetails = {
+          scopeType: item.effectiveScopeType,
+          scopeId: item.effectiveScopeId,
+          resource: input.resource,
+          metric: input.metric,
+          window: 'per_call' as const,
+          effectiveLimit: limit.toString(),
+          settled: input.value.toString(),
+          held: '0',
+          available: '0',
+          resetsAt: 'never',
+          parentHealth: 'healthy' as const,
+          retryable: false as const,
+          recoveryActions,
         };
         throw new ErrorEnvelopeError(
           createQuotaExceededEnvelope(redactQuotaDetailsForCaller(rawDetails, isOwnScope)),

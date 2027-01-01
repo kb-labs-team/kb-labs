@@ -12,11 +12,12 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { FSShim, FileStat, DirEntry, MkdirOptions, RmOptions, WriteFileOptions, GlobOptions, PermissionSpec } from '@kb-labs/plugin-contracts';
 import { PermissionError } from '@kb-labs/plugin-contracts';
-import type { BillingContext } from '@kb-labs/core-platform';
+import type { BillingContext, QuotaGovernanceEngine } from '@kb-labs/core-platform';
 import {
   DEFAULT_FS_MAX_SINGLE_WRITE_BYTES,
   DEFAULT_FS_RUN_WRITE_BYTES,
   enforceByteLimit,
+  runWithQuotaReservation,
   type QuotaExecutionHandle,
 } from '../platform/quota-binding.js';
 
@@ -112,6 +113,8 @@ export interface CreateFSShimOptions {
   quotaExecutionHandle?: QuotaExecutionHandle;
   /** Trusted `BillingContext` (used for `platform_system` exemption checks). */
   billing?: BillingContext;
+  /** Authoritative quota engine for dynamic SQLite fs.max_single_write_bytes / fs.run_write_bytes policies. */
+  quotaEngine?: QuotaGovernanceEngine;
 }
 
 /**
@@ -149,6 +152,7 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
     runWriteBytes,
     quotaExecutionHandle,
     billing,
+    quotaEngine,
   } = options;
   const effectiveBilling = quotaExecutionHandle?.billing ?? billing;
   const enforceDefaultFsLimits =
@@ -208,11 +212,22 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
     return total;
   }
 
-  function enforceWriteQuota(singleBytes: bigint, runDeltaBytes: bigint): void {
+  async function enforceWriteQuota(singleBytes: bigint, runDeltaBytes: bigint): Promise<void> {
     if (effectiveBilling?.fundingClass === 'platform_system') {
       return;
     }
-    if (effectiveMaxSingleWriteBytes !== undefined) {
+    if (quotaEngine && effectiveBilling) {
+      await quotaEngine.enforceMatchingPerCallLimits({
+        billing: effectiveBilling,
+        resource: 'runtime.fs',
+        metric: 'fs.max_single_write_bytes',
+        value: singleBytes,
+        ...(effectiveMaxSingleWriteBytes !== undefined
+          ? { explicitLimit: effectiveMaxSingleWriteBytes }
+          : {}),
+        recoveryActions: ['reduce_write_size', 'request_limit_increase'],
+      });
+    } else if (effectiveMaxSingleWriteBytes !== undefined) {
       enforceByteLimit({
         resource: 'runtime.fs',
         metric: 'fs.max_single_write_bytes',
@@ -223,6 +238,16 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
     }
     if (quotaExecutionHandle && effectiveRunWriteBytes !== undefined) {
       quotaExecutionHandle.consumeRunWriteBytes(runDeltaBytes, effectiveRunWriteBytes);
+    }
+    if (quotaEngine && effectiveBilling && runDeltaBytes > 0n) {
+      await runWithQuotaReservation({
+        engine: quotaEngine,
+        billing: effectiveBilling,
+        resource: 'runtime.fs',
+        metric: 'fs.run_write_bytes',
+        requestedHoldFemto: runDeltaBytes,
+        execute: async () => undefined,
+      });
     }
   }
 
@@ -368,7 +393,7 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
       const singleWriteBytes = options?.append
         ? (await measureExistingFileSize(resolved)) + deltaBytes
         : deltaBytes;
-      enforceWriteQuota(singleWriteBytes, deltaBytes);
+      await enforceWriteQuota(singleWriteBytes, deltaBytes);
 
       // Ensure parent directory exists
       await fs.mkdir(path.dirname(resolved), { recursive: true });
@@ -442,7 +467,7 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
       const resolvedDest = await checkWritePermission(dest);
 
       const bytes = await measurePathBytes(resolvedSrc);
-      enforceWriteQuota(bytes, bytes);
+      await enforceWriteQuota(bytes, bytes);
 
       // Ensure parent directory exists
       await fs.mkdir(path.dirname(resolvedDest), { recursive: true });
@@ -462,7 +487,7 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
       const resolvedDest = await checkWritePermission(dest);
 
       const bytes = await measurePathBytes(resolvedSrc);
-      enforceWriteQuota(bytes, bytes);
+      await enforceWriteQuota(bytes, bytes);
 
       // Ensure parent directory exists
       await fs.mkdir(path.dirname(resolvedDest), { recursive: true });

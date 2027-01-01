@@ -89,6 +89,22 @@
   line-height: 1.5;
 }
 
+.testIdContents {
+  display: contents;
+}
+
+.confirmFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.confirmDescription {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
 @media (max-width: 767px) {
   .wrap:not([style*="display: none"]) {
     display: flex;

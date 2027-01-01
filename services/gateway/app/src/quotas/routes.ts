@@ -601,8 +601,9 @@ export async function computeAppQuotaSummaries(
       const debtFemto = latest
         ? parseBigIntString(latest.providerMismatchDebtFemto, 'providerMismatchDebtFemto')
         : 0n;
+      const scale = p.metric === 'ai.cost_nano_usd' ? FEMTO_PER_NANO : 1n;
       const limitFemto = effectiveLimitFemto(p, nowMs);
-      const committedFemto = settledNano * FEMTO_PER_NANO + carryFemto + heldFemto + debtFemto;
+      const committedFemto = settledNano * scale + carryFemto + heldFemto + debtFemto;
       const availableFemto = limitFemto > committedFemto ? limitFemto - committedFemto : 0n;
       const health = computeHealth(limitFemto, committedFemto, availableFemto);
       if (health === 'exhausted' || (health === 'approaching' && worstHealth === 'healthy')) {
@@ -615,7 +616,7 @@ export async function computeAppQuotaSummaries(
         window: p.window,
         mode: p.mode,
         effectiveLimit: formatScaledFloor(limitFemto, p.metric),
-        settled: formatScaledFloor(settledNano * FEMTO_PER_NANO + carryFemto, p.metric),
+        settled: formatScaledFloor(settledNano * scale + carryFemto, p.metric),
         held: formatScaledCeil(heldFemto, p.metric),
         available: formatScaledFloor(availableFemto, p.metric),
         percentUsed: limitFemto > 0n ? Math.min(100, Number((committedFemto * 100n) / limitFemto)) : 100,
@@ -684,8 +685,9 @@ export async function computeUserQuotaSummaries(
       const debtFemto = latest
         ? parseBigIntString(latest.providerMismatchDebtFemto, 'providerMismatchDebtFemto')
         : 0n;
+      const scale = p.metric === 'ai.cost_nano_usd' ? FEMTO_PER_NANO : 1n;
       const limitFemto = effectiveLimitFemto(p, nowMs);
-      const committedFemto = settledNano * FEMTO_PER_NANO + carryFemto + heldFemto + debtFemto;
+      const committedFemto = settledNano * scale + carryFemto + heldFemto + debtFemto;
       const availableFemto = limitFemto > committedFemto ? limitFemto - committedFemto : 0n;
       const health = computeHealth(limitFemto, committedFemto, availableFemto);
       if (health === 'exhausted' || (health === 'approaching' && worstHealth === 'healthy')) {
@@ -839,8 +841,9 @@ function buildBalanceView(
   const debtFemto = balance
     ? parseBigIntString(balance.providerMismatchDebtFemto, 'providerMismatchDebtFemto')
     : 0n;
+  const scale = policy.metric === 'ai.cost_nano_usd' ? FEMTO_PER_NANO : 1n;
   const limitFemto = effectiveLimitFemto(policy, nowMs);
-  const committedFemto = settledNano * FEMTO_PER_NANO + carryFemto + heldFemto + debtFemto;
+  const committedFemto = settledNano * scale + carryFemto + heldFemto + debtFemto;
   const availableFemto = limitFemto > committedFemto ? limitFemto - committedFemto : 0n;
   const effectiveLimitNano =
     policy.metric === 'ai.cost_nano_usd' ? floorFemtoToNano(limitFemto) : limitFemto;
@@ -1376,7 +1379,7 @@ export function registerQuotaRoutes(
     if (existing) {
       const shouldClearBoost =
         existing.boost !== undefined &&
-        (existing.window !== parsed.window || parsed.limitCanonical === '0');
+        (existing.window !== parsed.window || existing.limitCanonical !== parsed.limitCanonical);
       return (await tx.updateById<QuotaPolicyRecord>(QUOTA_COLLECTIONS.policies, existing.id, {
         $set: {
           resource: parsed.resource,
@@ -1419,7 +1422,7 @@ export function registerQuotaRoutes(
   // ADMIN ROUTES: /api/v1/admin/quotas/*
   // ═════════════════════════════════════════════════════════════════════════
 
-  app.get('/api/v1/admin/quotas', async (request, reply) => {
+  app.get('/api/v1/admin/quotas', { config: { authScope: 'organization', ux: 'raw' } }, async (request, reply) => {
     const auth = request.authContext;
     if (!auth) {
       return sendAuthError(reply, 401);
@@ -1486,6 +1489,7 @@ export function registerQuotaRoutes(
         observedSummary: summarizeObserved(receipts, nowMs),
         effectiveBottleneck: computeEffectiveBottleneck(balances),
         canManageInstallation: canSeeInstallation,
+        multiTenant: Boolean(multiTenant),
         entityLabels: await resolveQuotaEntityLabels(docs!, auth.namespaceId, policies),
       },
     });
@@ -1493,7 +1497,7 @@ export function registerQuotaRoutes(
 
   app.get<{
     Querystring: { metric?: string; limit?: string; window?: string };
-  }>('/api/v1/admin/quotas/backtest', async (request, reply) => {
+  }>('/api/v1/admin/quotas/backtest', { config: { authScope: 'organization', ux: 'raw' } }, async (request, reply) => {
     const auth = request.authContext;
     if (!auth) {
       return sendAuthError(reply, 401);
@@ -1660,7 +1664,7 @@ export function registerQuotaRoutes(
     });
   });
 
-  app.post('/api/v1/admin/quotas', async (request, reply) => {
+  app.post('/api/v1/admin/quotas', { config: { authScope: 'organization', ux: 'raw' } }, async (request, reply) => {
     const auth = request.authContext;
     if (!auth) {
       return sendAuthError(reply, 401);
@@ -1733,6 +1737,7 @@ export function registerQuotaRoutes(
 
   app.put<{ Params: { policyId: string } }>(
     '/api/v1/admin/quotas/:policyId',
+    { config: { authScope: 'organization', ux: 'raw' } },
     async (request, reply) => {
       const auth = request.authContext;
       if (!auth) {
@@ -1862,7 +1867,7 @@ export function registerQuotaRoutes(
           (current.window !== parsed.value.window ||
             current.metric !== parsed.value.metric ||
             current.scopeKey !== nextScopeKey ||
-            parsed.value.limitCanonical === '0');
+            current.limitCanonical !== parsed.value.limitCanonical);
         const saved = (await tx.updateById<QuotaPolicyRecord>(
           QUOTA_COLLECTIONS.policies,
           current.id,
@@ -1928,6 +1933,7 @@ export function registerQuotaRoutes(
 
   app.delete<{ Params: { policyId: string } }>(
     '/api/v1/admin/quotas/:policyId',
+    { config: { authScope: 'organization', ux: 'raw' } },
     async (request, reply) => {
       const auth = request.authContext;
       if (!auth) {
@@ -2015,6 +2021,7 @@ export function registerQuotaRoutes(
 
   app.post<{ Params: { policyId: string }; Body: { reason?: string } }>(
     '/api/v1/admin/quotas/:policyId/reset-window',
+    { config: { authScope: 'organization', ux: 'raw' } },
     async (request, reply) => {
       const auth = request.authContext;
       if (!auth) {
@@ -2143,7 +2150,7 @@ export function registerQuotaRoutes(
   app.post<{
     Params: { policyId: string };
     Body: { deltaCanonical?: string; deltaUsd?: string | number; percent?: number; expiresAtMs?: number; reason?: string };
-  }>('/api/v1/admin/quotas/:policyId/boost', async (request, reply) => {
+  }>('/api/v1/admin/quotas/:policyId/boost', { config: { authScope: 'organization', ux: 'raw' } }, async (request, reply) => {
     const auth = request.authContext;
     if (!auth) {
       return sendAuthError(reply, 401);
@@ -2235,6 +2242,7 @@ export function registerQuotaRoutes(
 
   app.post<{ Params: { presetId: string } }>(
     '/api/v1/admin/quotas/presets/:presetId/preview',
+    { config: { authScope: 'organization', ux: 'raw' } },
     async (request, reply) => {
       const auth = request.authContext;
       if (!auth) {
@@ -2259,6 +2267,7 @@ export function registerQuotaRoutes(
       }
 
       const preset = QUOTA_PRESETS[request.params.presetId as QuotaPresetId];
+      const nowMs = now();
       const existing = (
         await docs!.find<QuotaPolicyRecord>(QUOTA_COLLECTIONS.policies, {
           installationId,
@@ -2278,7 +2287,18 @@ export function registerQuotaRoutes(
         if (!match) {
           return { action: 'create' as const, scopeKey, before: null, after: spec };
         }
+        const hasActiveBoost = Boolean(
+          match.boost &&
+          (match.boost.expiresAtMs === undefined || match.boost.expiresAtMs > nowMs),
+        );
+        const effectiveBeforeLimit = hasActiveBoost
+          ? (
+              parseBigIntString(match.limitCanonical, 'limitCanonical') +
+              parseBigIntString(match.boost!.deltaCanonical, 'boost.deltaCanonical')
+            ).toString()
+          : match.limitCanonical;
         const unchanged =
+          !hasActiveBoost &&
           match.mode === spec.mode &&
           match.window === spec.window &&
           match.limitCanonical === spec.limitCanonical;
@@ -2289,7 +2309,7 @@ export function registerQuotaRoutes(
             policyId: match.policyId,
             mode: match.mode,
             window: match.window,
-            limitCanonical: match.limitCanonical,
+            limitCanonical: effectiveBeforeLimit,
           },
           after: spec,
         };
@@ -2301,6 +2321,7 @@ export function registerQuotaRoutes(
 
   app.post<{ Params: { presetId: string } }>(
     '/api/v1/admin/quotas/presets/:presetId',
+    { config: { authScope: 'organization', ux: 'raw' } },
     async (request, reply) => {
       const ok = await requireMutationAuth(
         request,
@@ -2343,6 +2364,7 @@ export function registerQuotaRoutes(
 
   app.post<{ Body: { targetRevision?: number; targetSnapshot?: unknown } }>(
     '/api/v1/admin/quotas/undo',
+    { config: { authScope: 'organization', ux: 'raw' } },
     async (request, reply) => {
       const ok = await requireMutationAuth(
         request,
@@ -2405,7 +2427,7 @@ export function registerQuotaRoutes(
     },
   );
 
-  app.post('/api/v1/admin/quotas/reconcile', async (request, reply) => {
+  app.post('/api/v1/admin/quotas/reconcile', { config: { authScope: 'organization', ux: 'raw' } }, async (request, reply) => {
     const ok = await requireMutationAuth(
       request,
       reply,
@@ -2469,6 +2491,7 @@ export function registerQuotaRoutes(
 
   app.get<{ Params: { projectId: string } }>(
     '/api/v1/projects/:projectId/quotas',
+    { config: { authScope: 'project', ux: 'raw' } },
     async (request, reply) => {
       const auth = request.authContext;
       if (!auth) {
@@ -2538,6 +2561,7 @@ export function registerQuotaRoutes(
 
   app.post<{ Params: { projectId: string } }>(
     '/api/v1/projects/:projectId/quotas',
+    { config: { authScope: 'project', ux: 'raw' } },
     async (request, reply) => {
       const { projectId } = request.params;
       if (!validateProjectParam(projectId, reply)) {
@@ -2633,6 +2657,7 @@ export function registerQuotaRoutes(
 
   app.put<{ Params: { projectId: string; policyId: string } }>(
     '/api/v1/projects/:projectId/quotas/:policyId',
+    { config: { authScope: 'project', ux: 'raw' } },
     async (request, reply) => {
       const { projectId, policyId } = request.params;
       if (!validateProjectParam(projectId, reply)) {
@@ -2735,7 +2760,7 @@ export function registerQuotaRoutes(
           existing.boost !== undefined &&
           (existing.window !== parsed.value.window ||
             existing.metric !== parsed.value.metric ||
-            parsed.value.limitCanonical === '0');
+            existing.limitCanonical !== parsed.value.limitCanonical);
         const saved = (await tx.updateById<QuotaPolicyRecord>(
           QUOTA_COLLECTIONS.policies,
           existing.id,
@@ -2780,6 +2805,7 @@ export function registerQuotaRoutes(
 
   app.delete<{ Params: { projectId: string; policyId: string } }>(
     '/api/v1/projects/:projectId/quotas/:policyId',
+    { config: { authScope: 'project', ux: 'raw' } },
     async (request, reply) => {
       const { projectId, policyId } = request.params;
       if (!validateProjectParam(projectId, reply)) {
@@ -2861,6 +2887,7 @@ export function registerQuotaRoutes(
 
   app.post<{ Params: { projectId: string; policyId: string }; Body: { reason?: string } }>(
     '/api/v1/projects/:projectId/quotas/:policyId/reset-window',
+    { config: { authScope: 'project', ux: 'raw' } },
     async (request, reply) => {
       const { projectId, policyId } = request.params;
       if (!validateProjectParam(projectId, reply)) {
@@ -2943,6 +2970,7 @@ export function registerQuotaRoutes(
     Body: { deltaCanonical?: string; deltaUsd?: string | number; percent?: number; expiresAtMs?: number; reason?: string };
   }>(
     '/api/v1/projects/:projectId/quotas/:policyId/boost',
+    { config: { authScope: 'project', ux: 'raw' } },
     async (request, reply) => {
       const { projectId, policyId } = request.params;
       if (!validateProjectParam(projectId, reply)) {
@@ -3035,6 +3063,7 @@ export function registerQuotaRoutes(
 
   app.post<{ Params: { projectId: string } }>(
     '/api/v1/projects/:projectId/quotas/reconcile',
+    { config: { authScope: 'project', ux: 'raw' } },
     async (request, reply) => {
       const { projectId } = request.params;
       if (!validateProjectParam(projectId, reply)) {
@@ -3095,7 +3124,7 @@ export function registerQuotaRoutes(
       requestedDeltaUsd?: string | number;
       reason?: string;
     };
-  }>('/api/v1/projects/:projectId/quotas/boost-requests', async (request, reply) => {
+  }>('/api/v1/projects/:projectId/quotas/boost-requests', { config: { authScope: 'project', ux: 'raw' } }, async (request, reply) => {
     const { projectId } = request.params;
     if (!validateProjectParam(projectId, reply)) {
       return;
@@ -3511,11 +3540,13 @@ export function registerQuotaRoutes(
 
   app.post<{ Params: { projectId: string; requestId: string }; Body?: { note?: string } }>(
     '/api/v1/projects/:projectId/quotas/boost-requests/:requestId/approve',
+    { config: { authScope: 'project', ux: 'raw' } },
     async (request, reply) => handleResolveBoostRequest(request, reply, 'approved'),
   );
 
   app.post<{ Params: { projectId: string; requestId: string }; Body?: { note?: string } }>(
     '/api/v1/projects/:projectId/quotas/boost-requests/:requestId/decline',
+    { config: { authScope: 'project', ux: 'raw' } },
     async (request, reply) => handleResolveBoostRequest(request, reply, 'declined'),
   );
 
@@ -3523,6 +3554,7 @@ export function registerQuotaRoutes(
 
   app.get<{ Params: { projectId: string }; Querystring: { prefix?: string } }>(
     '/api/v1/projects/:projectId/quotas/storage-breakdown',
+    { config: { authScope: 'project', ux: 'raw' } },
     async (request, reply) => {
       const auth = request.authContext;
       if (!auth) {
@@ -3593,6 +3625,7 @@ export function registerQuotaRoutes(
 
   app.delete<{ Params: { projectId: string }; Body: { prefixes?: string[] } }>(
     '/api/v1/projects/:projectId/quotas/storage-prefixes',
+    { config: { authScope: 'project', ux: 'raw' } },
     async (request, reply) => {
       const { projectId } = request.params;
       if (!validateProjectParam(projectId, reply)) {
@@ -3682,7 +3715,7 @@ export function registerQuotaRoutes(
 
   app.get<{ Querystring: { projectId?: string } }>(
     '/api/v1/account/quotas',
-    { config: { authScope: 'self' } },
+    { config: { authScope: 'self', ux: 'raw' } },
     async (request, reply) => {
       const auth = request.authContext;
       if (!auth) {

@@ -202,9 +202,7 @@ export function registerLLMGatewayRoutes(
 ): void {
   const securedMode = options?.authEnabled !== false;
   const now = options?.now ?? Date.now;
-  const quotaEngine = securedMode
-    ? (options?.quotaEngine ?? createGatewayQuotaEngine({ logger, now }))
-    : undefined;
+  const quotaEngine = options?.quotaEngine ?? createGatewayQuotaEngine({ logger, now });
 
   // hide: true — can stream SSE (text/event-stream), incompatible with OpenAPI response schema
   app.post(
@@ -344,6 +342,23 @@ export function registerLLMGatewayRoutes(
         });
 
         try {
+          await quotaEngine.enforceMatchingPerCallLimits({
+            billing,
+            resource: 'llm',
+            metric: 'llm.max_tokens_per_request',
+            value: BigInt(estimatedTotalTokens),
+            actorScopeType: isPlatformApp ? 'app' : undefined,
+            nowMs: now(),
+          });
+          await quotaEngine.enforceMatchingBurstLimits({
+            billing,
+            resource: 'llm',
+            metric: 'llm.rpm',
+            cost: 1,
+            actorScopeType: isPlatformApp ? 'app' : undefined,
+            nowMs: now(),
+          });
+
           costEstimate = estimateGatewayCostHold({
             resource: 'llm',
             model: resolvedModel,

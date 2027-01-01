@@ -281,16 +281,27 @@ export function wrapDocumentDatabase(
   const isExempt = (visible: string, resolved: string): boolean =>
     isExemptDocumentCollection(visible) || isExemptDocumentCollection(resolved);
 
-  const checkDocSize = (visible: string, resolved: string, payload: unknown): bigint => {
+  const checkDocSize = async (visible: string, resolved: string, payload: unknown): Promise<bigint> => {
     const bytes = measureCanonicalJsonBytes(payload);
     if (!isExempt(visible, resolved)) {
-      enforceByteLimit({
-        resource: 'documentDatabase',
-        metric: 'documentDatabase.max_doc_bytes',
-        bytes,
-        limit: maxDocBytes,
-        billing,
-      });
+      if (engine && billing) {
+        await engine.enforceMatchingPerCallLimits({
+          billing,
+          resource: 'documentDatabase',
+          metric: 'documentDatabase.max_doc_bytes',
+          value: bytes,
+          explicitLimit: maxDocBytes,
+          recoveryActions: ['reduce_payload_size', 'request_limit_increase'],
+        });
+      } else {
+        enforceByteLimit({
+          resource: 'documentDatabase',
+          metric: 'documentDatabase.max_doc_bytes',
+          bytes,
+          limit: maxDocBytes,
+          billing,
+        });
+      }
     }
     return bytes;
   };
@@ -376,7 +387,7 @@ export function wrapDocumentDatabase(
 
     async insertOne<T extends BaseDocument>(c: string, doc: Omit<T, 'id' | 'createdAt' | 'updatedAt'>, o?: SignalOpts): Promise<T> {
       const resolved = resolveWrite(c);
-      const bytes = checkDocSize(c, resolved, doc);
+      const bytes = await checkDocSize(c, resolved, doc);
       if (!activeQuota || !engine || !billing || isExempt(c, resolved)) {
         return raw.insertOne<T>(resolved, doc, o);
       }
@@ -441,7 +452,7 @@ export function wrapDocumentDatabase(
       const docBytes: bigint[] = [];
       let totalBytes = 0n;
       for (const doc of docs) {
-        const b = checkDocSize(c, resolved, doc);
+        const b = await checkDocSize(c, resolved, doc);
         docBytes.push(b);
         totalBytes += b;
       }
@@ -529,7 +540,7 @@ export function wrapDocumentDatabase(
     },
     async updateOne<T extends BaseDocument>(c: string, f: DocumentFilter<T>, u: DocumentUpdate<T>, o?: SignalOpts & { upsert?: boolean }): Promise<T | null> {
       const resolved = resolveWrite(c);
-      const updateBytes = checkDocSize(c, resolved, u);
+      const updateBytes = await checkDocSize(c, resolved, u);
       if (!activeQuota || !engine || !billing || isExempt(c, resolved)) {
         return raw.updateOne<T>(resolved, f, u, o);
       }
@@ -538,7 +549,7 @@ export function wrapDocumentDatabase(
       const existing = existingRows[0] ?? null;
       if (existing) {
         const mergedPreview = { ...existing, ...(u.$set ?? {}) };
-        checkDocSize(c, resolved, mergedPreview);
+        await checkDocSize(c, resolved, mergedPreview);
       }
       const prevBytes = existing ? measureCanonicalJsonBytes(existing) : 0n;
       const projectedBytes = existing
@@ -683,7 +694,7 @@ export function wrapDocumentDatabase(
     },
     async updateMany<T extends BaseDocument>(c: string, f: DocumentFilter<T>, u: DocumentUpdate<T>, o?: SignalOpts): Promise<number> {
       const resolved = resolveWrite(c);
-      const updateBytes = checkDocSize(c, resolved, u);
+      const updateBytes = await checkDocSize(c, resolved, u);
       const { result } = await runDocWriteQuota(
         c,
         resolved,
@@ -695,7 +706,7 @@ export function wrapDocumentDatabase(
     },
     async updateById<T extends BaseDocument>(c: string, id: string, u: DocumentUpdate<T>, o?: SignalOpts): Promise<T | null> {
       const resolved = resolveWrite(c);
-      const updateBytes = checkDocSize(c, resolved, u);
+      const updateBytes = await checkDocSize(c, resolved, u);
       if (!activeQuota || !engine || !billing || isExempt(c, resolved)) {
         return raw.updateById<T>(resolved, id, u, o);
       }
@@ -802,9 +813,9 @@ export function wrapDocumentDatabase(
       let totalBytes = 0n;
       for (const op of ops) {
         if (op.type === 'insert') {
-          totalBytes += checkDocSize(c, resolved, op.doc);
+          totalBytes += await checkDocSize(c, resolved, op.doc);
         } else if (op.type === 'update') {
-          totalBytes += checkDocSize(c, resolved, op.update);
+          totalBytes += await checkDocSize(c, resolved, op.update);
         }
       }
       if (ops.length === 0) {
@@ -862,7 +873,7 @@ interface GovernedTxQuotaContext {
   readonly writeOpsPerMin?: number;
   readonly sameDb: boolean;
   readonly isExempt: (visible: string, resolved: string) => boolean;
-  readonly checkDocSize: (visible: string, resolved: string, payload: unknown) => bigint;
+  readonly checkDocSize: (visible: string, resolved: string, payload: unknown) => Promise<bigint>;
   readonly runDocWriteQuota: <T>(
     visible: string,
     resolved: string,
@@ -939,7 +950,7 @@ function makeGovernedTx(
     },
     async insertOne<T extends BaseDocument>(c: string, doc: Omit<T, 'id' | 'createdAt' | 'updatedAt'>, o?: SignalOpts): Promise<T> {
       const resolved = resolveWrite(c);
-      const bytes = q.checkDocSize(c, resolved, doc);
+      const bytes = await q.checkDocSize(c, resolved, doc);
       return execTxWrite(
         c,
         resolved,
@@ -965,7 +976,7 @@ function makeGovernedTx(
       const docBytes: bigint[] = [];
       let bytes = 0n;
       for (const d of docs) {
-        const b = q.checkDocSize(c, resolved, d);
+        const b = await q.checkDocSize(c, resolved, d);
         docBytes.push(b);
         bytes += b;
       }
@@ -999,7 +1010,7 @@ function makeGovernedTx(
     },
     async updateOne<T extends BaseDocument>(c: string, f: DocumentFilter<T>, u: DocumentUpdate<T>, o?: SignalOpts & { upsert?: boolean }): Promise<T | null> {
       const resolved = resolveWrite(c);
-      const bytes = q.checkDocSize(c, resolved, u);
+      const bytes = await q.checkDocSize(c, resolved, u);
       return execTxWrite(
         c,
         resolved,
@@ -1022,12 +1033,12 @@ function makeGovernedTx(
     },
     async updateMany<T extends BaseDocument>(c: string, f: DocumentFilter<T>, u: DocumentUpdate<T>, o?: SignalOpts): Promise<number> {
       const resolved = resolveWrite(c);
-      const bytes = q.checkDocSize(c, resolved, u);
+      const bytes = await q.checkDocSize(c, resolved, u);
       return execTxWrite(c, resolved, 1n, bytes, () => raw.updateMany<T>(resolved, f, u, o));
     },
     async updateById<T extends BaseDocument>(c: string, id: string, u: DocumentUpdate<T>, o?: SignalOpts): Promise<T | null> {
       const resolved = resolveWrite(c);
-      const bytes = q.checkDocSize(c, resolved, u);
+      const bytes = await q.checkDocSize(c, resolved, u);
       return execTxWrite(
         c,
         resolved,
@@ -1130,16 +1141,27 @@ export function wrapKVStore(
   const writeOpsPerMin = quotaOptions?.writeOpsPerMin;
   const activeQuota = Boolean(engine && billing && billing.fundingClass !== 'platform_system');
 
-  const checkValueSize = (rawKey: string, physical: string, value: unknown): bigint => {
+  const checkValueSize = async (rawKey: string, physical: string, value: unknown): Promise<bigint> => {
     const bytes = measureCanonicalJsonBytes(value);
     if (!isExemptKVKey(rawKey) && !isExemptKVKey(physical)) {
-      enforceByteLimit({
-        resource: 'kvStore',
-        metric: 'kvStore.max_value_bytes',
-        bytes,
-        limit: maxValueBytes,
-        billing,
-      });
+      if (engine && billing) {
+        await engine.enforceMatchingPerCallLimits({
+          billing,
+          resource: 'kvStore',
+          metric: 'kvStore.max_value_bytes',
+          value: bytes,
+          explicitLimit: maxValueBytes,
+          recoveryActions: ['reduce_payload_size', 'request_limit_increase'],
+        });
+      } else {
+        enforceByteLimit({
+          resource: 'kvStore',
+          metric: 'kvStore.max_value_bytes',
+          bytes,
+          limit: maxValueBytes,
+          billing,
+        });
+      }
     }
     return bytes;
   };
@@ -1174,7 +1196,7 @@ export function wrapKVStore(
       raw.getMany<T>(keys.map(prefix), o),
     set: async <T = unknown>(k: string, v: T, o?: SetOpts) => {
       const physical = prefix(k);
-      const newBytes = checkValueSize(k, physical, v);
+      const newBytes = await checkValueSize(k, physical, v);
       if (!activeQuota || !engine || !billing || isExemptKVKey(k) || isExemptKVKey(physical)) {
         return raw.set<T>(physical, v, o);
       }
@@ -1214,11 +1236,13 @@ export function wrapKVStore(
       }
     },
     setMany: async <T = unknown>(entries: Array<{ key: string; value: T; ttlMs?: number }>, o?: SignalOpts) => {
-      const prefixedEntries = entries.map((e) => {
-        const physical = prefix(e.key);
-        const bytes = checkValueSize(e.key, physical, e.value);
-        return { ...e, physical, bytes };
-      });
+      const prefixedEntries = await Promise.all(
+        entries.map(async (e) => {
+          const physical = prefix(e.key);
+          const bytes = await checkValueSize(e.key, physical, e.value);
+          return { ...e, physical, bytes };
+        }),
+      );
       if (prefixedEntries.length === 0) {
         return raw.setMany<T>([], o);
       }
@@ -1276,7 +1300,7 @@ export function wrapKVStore(
     },
     setIfNotExists: async <T = unknown>(k: string, v: T, o?: { ttlMs?: number } & SignalOpts) => {
       const physical = prefix(k);
-      const newBytes = checkValueSize(k, physical, v);
+      const newBytes = await checkValueSize(k, physical, v);
       if (!activeQuota || !engine || !billing || isExemptKVKey(k) || isExemptKVKey(physical)) {
         return raw.setIfNotExists<T>(physical, v, o);
       }
@@ -1342,7 +1366,7 @@ export function wrapKVStore(
     exists: async (k: string, o?: SignalOpts) => raw.exists(prefix(k), o),
     cas: async <T = unknown>(k: string, expected: T, next: T, o?: { ttlMs?: number } & SignalOpts) => {
       const physical = prefix(k);
-      const nextBytes = checkValueSize(k, physical, next);
+      const nextBytes = await checkValueSize(k, physical, next);
       if (!activeQuota || !engine || !billing || isExemptKVKey(k) || isExemptKVKey(physical)) {
         return raw.cas<T>(physical, expected, next, o);
       }

@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { AdminQuotasPage } from '../admin-quotas-page.js';
 import { AuthContext, type AuthState } from '../../auth/auth-provider.js';
 import { _setAuthClientForTesting } from '../../auth/shared-client.js';
@@ -311,8 +311,9 @@ describe('AdminQuotasPage', () => {
     expect(screen.getByText('2 unpriced')).toBeTruthy();
     expect(screen.getByTestId('quota-policy-revision').textContent).toContain('3');
 
-    // Preview & apply Strict Sandbox preset
-    fireEvent.click(screen.getByRole('button', { name: 'Strict Sandbox' }));
+    // Preview & apply Strict Sandbox preset via overflow menu
+    fireEvent.click(screen.getByTestId('quota-more-actions'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Strict Sandbox' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('$50')).toBeTruthy();
     expect(within(dialog).getByText('$250')).toBeTruthy();
@@ -326,8 +327,52 @@ describe('AdminQuotasPage', () => {
     });
 
     // Undo / Restore previous revision shows monotonic policyRevision 5
-    fireEvent.click(screen.getByRole('button', { name: /Restore previous revision/i }));
+    fireEvent.click(screen.getByTestId('quota-more-actions'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Restore previous revision/i }));
     expect(await screen.findByText(/now revision 5/i)).toBeTruthy();
+  });
+
+  it('hides redundant Installation tab on single-tenant secured mode and switches tabs client-side without bounce-back', async () => {
+    const singleTenantFetch = vi.fn().mockResolvedValue(
+      makePopulatedResponse({ canManageInstallation: true, multiTenant: false }),
+    );
+    _setAuthClientForTesting({ fetch: singleTenantFetch } as unknown as AuthHttpClient);
+
+    const { unmount } = render(
+      <AuthContext.Provider value={makeAuth()}>
+        <MemoryRouter>
+          <AdminQuotasPage />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByText('AI Spend')).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'Installation' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Organization' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Project defaults' }));
+    expect(await screen.findByText('No Project defaults limits configured')).toBeTruthy();
+    expect(singleTenantFetch).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const multiTenantFetch = vi.fn().mockResolvedValue(
+      makePopulatedResponse({ canManageInstallation: true, multiTenant: true }),
+    );
+    _setAuthClientForTesting({ fetch: multiTenantFetch } as unknown as AuthHttpClient);
+
+    render(
+      <AuthContext.Provider value={makeAuth()}>
+        <MemoryRouter>
+          <AdminQuotasPage />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByText('AI Spend')).toBeTruthy();
+    const instTab = screen.getByRole('tab', { name: 'Installation' });
+    fireEvent.click(instTab);
+    expect(await screen.findByText('No Installation limits configured')).toBeTruthy();
+    expect(multiTenantFetch).toHaveBeenCalledTimes(1);
   });
 
   it('distinguishes empty backtest history from $0 observed spend inside editor drawer', async () => {
@@ -375,5 +420,138 @@ describe('AdminQuotasPage', () => {
 
     expect(await screen.findByText(/distinct from \$0 observed spend/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: /Grant \+25% boost/i })).toBeTruthy();
+  });
+
+  it('localizes raw Failed to fetch preset error and clears action error when switching tabs', async () => {
+    const fetch = vi.fn().mockImplementation((path: string) => {
+      if (path === '/v1/admin/quotas') {
+        return Promise.resolve(makePopulatedResponse());
+      }
+      if (path === '/v1/admin/quotas/presets/balanced-team/preview') {
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      return Promise.resolve({});
+    });
+    _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
+
+    render(
+      <AuthContext.Provider value={makeAuth()}>
+        <MemoryRouter>
+          <AdminQuotasPage />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByText('AI Spend')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('quota-more-actions'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Balanced Team' }));
+
+    expect(
+      await screen.findByText('Failed to preview preset changes. Check your server connection and try again.'),
+    ).toBeTruthy();
+    expect(screen.queryByText('Failed to fetch')).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Project defaults' }));
+    await waitFor(() => {
+      expect(
+        screen.queryByText('Failed to preview preset changes. Check your server connection and try again.'),
+      ).toBeNull();
+    });
+  });
+
+  it('opens override drawer from deep-link query and strips stale search params from location', async () => {
+    let latestSearch = '';
+    function LocationProbe() {
+      const loc = useLocation();
+      latestSearch = loc.search;
+      return null;
+    }
+
+    const fetch = vi.fn().mockResolvedValue(
+      makePopulatedResponse({
+        policies: [
+          {
+            policyId: 'pol-user-override',
+            installationId: 'inst-1',
+            tenantId: 'tenant-a',
+            projectId: '_org',
+            scopeType: 'user',
+            scopeId: 'user-42',
+            scopeKey: 'ten:tenant-a|kind:user|id:user-42',
+            resource: 'llm',
+            metric: 'ai.cost_nano_usd',
+            window: 'day',
+            mode: 'hard',
+            limitCanonical: '10000000000',
+            thresholdsPct: [80, 100],
+            unpricedModelPolicy: 'deny',
+            revision: 1,
+          },
+        ],
+      }),
+    );
+    _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
+
+    render(
+      <AuthContext.Provider value={makeAuth()}>
+        <MemoryRouter initialEntries={['/admin/platform/quotas?scope=user&scopeId=user-42']}>
+          <AdminQuotasPage />
+          <LocationProbe />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    await waitFor(() => {
+      expect(latestSearch).toBe('');
+    });
+  });
+
+  it('shows honest broadest-scope empty copy and inline preset buttons on empty single-tenant Organization tab', async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      makePopulatedResponse({
+        canManageInstallation: true,
+        multiTenant: false,
+        policies: [
+          {
+            policyId: 'pol-user-only',
+            installationId: 'inst-1',
+            tenantId: 'tenant-a',
+            projectId: '_org',
+            scopeType: 'user',
+            scopeId: 'user-42',
+            scopeKey: 'ten:tenant-a|kind:user|id:user-42',
+            resource: 'llm',
+            metric: 'ai.cost_nano_usd',
+            window: 'day',
+            mode: 'hard',
+            limitCanonical: '10000000000',
+            thresholdsPct: [80, 100],
+            unpricedModelPolicy: 'deny',
+            revision: 1,
+          },
+        ],
+        balances: [],
+        effectiveBottleneck: null,
+      }),
+    );
+    _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
+
+    render(
+      <AuthContext.Provider value={makeAuth()}>
+        <MemoryRouter>
+          <AdminQuotasPage />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByText('No Organization limits configured')).toBeTruthy();
+    expect(
+      screen.getByText(/No limits are configured at this broadest tier/i),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Limits from broader scopes still apply/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Monitor only' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Balanced Team' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Strict Sandbox' })).toBeTruthy();
   });
 });

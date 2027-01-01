@@ -641,6 +641,63 @@ export async function registerAdapterCallRoutes(
             ? (adapterConfiguredModel ?? platformMeta?.embeddingsModel)
             : (quotaAdmission.model ?? adapterConfiguredModel ?? platformMeta?.llmModel);
 
+        if (quotaAdmission.resource === 'llm') {
+          await quotaEngine.enforceMatchingPerCallLimits({
+            billing: effectiveBilling,
+            resource: 'llm',
+            metric: 'llm.max_tokens_per_request',
+            value: quotaAdmission.estimatedUnits,
+            nowMs: now(),
+          });
+          await quotaEngine.enforceMatchingBurstLimits({
+            billing: effectiveBilling,
+            resource: 'llm',
+            metric: 'llm.rpm',
+            cost: 1,
+            nowMs: now(),
+          });
+        } else if (quotaAdmission.resource === 'embeddings') {
+          const batchSize = Array.isArray(args[0]) ? args[0].length : 1;
+          await quotaEngine.enforceMatchingPerCallLimits({
+            billing: effectiveBilling,
+            resource: 'embeddings',
+            metric: 'embeddings.max_batch_items',
+            value: BigInt(batchSize),
+            nowMs: now(),
+          });
+          await quotaEngine.enforceMatchingBurstLimits({
+            billing: effectiveBilling,
+            resource: 'embeddings',
+            metric: 'embeddings.rpm',
+            cost: 1,
+            nowMs: now(),
+          });
+        } else if (quotaAdmission.resource === 'vectorStore') {
+          const batchSize = Array.isArray(args[0]) ? args[0].length : 1;
+          await quotaEngine.enforceMatchingPerCallLimits({
+            billing: effectiveBilling,
+            resource: 'vectorStore',
+            metric: 'vectorStore.max_upsert_batch',
+            value: BigInt(batchSize),
+            nowMs: now(),
+          });
+          await quotaEngine.enforceMatchingBurstLimits({
+            billing: effectiveBilling,
+            resource: 'vectorStore',
+            metric: 'vectorStore.write_ops_per_min',
+            cost: batchSize,
+            nowMs: now(),
+          });
+        } else if (quotaAdmission.resource === 'storage') {
+          await quotaEngine.enforceMatchingPerCallLimits({
+            billing: effectiveBilling,
+            resource: 'storage',
+            metric: 'storage.max_object_bytes',
+            value: quotaAdmission.estimatedUnits,
+            nowMs: now(),
+          });
+        }
+
         const admittedPrimary = await quotaEngine.admitAndReserve({
           billing: effectiveBilling,
           resource: quotaAdmission.resource,

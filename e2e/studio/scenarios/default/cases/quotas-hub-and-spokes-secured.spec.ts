@@ -93,7 +93,7 @@ async function resolveProjectId(gw: GatewaySession): Promise<string> {
 }
 
 async function login(page: Page, email: string, password: string) {
-  await page.goto(`${studio}/login`);
+  await page.goto(`${studio}/login`, { waitUntil: 'domcontentloaded' });
   await settle(page);
   await page.locator('input[type="email"]').fill(email);
   await page.locator('input[type="password"]').fill(password);
@@ -221,7 +221,7 @@ test('threshold alerts route cleanly per tenant, project, and user scope without
     expect(reconcileRes.status()).toBe(200);
 
     await login(page, ownerEmail, ownerPassword);
-    await page.goto(`${studio}/admin/platform/quotas`);
+    await page.goto(`${studio}/admin/platform/quotas`, { waitUntil: 'domcontentloaded' });
     await settle(page);
     await expect(page.getByRole('heading', { level: 1, name: /Quotas & Limits|Квоты и лимиты/i })).toBeVisible();
     await expectNoHorizontalOverflow(page, 'secured /admin/platform/quotas');
@@ -280,7 +280,7 @@ test('Balanced Team preset diff preview, real DOM apply, and monotonic policyRev
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page, ownerEmail, ownerPassword);
 
-  await page.goto(`${studio}/admin/platform/quotas`);
+  await page.goto(`${studio}/admin/platform/quotas`, { waitUntil: 'domcontentloaded' });
   await settle(page);
 
   const revBadge = page.getByTestId('quota-policy-revision');
@@ -288,7 +288,13 @@ test('Balanced Team preset diff preview, real DOM apply, and monotonic policyRev
     ? Number(((await revBadge.innerText()).match(/\d+/)?.[0] ?? '0'))
     : 0;
 
-  await page.getByRole('button', { name: /Balanced Team/i }).click();
+  const directPresetBtn = page.getByRole('button', { name: /Balanced Team|Сбалансированная команда/i });
+  if (await directPresetBtn.isVisible().catch(() => false)) {
+    await directPresetBtn.click();
+  } else {
+    await page.getByTestId('quota-more-actions').click();
+    await page.getByRole('menuitem', { name: /Balanced Team|Сбалансированная команда/i }).click();
+  }
   const previewDialog = page.getByRole('dialog');
   await expect(previewDialog).toBeVisible();
   await expect(previewDialog.getByText(/\$250|\$60|250k|10 GiB/i).first()).toBeVisible();
@@ -302,13 +308,14 @@ test('Balanced Team preset diff preview, real DOM apply, and monotonic policyRev
   const appliedRev = Number(((await revBadge.innerText()).match(/\d+/)?.[0] ?? '0'));
   expect(appliedRev, 'Applying preset must increment policyRevision').toBeGreaterThan(initialRev);
 
-  await page.getByText(/Project defaults|Проекты по умолчанию/i).first().click();
+  await page.getByRole('tab', { name: /Project defaults|Проекты по умолчанию/i }).click();
   await settle(page, 300);
   await expect(page.getByText(/Data & Storage|Данные и хранилище/i)).toBeVisible();
 
-  const undoButton = page.getByRole('button', { name: /Restore previous revision|Undo|Вернуть предыдущую ревизию/i });
-  await expect(undoButton).toBeVisible();
-  await undoButton.click();
+  await page.getByTestId('quota-more-actions').click();
+  const undoMenuItem = page.getByRole('menuitem', { name: /Restore previous revision|Undo|Вернуть предыдущую ревизию/i });
+  await expect(undoMenuItem).toBeVisible();
+  await undoMenuItem.click();
   await settle(page);
 
   const restoredRev = Number(((await revBadge.innerText()).match(/\d+/)?.[0] ?? '0'));
@@ -319,7 +326,7 @@ test('quota policy UIDrawer accepts dual human units, shows backtest honesty, an
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page, ownerEmail, ownerPassword);
 
-  await page.goto(`${studio}/admin/platform/quotas`);
+  await page.goto(`${studio}/admin/platform/quotas`, { waitUntil: 'domcontentloaded' });
   await settle(page);
 
   const addButton = page.getByRole('button', { name: /Add limit|Add .* limit|Set personal guardrail|Добавить лимит/i }).first();
@@ -343,12 +350,18 @@ test('grant +25% temporary boost for current period from quota drawer @S-486.6',
   try {
     await login(page, ownerEmail, ownerPassword);
 
-    await page.goto(`${studio}/admin/platform/quotas`);
+    await page.goto(`${studio}/admin/platform/quotas`, { waitUntil: 'domcontentloaded' });
     await settle(page);
 
     const policyRow = page.locator('[data-quota-metric]').first();
     if ((await policyRow.count()) === 0) {
-      await page.getByRole('button', { name: /Balanced Team/i }).click();
+      const directPresetBtn = page.getByRole('button', { name: /Balanced Team|Сбалансированная команда/i });
+      if (await directPresetBtn.isVisible().catch(() => false)) {
+        await directPresetBtn.click();
+      } else {
+        await page.getByTestId('quota-more-actions').click();
+        await page.getByRole('menuitem', { name: /Balanced Team|Сбалансированная команда/i }).click();
+      }
       const previewDialog = page.getByRole('dialog');
       await expect(previewDialog).toBeVisible();
       await previewDialog.getByRole('button', { name: /Apply preset|Применить пресет/i }).click();
@@ -399,13 +412,13 @@ test('Project Access quotas tab, Platform apps inline cap atomicity via POST /au
     const projectId = await resolveProjectId(gw);
     await login(page, ownerEmail, ownerPassword);
 
-    await page.goto(`${studio}/projects/${encodeURIComponent(projectId)}/access?tab=quotas`);
+    await page.goto(`${studio}/projects/${encodeURIComponent(projectId)}/access?tab=quotas`, { waitUntil: 'domcontentloaded' });
   await settle(page);
   await expect(page.locator('main')).toBeVisible();
   await expectNoHorizontalOverflow(page, `/projects/${projectId}/access?tab=quotas`);
 
   // Secured Platform apps spoke uses existing POST /auth/apps with optional inline cap
-  await page.goto(`${studio}/admin/platform/apps`);
+  await page.goto(`${studio}/admin/platform/apps`, { waitUntil: 'domcontentloaded' });
   await settle(page);
   await expect(page.getByRole('heading', { level: 1, name: /Platform apps|Приложения платформы/i })).toBeVisible();
   await expectNoHorizontalOverflow(page, '/admin/platform/apps');
@@ -428,7 +441,7 @@ test('Project Access quotas tab, Platform apps inline cap atomicity via POST /au
   await expect(page.getByText(appName, { exact: true })).toBeVisible();
   await expect(page.getByText('$0 / $10').first()).toBeVisible();
 
-    await page.goto(`${studio}/admin/platform/adapters`);
+    await page.goto(`${studio}/admin/platform/adapters`, { waitUntil: 'domcontentloaded' });
     await settle(page);
     await expect(page.getByRole('heading', { level: 1, name: /^Adapters$|Адаптеры/i })).toBeVisible();
   } finally {
@@ -476,7 +489,7 @@ test('developer Chat recovery card redacts parent USD figures and gates cleanup 
       expect(item.scopeType).not.toBe('tenant');
     }
 
-    await page.goto(`${studio}/account/quotas`);
+    await page.goto(`${studio}/account/quotas`, { waitUntil: 'domcontentloaded' });
     await settle(page);
     await expect(page.getByRole('heading', { level: 1, name: /My usage & limits|Мои лимиты и расход/i })).toBeVisible();
     await expect(page.getByTestId('parent-health-banner')).toContainText(/Exhausted|Исчерпан/i);
@@ -487,7 +500,7 @@ test('developer Chat recovery card redacts parent USD figures and gates cleanup 
     await page.addInitScript((id) => {
       localStorage.setItem('kb-studio-active-project', id);
     }, projectId);
-    await page.goto(`${studio}/p/agent`);
+    await page.goto(`${studio}/p/agent`, { waitUntil: 'domcontentloaded' });
     await settle(page, 900);
     const pill = page.getByRole('status').filter({ hasText: /Project\/Org limit|Лимит проекта\/организации/i }).first();
     await expect(pill).toBeVisible({ timeout: 10_000 });
@@ -551,7 +564,7 @@ test('secured Quotas Hub & Spokes responsive viewports (1440, 834, 390), Light/D
   for (const vp of viewports) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     for (const route of routes) {
-      await page.goto(`${studio}${route}`);
+      await page.goto(`${studio}${route}`, { waitUntil: 'domcontentloaded' });
       await settle(page);
       await expectNoHorizontalOverflow(page, `${vp.name} ${route}`);
     }
@@ -559,37 +572,37 @@ test('secured Quotas Hub & Spokes responsive viewports (1440, 834, 390), Light/D
 
   // Light <-> Dark theme persistence
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`${studio}/settings`);
+  await page.goto(`${studio}/settings`, { waitUntil: 'domcontentloaded' });
   await settle(page);
   try {
     await page.getByRole('radio', { name: 'Light', exact: true }).click();
     await settle(page, 250);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await page.goto(`${studio}/admin/platform/quotas`);
+    await page.goto(`${studio}/admin/platform/quotas`, { waitUntil: 'domcontentloaded' });
     await settle(page);
     await expectNoHorizontalOverflow(page, 'light /admin/platform/quotas');
 
-    await page.goto(`${studio}/settings`);
+    await page.goto(`${studio}/settings`, { waitUntil: 'domcontentloaded' });
     await settle(page);
     await page.getByRole('radio', { name: 'Dark', exact: true }).click();
     await settle(page, 250);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await page.goto(`${studio}/admin/platform/quotas`);
+    await page.goto(`${studio}/admin/platform/quotas`, { waitUntil: 'domcontentloaded' });
     await settle(page);
     await expectNoHorizontalOverflow(page, 'dark /admin/platform/quotas');
 
     // Live EN <-> RU toggle
-    await page.goto(`${studio}/settings`);
+    await page.goto(`${studio}/settings`, { waitUntil: 'domcontentloaded' });
     await settle(page);
     await page.getByRole('radio', { name: 'Русский' }).click();
     await settle(page, 300);
     await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
-    await page.goto(`${studio}/admin/platform/quotas`);
+    await page.goto(`${studio}/admin/platform/quotas`, { waitUntil: 'domcontentloaded' });
     await settle(page);
     await expect(page.getByRole('heading', { level: 1, name: 'Квоты и лимиты' })).toBeVisible();
     await expectNoHorizontalOverflow(page, 'ru /admin/platform/quotas');
   } finally {
-    await page.goto(`${studio}/settings`).catch(() => {});
+    await page.goto(`${studio}/settings`, { waitUntil: 'domcontentloaded' }).catch(() => {});
     await page.getByRole('radio', { name: 'English' }).click().catch(() => {});
     await page.getByRole('radio', { name: 'Automatic', exact: true }).first().click().catch(() => {});
   }
@@ -626,7 +639,7 @@ test('boost request workflow and Storage Cleanup Drawer effective PDP enforcemen
     await page.addInitScript((id) => {
       localStorage.setItem('kb-studio-active-project', id);
     }, projectId);
-    await page.goto(`${studio}/p/agent`);
+    await page.goto(`${studio}/p/agent`, { waitUntil: 'domcontentloaded' });
     await settle(page, 900);
     const composer = page.locator('textarea').first();
     await expect(composer).toBeVisible({ timeout: 10_000 });
@@ -656,7 +669,7 @@ test('boost request workflow and Storage Cleanup Drawer effective PDP enforcemen
     await expect(recoveryCard.getByText(/Boost requested|Запрос на увеличение/i)).toBeVisible();
 
     // 2. Navigate to Project Access -> Quotas tab, Approve unconditionally, verify state & stale 409.
-    await page.goto(`${studio}/projects/${encodeURIComponent(projectId)}/access?tab=quotas`);
+    await page.goto(`${studio}/projects/${encodeURIComponent(projectId)}/access?tab=quotas`, { waitUntil: 'domcontentloaded' });
     await settle(page);
     const approveBtn = page.getByRole('button', { name: /^Approve$|^Одобрить$/i }).first();
     await expect(approveBtn).toBeVisible({ timeout: 10_000 });
@@ -714,7 +727,7 @@ test('boost request workflow and Storage Cleanup Drawer effective PDP enforcemen
 
     await page.context().clearCookies();
     await login(page, viewer.email, viewer.password);
-    await page.goto(`${studio}/projects/${encodeURIComponent(projectId)}/access?tab=quotas`);
+    await page.goto(`${studio}/projects/${encodeURIComponent(projectId)}/access?tab=quotas`, { waitUntil: 'domcontentloaded' });
     await settle(page);
     await expect(page.getByRole('heading', { level: 1, name: /403|Forbidden|Доступ запрещён/i })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole('button', { name: /Delete selected prefixes|Удалить выбранные префиксы/i })).toHaveCount(0);
@@ -757,7 +770,7 @@ test('Agents session quota recovery card, Activity pause state, and Resume actio
     await page.addInitScript((id) => {
       localStorage.setItem('kb-studio-active-project', id);
     }, projectId);
-    await page.goto(`${studio}/p/agent`);
+    await page.goto(`${studio}/p/agent`, { waitUntil: 'domcontentloaded' });
     await settle(page, 900);
     await expectNoHorizontalOverflow(page, '/p/agent');
 
