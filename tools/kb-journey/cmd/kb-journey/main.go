@@ -1090,6 +1090,9 @@ func newRunCommand() *cobra.Command {
 				if regURL := strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL")); regURL != "" && strings.TrimSpace(hostEnv["KB_TEST_REGISTRY_URL"]) == "" {
 					hostEnv["KB_TEST_REGISTRY_URL"] = regURL
 				}
+				if managed.HostLogPath != "" && lookupSuiteEnv(hostEnv, "KB_HOST_STDOUT_LOG") == "" {
+					hostEnv["KB_HOST_STDOUT_LOG"] = managed.HostLogPath
+				}
 				if lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_DIR") == "" && lookupSuiteEnv(hostEnv, "KB_PROJECT_ROOT") == "" {
 					projDir, projID, err := provisionIsolatedSuiteProject(cmd.Context(), managed, hostEnv)
 					if err != nil {
@@ -1634,6 +1637,9 @@ func runShardSpecIsolated(
 			specEnv["KB_HOST_LOG_PATH"] = filepath.Join(sess.State().Dir, "host.jsonl")
 		}
 	}
+	if specManaged.HostLogPath != "" {
+		specEnv["KB_HOST_STDOUT_LOG"] = specManaged.HostLogPath
+	}
 	for k, v := range securedPasswords {
 		specEnv[k] = v
 	}
@@ -1671,6 +1677,9 @@ func runShardSpecIsolated(
 				if sess, sErr := host.NewSession(host.Config{InstallRoot: specManaged.PlatformRoot}); sErr == nil {
 					specEnv["KB_HOST_LOG_PATH"] = filepath.Join(sess.State().Dir, "host.jsonl")
 				}
+			}
+			if specManaged.HostLogPath != "" {
+				specEnv["KB_HOST_STDOUT_LOG"] = specManaged.HostLogPath
 			}
 			for k, v := range securedPasswords {
 				specEnv[k] = v
@@ -1730,6 +1739,16 @@ func runShardSpecIsolated(
 		}
 		if seedRes.VasyaPATToken != "" {
 			specEnv["KB_JOURNEY_VASYA_PAT_TOKEN"] = seedRes.VasyaPATToken
+		}
+		if specManaged.WorkDir != "" {
+			memberKBHome := filepath.Join(specManaged.WorkDir, "member-kb-home")
+			if mkErr := os.MkdirAll(memberKBHome, 0o750); mkErr == nil {
+				if authErr := host.AuthenticateCLISession(ctx, specBaseURL, memberKBHome, "member@kb-labs.local", memberPass); authErr != nil {
+					writeJourneyWarn(opts.ErrOut, "AuthenticateCLISession(member) for %s: %v", loadedSpec.Name, authErr)
+				} else {
+					specEnv["KB_JOURNEY_MEMBER_KB_HOME"] = memberKBHome
+				}
+			}
 		}
 	}
 

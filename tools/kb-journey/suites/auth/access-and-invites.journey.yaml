@@ -102,6 +102,8 @@ scenarios:
         cli:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
+          env:
+            KB_HOME: "${{ env.KB_JOURNEY_MEMBER_KB_HOME }}"
           args:
             - auth
             - reset-link
@@ -382,6 +384,15 @@ scenarios:
             - "${{ vars.memberEmail }}"
             - active
           noSecret: true
+      - id: member-login-after-enable
+        name: Acquire fresh member session after re-enable (disabling revoked the prior session)
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.memberEmail }}"
+          passwordEnv: "${{ vars.memberPasswordEnv }}"
+          role: member
+          mode: secured
       - id: promote-member-to-admin
         name: Change active member role to org-admin via canonical PUT /auth/users/:id/roles
         cases:
@@ -412,7 +423,7 @@ scenarios:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
           headers:
-            Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
+            Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:
           status: 200
           contains:
@@ -448,7 +459,7 @@ scenarios:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
           headers:
-            Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
+            Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:
           status: 200
           notContains:
