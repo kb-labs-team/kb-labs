@@ -80,8 +80,12 @@ esac
 	if err := os.WriteFile(kbCreateScript, []byte(`#!/bin/sh
 set -eu
 case "$*" in
-  *"missing-index.json"*)
-    echo '{"ok":false,"error":{"code":"KB_INDEX_MISSING"}}' >&2
+  *"missing-index.json"*|*"tampered-release-index.json"*)
+    echo '{"ok":false,"error":{"code":"KB_INDEX_INVALID"}}' >&2
+    exit 1
+    ;;
+  *"rollback"*"nonexistent-journey-snapshot"*)
+    echo '{"ok":false,"error":{"code":"KB_SNAPSHOT_NOT_FOUND"}}' >&2
     exit 1
     ;;
   *"update --plan"*)

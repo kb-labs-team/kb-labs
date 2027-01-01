@@ -422,6 +422,7 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
+          useAuth: false
           headers:
             Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:
@@ -458,6 +459,7 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
+          useAuth: false
           headers:
             Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:

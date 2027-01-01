@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kb-labs/kb-journey/internal/cases"
 )
@@ -55,40 +58,68 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("preserve dirty workflow task worktree across daemon restart", []string{"S-198.8"}, func(ctx *cases.Context) error {
-		res, err := runCLI(ctx, resolved, "logs", "query", "--json")
-		if err != nil {
+		checkPreserved := func() (bool, error) {
+			res, err := runCLI(ctx, resolved, "logs", "query", "--json")
+			if err != nil {
+				return false, err
+			}
+			if res.exitCode != 0 {
+				return false, fmt.Errorf("kb logs query --json exited %d: %s", res.exitCode, truncateOutput(res.stdout))
+			}
+			env, err := decodeEnvelope(res.stdout, "kb logs query --json")
+			if err != nil {
+				return false, err
+			}
+			records := extractLogsArray(env)
+			if records == nil {
+				return false, errors.New("kb logs query --json omitted data.data.logs array")
+			}
+			for _, raw := range records {
+				ws, _ := raw.(map[string]any)
+				msg := stringField(ws, "msg")
+				if msg == "" {
+					msg = stringField(ws, "message")
+				}
+				if !strings.Contains(msg, "Preserved workflow worktree for recovery") {
+					continue
+				}
+				wsID := stringField(ws, "workspaceId")
+				if wsID == "" {
+					wsID = stringField(ws, "id")
+				}
+				wsStatus := stringField(ws, "status")
+				wsPath := stringField(ws, "path")
+				if wsID == "" || wsStatus != "preserved" || !filepath.IsAbs(wsPath) {
+					return false, fmt.Errorf("invalid preserved workspace log record: id=%q status=%q path=%q", wsID, wsStatus, wsPath)
+				}
+				return true, nil
+			}
+			return false, nil
+		}
+		if found, err := checkPreserved(); err != nil {
 			return err
-		}
-		if res.exitCode != 0 {
-			return fmt.Errorf("kb logs query --json exited %d: %s", res.exitCode, truncateOutput(res.stdout))
-		}
-		env, err := decodeEnvelope(res.stdout, "kb logs query --json")
-		if err != nil {
-			return err
-		}
-		records := extractLogsArray(env)
-		if records == nil {
-			return errors.New("kb logs query --json omitted data.data.logs array")
-		}
-		for _, raw := range records {
-			ws, _ := raw.(map[string]any)
-			msg := stringField(ws, "msg")
-			if msg == "" {
-				msg = stringField(ws, "message")
-			}
-			if !strings.Contains(msg, "Preserved workflow worktree for recovery") {
-				continue
-			}
-			wsID := stringField(ws, "workspaceId")
-			if wsID == "" {
-				wsID = stringField(ws, "id")
-			}
-			wsStatus := stringField(ws, "status")
-			wsPath := stringField(ws, "path")
-			if wsID == "" || wsStatus != "preserved" || !filepath.IsAbs(wsPath) {
-				return fmt.Errorf("invalid preserved workspace log record: id=%q status=%q path=%q", wsID, wsStatus, wsPath)
-			}
+		} else if found {
 			return nil
+		}
+		// Seed a dirty linked worktree and restart the platform host so the real
+		// workflow daemon emits "Preserved workflow worktree for recovery" on startup.
+		if strings.TrimSpace(resolved.PlatformRoot) != "" && strings.TrimSpace(resolved.ProjectDir) != "" {
+			wtDir := filepath.Join(resolved.ProjectDir, ".kb", "worktrees", "journey-dirty-recovery")
+			if err := seedDirtyWorktreeFixture(ctx, resolved.ProjectDir, wtDir); err != nil {
+				return fmt.Errorf("seed dirty worktree for S-198.8: %w", err)
+			}
+			restartCmd := exec.CommandContext(ctx.Ctx, resolved.KBCreateBin, "restart", "--platform-root", resolved.PlatformRoot, "--json")
+			restartCmd.Env = mergeEnv(os.Environ(), resolved.Env)
+			if out, err := restartCmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("kb-create restart for S-198.8 failed: %w (%s)", err, truncateOutput(string(out)))
+			}
+			deadline := time.Now().Add(30 * time.Second)
+			for time.Now().Before(deadline) {
+				if found, err := checkPreserved(); err == nil && found {
+					return nil
+				}
+				time.Sleep(resolved.PollInterval)
+			}
 		}
 		return errors.New("workflow daemon startup logs did not report a preserved worktree record")
 	})
@@ -277,6 +308,20 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 	})
 
 	return suite
+}
+
+func seedDirtyWorktreeFixture(ctx *cases.Context, projectDir, wtDir string) error {
+	if err := os.MkdirAll(filepath.Dir(wtDir), 0o750); err != nil {
+		return err
+	}
+	if _, err := os.Stat(wtDir); os.IsNotExist(err) {
+		add := exec.CommandContext(ctx.Ctx, "git", "worktree", "add", "--detach", wtDir, "HEAD")
+		add.Dir = projectDir
+		if out, err := add.CombinedOutput(); err != nil {
+			return fmt.Errorf("git worktree add: %w (%s)", err, truncateOutput(string(out)))
+		}
+	}
+	return os.WriteFile(filepath.Join(wtDir, "uncommitted-recovery.txt"), []byte("dirty-before-restart\n"), 0o600)
 }
 
 func extractLogsArray(envelope map[string]any) []any {

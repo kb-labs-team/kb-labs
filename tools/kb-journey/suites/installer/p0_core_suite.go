@@ -14,7 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/kb-journey/internal/cases"
+	"github.com/kb-labs/kb-journey/internal/fixtures"
 )
 
 const defaultP0CLITimeout = 120 * time.Second
@@ -124,10 +126,22 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 
 	// S-023: Platform update from sealed index, preservation, refusal, and rollback.
 	suite.Step("plan platform update from sealed index and inspect non-empty plan", []string{"S-023.1", "S-023.2", "S-023.3", "S-023.4", "S-023.5"}, func(ctx *cases.Context) error {
-		if strings.TrimSpace(resolved.UpdatedIndexPath) == "" {
-			return errors.New("S-023 requires KB_JOURNEY_UPDATED_INDEX_PATH")
+		indexPath := strings.TrimSpace(resolved.UpdatedIndexPath)
+		receiptChannel := readActiveReceiptChannel(resolved.PlatformRoot)
+		if indexPath == "" {
+			generatedPath, genErr := writeSealedUpdateIndexFixture(resolved, receiptChannel, "release-index-update.json")
+			if genErr != nil {
+				return fmt.Errorf("S-023 requires KB_JOURNEY_UPDATED_INDEX_PATH or valid repo contracts: %w", genErr)
+			}
+			indexPath = generatedPath
 		}
-		res, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "plan", "--json", "--platform-root", resolved.PlatformRoot, "--index", resolved.UpdatedIndexPath)
+		ctx.Provide("s023UpdatedIndexPath", indexPath)
+		ctx.Provide("s023ReceiptChannel", string(receiptChannel))
+		planArgs := []string{"plan", "--json", "--platform-root", resolved.PlatformRoot, "--index", indexPath}
+		if receiptChannel != "" {
+			planArgs = append(planArgs, "--platform-channel", string(receiptChannel))
+		}
+		res, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, planArgs...)
 		if err != nil {
 			return err
 		}
@@ -194,6 +208,7 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 	// Unit/contract tests cover S-023.12-23 in tools/kb-create/v2/cmd/kb-create-v2/update*_test.go;
 	// dedicated multi-version update interruption journey is tracked for Wave 7.
 	suite.Step("verify update channel inheritance, digest guards, and rollback recovery", []string{"S-023.12", "S-023.13", "S-023.14", "S-023.15", "S-023.16", "S-023.17", "S-023.18", "S-023.19", "S-023.20", "S-023.21", "S-023.22", "S-023.23"}, func(ctx *cases.Context) error {
+		// 1. Missing sealed index fails closed with typed error.
 		badRes, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "update", "--json", "--platform-root", resolved.PlatformRoot, "--index", filepath.Join(resolved.ProjectDir, "missing-index.json"))
 		if err != nil {
 			return err
@@ -201,6 +216,50 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 		if err := requireP0TypedError(badRes, "update with missing sealed index"); err != nil {
 			return err
 		}
+
+		// 2. Channel inheritance: plan against a sealed index matching the active receipt channel without overriding --platform-channel.
+		indexPath := strings.TrimSpace(resolved.UpdatedIndexPath)
+		if v, err := ctx.MustRequireString("s023UpdatedIndexPath"); err == nil && strings.TrimSpace(v) != "" {
+			indexPath = strings.TrimSpace(v)
+		}
+		if indexPath != "" {
+			inheritRes, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "plan", "--json", "--platform-root", resolved.PlatformRoot, "--index", indexPath)
+			if err != nil {
+				return err
+			}
+			if _, err := requireP0JSONSuccess(inheritRes, "kb-create plan channel inheritance"); err != nil {
+				return err
+			}
+
+			// 3. Digest guard: tampering with a sealed release index must fail closed (preserving Ed25519 signature & digest checks).
+			if origBytes, readErr := os.ReadFile(indexPath); readErr == nil && len(origBytes) > 0 {
+				tamperDir, mkErr := os.MkdirTemp("", "kb-s023-tamper-*")
+				if mkErr == nil {
+					defer os.RemoveAll(tamperDir)
+					tamperedIndex := filepath.Join(tamperDir, "tampered-release-index.json")
+					tampered := tamperReleaseIndexBytes(origBytes)
+					if wErr := os.WriteFile(tamperedIndex, tampered, 0o600); wErr == nil {
+						tamperRes, tErr := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "plan", "--json", "--platform-root", resolved.PlatformRoot, "--index", tamperedIndex)
+						if tErr != nil {
+							return tErr
+						}
+						if err := requireP0TypedError(tamperRes, "plan with tampered sealed release index"); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
+
+		// 4. Rollback guard: rejecting an unknown snapshot fails closed without disturbing platform status.
+		rbRes, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "rollback", "--platform-root", resolved.PlatformRoot, "--snapshot", "nonexistent-journey-snapshot", "--yes", "--json")
+		if err != nil {
+			return err
+		}
+		if err := requireP0TypedError(rbRes, "rollback with unknown snapshot"); err != nil {
+			return err
+		}
+
 		statRes, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "status", "--platform-root", resolved.PlatformRoot, "--json")
 		if err != nil {
 			return err
@@ -592,6 +651,83 @@ func requireP0TypedError(res p0CLIResult, label string) error {
 		return fmt.Errorf("expected %s to emit a typed error code envelope, got: %s", label, combined)
 	}
 	return nil
+}
+
+func readActiveReceiptChannel(platformRoot string) contracts.Channel {
+	candidates := []string{
+		filepath.Join(platformRoot, ".kb", "v2", "receipt.json"),
+		filepath.Join(platformRoot, "current", ".kb", "v2", "receipt.json"),
+	}
+	for _, receiptPath := range candidates {
+		raw, err := os.ReadFile(receiptPath)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Plan struct {
+				Request struct {
+					PlatformChannel string `json:"platformChannel"`
+					Channel         string `json:"channel"`
+				} `json:"request"`
+			} `json:"plan"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			continue
+		}
+		ch := strings.TrimSpace(doc.Plan.Request.PlatformChannel)
+		if ch == "" {
+			ch = strings.TrimSpace(doc.Plan.Request.Channel)
+		}
+		if ch != "" {
+			return contracts.Channel(ch)
+		}
+	}
+	return contracts.ChannelStable
+}
+
+func writeSealedUpdateIndexFixture(cfg P0CoreConfig, channel contracts.Channel, filename string) (string, error) {
+	repoRoot := lookupP0Env(cfg.Env, "KB_JOURNEY_REPO_ROOT")
+	if repoRoot == "" {
+		dir, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		for {
+			if _, statErr := os.Stat(filepath.Join(dir, "tools", "kb-create", "v2", "contracts", "platform-layout.json")); statErr == nil {
+				repoRoot = dir
+				break
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				return "", errors.New("could not locate repository root for fixtures.LoadContracts")
+			}
+			dir = parent
+		}
+	}
+	c, err := fixtures.LoadContracts(repoRoot)
+	if err != nil {
+		return "", err
+	}
+	tmpDir, err := os.MkdirTemp("", "kb-s023-index-*")
+	if err != nil {
+		return "", err
+	}
+	return fixtures.WriteReleaseIndexFixture(tmpDir, c, fixtures.ReleaseIndexOpts{
+		Filename: filename,
+		Channel:  channel,
+	})
+}
+
+func tamperReleaseIndexBytes(orig []byte) []byte {
+	var doc map[string]any
+	if err := json.Unmarshal(orig, &doc); err == nil && doc != nil {
+		doc["digest"] = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+		if encoded, mErr := json.MarshalIndent(doc, "", "  "); mErr == nil {
+			return append(encoded, '\n')
+		}
+	}
+	out := append([]byte(nil), orig...)
+	return append(out, []byte("\n/* tampered */\n")...)
 }
 
 func mustMarshal(v any) []byte {

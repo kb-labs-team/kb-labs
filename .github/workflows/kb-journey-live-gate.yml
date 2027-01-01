@@ -1035,6 +1035,7 @@ jobs:
       - name: Run registered Go suites and emit timing report
         env:
           BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-archive/kb-journey-base-snapshot.tar
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
@@ -1048,6 +1049,16 @@ jobs:
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
           chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
           export PATH="$BIN_DIR:$PATH"
+          if [[ -z "${KB_TEST_REGISTRY_URL:-}" && -s "$REG_WORK/candidate-registry.url" ]]; then
+            KB_TEST_REGISTRY_URL="$(head -n1 "$REG_WORK/candidate-registry.url" | tr -d '[:space:]')"
+            export KB_TEST_REGISTRY_URL
+          fi
+          if [[ -n "${KB_TEST_REGISTRY_URL:-}" ]]; then
+            export NPM_CONFIG_REGISTRY="$KB_TEST_REGISTRY_URL"
+          fi
+          if [[ -n "${KB_CANDIDATE_COMMIT_VERSION:-}" ]]; then
+            export KB_CANDIDATE_COMMIT_VERSION
+          fi
 
           now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 
@@ -1220,6 +1231,7 @@ jobs:
       - name: Run registered Go suites on macOS and emit timing report
         env:
           BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-archive/kb-journey-base-snapshot-macos.tar
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
@@ -1233,6 +1245,16 @@ jobs:
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
           chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
           export PATH="$BIN_DIR:$PATH"
+          if [[ -z "${KB_TEST_REGISTRY_URL:-}" && -s "$REG_WORK/candidate-registry.url" ]]; then
+            KB_TEST_REGISTRY_URL="$(head -n1 "$REG_WORK/candidate-registry.url" | tr -d '[:space:]')"
+            export KB_TEST_REGISTRY_URL
+          fi
+          if [[ -n "${KB_TEST_REGISTRY_URL:-}" ]]; then
+            export NPM_CONFIG_REGISTRY="$KB_TEST_REGISTRY_URL"
+          fi
+          if [[ -n "${KB_CANDIDATE_COMMIT_VERSION:-}" ]]; then
+            export KB_CANDIDATE_COMMIT_VERSION
+          fi
 
           now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 

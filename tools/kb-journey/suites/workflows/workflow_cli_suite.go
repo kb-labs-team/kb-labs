@@ -28,6 +28,8 @@ const (
 // Config configures the workflow CLI Go Journey suite.
 type Config struct {
 	CLIBin           string
+	KBCreateBin      string
+	PlatformRoot     string
 	ProjectDir       string
 	ProjectBDir      string
 	Env              map[string]string
@@ -345,6 +347,18 @@ func normalizeConfig(cfg Config) Config {
 	}
 	if strings.TrimSpace(out.CLIBin) == "" {
 		out.CLIBin = "kb"
+	}
+	if strings.TrimSpace(out.KBCreateBin) == "" {
+		out.KBCreateBin = lookupEnv(out.Env, "KB_CREATE_BIN")
+	}
+	if strings.TrimSpace(out.KBCreateBin) == "" {
+		out.KBCreateBin = "kb-create"
+	}
+	if strings.TrimSpace(out.PlatformRoot) == "" {
+		out.PlatformRoot = lookupEnv(out.Env, "KB_JOURNEY_PLATFORM_ROOT")
+	}
+	if strings.TrimSpace(out.PlatformRoot) == "" {
+		out.PlatformRoot = lookupEnv(out.Env, "KB_PLATFORM_ROOT")
 	}
 	if strings.TrimSpace(out.ProjectDir) == "" {
 		out.ProjectDir = lookupEnv(out.Env, "KB_JOURNEY_PROJECT_DIR")

@@ -155,18 +155,21 @@ type ManagedHost struct {
 	envMap     map[string]string
 	ownWorkDir bool
 
-	mu          sync.Mutex
-	cmd         *exec.Cmd
-	pid         int
-	pgid        int
-	logFile     *os.File
-	waitDone    chan error
-	exited      bool
-	exitErr     error
-	started     bool
-	stopped     bool
-	failed      bool
-	dossierPath string
+	mu             sync.Mutex
+	cmd            *exec.Cmd
+	pid            int
+	pgid           int
+	viaKBCreate    bool
+	kbCreateBin    string
+	supervisorRoot string
+	logFile        *os.File
+	waitDone       chan error
+	exited         bool
+	exitErr        error
+	started        bool
+	stopped        bool
+	failed         bool
+	dossierPath    string
 }
 
 // AllocatePorts allocates count distinct free loopback TCP ports on 127.0.0.1.
@@ -473,6 +476,9 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 	cmdDir := strings.TrimSpace(h.cfg.CmdDir)
 	healthURL := h.HealthURL
 	readyTimeout := h.cfg.ReadyTimeout
+	viaKBCreate := false
+	kbCreateBin := ""
+	supervisorRoot := ""
 
 	if command == "" {
 		layout, layoutErr := versionroot.ForPlatformPath(h.PlatformRoot)
@@ -488,11 +494,6 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 			h.mu.Unlock()
 			_, _ = h.WriteDossier("")
 			return fmt.Errorf("managed host has no command and no active host receipt in %q: %w", h.PlatformRoot, specErr)
-		}
-		command = spec.Command
-		args = append([]string(nil), spec.Args...)
-		if cmdDir == "" {
-			cmdDir = spec.WorkingDir
 		}
 		if h.cfg.HealthURL == "" && spec.HealthURL != "" {
 			healthURL = rewriteHealthURL(h.BaseURL, spec.HealthURL)
@@ -510,6 +511,23 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 			}
 		}
 		syncDerivedURLs(h.envMap, nil)
+
+		if resolvedBin := resolveKBCreateBinary(layout.InstallRoot(), h.envMap); resolvedBin != "" {
+			// Launch via `kb-create start` so the detached supervisor creates
+			// supervisor.pid and control.json required by `kb-create restart`/`stop`.
+			viaKBCreate = true
+			kbCreateBin = resolvedBin
+			supervisorRoot = layout.InstallRoot()
+			command = resolvedBin
+			args = []string{"start", "--json", "--platform-root", supervisorRoot}
+			cmdDir = supervisorRoot
+		} else {
+			command = spec.Command
+			args = append([]string(nil), spec.Args...)
+			if cmdDir == "" {
+				cmdDir = spec.WorkingDir
+			}
+		}
 	}
 
 	if err := os.MkdirAll(filepath.Dir(h.HostLogPath), 0o750); err != nil {
@@ -557,6 +575,9 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 	h.cmd = cmd
 	h.pid = pid
 	h.pgid = pgid
+	h.viaKBCreate = viaKBCreate
+	h.kbCreateBin = kbCreateBin
+	h.supervisorRoot = supervisorRoot
 	h.logFile = logFile
 	h.waitDone = waitDone
 	h.started = true
@@ -572,6 +593,57 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 		waitDone <- err
 		close(waitDone)
 	}()
+
+	if viaKBCreate {
+		startCtx, cancelStart := context.WithTimeout(ctx, readyTimeout+10*time.Second)
+		defer cancelStart()
+		select {
+		case waitErr := <-waitDone:
+			if waitErr != nil {
+				h.markFailed()
+				stopCtx, cancelStop := context.WithTimeout(context.Background(), h.cfg.StopGrace+killWaitTimeout+time.Second)
+				defer cancelStop()
+				stopErr := h.Stop(stopCtx)
+				dossierDir := h.DossierPath()
+				if dossierDir == "" {
+					dossierDir, _ = h.WriteDossier("")
+				}
+				tail := readLogTail(h.HostLogPath, hostLogResidueLimit)
+				if tail != "" {
+					tail = diag.RedactText(tail, h.EnvMap())
+					return errors.Join(fmt.Errorf("kb-create start failed for %s (exit=%v, dossier=%s)\n%s", healthURL, waitErr, dossierDir, tail), stopErr)
+				}
+				return errors.Join(fmt.Errorf("kb-create start failed for %s (exit=%v, dossier=%s)", healthURL, waitErr, dossierDir), stopErr)
+			}
+		case <-startCtx.Done():
+			h.markFailed()
+			stopCtx, cancelStop := context.WithTimeout(context.Background(), h.cfg.StopGrace+killWaitTimeout+time.Second)
+			defer cancelStop()
+			stopErr := h.Stop(stopCtx)
+			dossierDir := h.DossierPath()
+			if dossierDir == "" {
+				dossierDir, _ = h.WriteDossier("")
+			}
+			return errors.Join(fmt.Errorf("kb-create start timed out for %s (dossier=%s): %w", healthURL, dossierDir, startCtx.Err()), stopErr)
+		}
+		if err := WaitHealthy(startCtx, healthURL, readyTimeout, h.cfg.PollInterval, h.cfg.HTTPClient); err != nil {
+			h.markFailed()
+			stopCtx, cancelStop := context.WithTimeout(context.Background(), h.cfg.StopGrace+killWaitTimeout+time.Second)
+			defer cancelStop()
+			stopErr := h.Stop(stopCtx)
+			dossierDir := h.DossierPath()
+			if dossierDir == "" {
+				dossierDir, _ = h.WriteDossier("")
+			}
+			tail := readLogTail(h.HostLogPath, hostLogResidueLimit)
+			if tail != "" {
+				tail = diag.RedactText(tail, h.EnvMap())
+				return errors.Join(fmt.Errorf("supervised host failed readiness at %s (dossier=%s): %w\n%s", healthURL, dossierDir, err, tail), stopErr)
+			}
+			return errors.Join(fmt.Errorf("supervised host failed readiness at %s (dossier=%s): %w", healthURL, dossierDir, err), stopErr)
+		}
+		return nil
+	}
 
 	healthCtx, cancelHealth := context.WithTimeout(ctx, readyTimeout)
 	defer cancelHealth()
@@ -640,6 +712,10 @@ func (h *ManagedHost) Stop(ctx context.Context) error {
 	}
 	cmd := h.cmd
 	pgid := h.pgid
+	viaKBCreate := h.viaKBCreate
+	kbCreateBin := h.kbCreateBin
+	supervisorRoot := h.supervisorRoot
+	envSnapshot := h.isolatedEnvLocked()
 	logFile := h.logFile
 	grace := h.cfg.StopGrace
 	alreadyExited := h.exited
@@ -648,6 +724,14 @@ func (h *ManagedHost) Stop(ctx context.Context) error {
 	h.mu.Unlock()
 
 	var errs []error
+	if viaKBCreate && kbCreateBin != "" && supervisorRoot != "" {
+		stopCmd := exec.CommandContext(ctx, kbCreateBin, "stop", "--json", "--platform-root", supervisorRoot)
+		stopCmd.Dir = supervisorRoot
+		stopCmd.Env = envSnapshot
+		if out, err := stopCmd.CombinedOutput(); err != nil && !strings.Contains(string(out), "not running") {
+			errs = append(errs, fmt.Errorf("kb-create stop --platform-root %s failed: %w (%s)", supervisorRoot, err, strings.TrimSpace(string(out))))
+		}
+	}
 	if err := terminateProcessGroup(cmd, pgid); err != nil {
 		errs = append(errs, fmt.Errorf("send SIGTERM to process group %d: %w", pgid, err))
 	}
@@ -1432,6 +1516,26 @@ func isLoopbackHTTPURL(raw string) bool {
 	return host == "127.0.0.1" || host == "localhost"
 }
 
+func resolveKBCreateBinary(installRoot string, envMap map[string]string) string {
+	candidates := []string{
+		strings.TrimSpace(envMap["KB_CREATE_BIN"]),
+		strings.TrimSpace(os.Getenv("KB_CREATE_BIN")),
+		filepath.Join(installRoot, "bin", "kb-create"),
+	}
+	for _, c := range candidates {
+		if c == "" {
+			continue
+		}
+		if info, err := os.Stat(c); err == nil && info.Mode().IsRegular() {
+			return c
+		}
+	}
+	if found, err := exec.LookPath("kb-create"); err == nil {
+		return found
+	}
+	return ""
+}
+
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if trimmed := strings.TrimSpace(v); trimmed != "" {
@@ -1520,7 +1624,7 @@ func buildManagedEnvMap(
 			env[key] = v
 		}
 	}
-	for _, key := range []string{"PLAYWRIGHT_BROWSERS_PATH", "NODE_PATH", "STUDIO_URL", "KB_STUDIO_URL", "STUDIO_PORT", "KB_STUDIO_PORT", "KB_TEST_REGISTRY_URL"} {
+	for _, key := range []string{"PLAYWRIGHT_BROWSERS_PATH", "NODE_PATH", "STUDIO_URL", "KB_STUDIO_URL", "STUDIO_PORT", "KB_STUDIO_PORT", "KB_TEST_REGISTRY_URL", "NPM_CONFIG_REGISTRY", "KB_CANDIDATE_COMMIT_VERSION", "KB_CANDIDATE_COMMIT_INTEGRITY"} {
 		if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
 			env[key] = v
 		}
