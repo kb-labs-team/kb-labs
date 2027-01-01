@@ -325,7 +325,7 @@ scenarios:
             Content-Type: application/json
           json:
             pluginId: "${{ vars.auditPluginId }}"
-            handlerRef: "./dist/commands/run.js"
+            handlerRef: "./commands/run.js"
             projectId: "${{ vars.projectAlphaId }}"
             surfaceKind: cli
             commandPath: "audit-demo run"

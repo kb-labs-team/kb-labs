@@ -91,6 +91,8 @@ scenarios:
             - "${{ vars.secondaryBaseUrl }}"
             - --registry
             - "${{ vars.registryUrl }}"
+            - --marketplace-npm-url
+            - "${{ vars.registryUrl }}"
             - --binary-source
             - "${{ vars.binarySourceUrl }}"
         expect:
@@ -473,6 +475,8 @@ scenarios:
             - "${{ vars.releaseIndexPath }}"
             - --registry
             - "${{ vars.registryUrl }}"
+            - --marketplace-npm-url
+            - "${{ vars.registryUrl }}"
             - --binary-source
             - "${{ vars.binarySourceUrl }}"
             - --json
@@ -508,6 +512,8 @@ scenarios:
             - --index
             - "${{ vars.releaseIndexPath }}"
             - --registry
+            - "${{ vars.registryUrl }}"
+            - --marketplace-npm-url
             - "${{ vars.registryUrl }}"
             - --binary-source
             - "${{ vars.binarySourceUrl }}"
