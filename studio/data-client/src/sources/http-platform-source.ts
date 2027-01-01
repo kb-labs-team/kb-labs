@@ -7,7 +7,12 @@ import type { HttpClient } from '../client/http-client';
 import type {
   ApplyPlatformUpdateInput,
   ApplyPlatformUpdateResult,
+  ExternalMcpClientInstallResult,
+  ExternalMcpClientRemoveResult,
+  ExternalMcpClientsSnapshot,
+  ExternalMcpTokenMode,
   FreshGatewayHealth,
+  ManagedExternalMcpClient,
   PatchPlatformAdapterInput,
   PatchPlatformAdapterResult,
   PlatformAdaptersSnapshot,
@@ -293,5 +298,44 @@ export class HttpPlatformSource implements PlatformDataSource {
         },
       },
     );
+  }
+
+  async getExternalMcpClients(
+    projectId: string,
+    tokenMode: ExternalMcpTokenMode = 'shared',
+  ): Promise<ExternalMcpClientsSnapshot> {
+    return this.client.fetch<ExternalMcpClientsSnapshot>('/platform/mcp/clients', {
+      params: { projectId, tokenMode },
+    });
+  }
+
+  async installExternalMcpClient(input: {
+    projectId: string;
+    client: ManagedExternalMcpClient;
+    tokenMode?: ExternalMcpTokenMode;
+  }): Promise<ExternalMcpClientInstallResult> {
+    return this.client.fetch<ExternalMcpClientInstallResult>('/platform/mcp/clients/install', {
+      method: 'POST',
+      data: {
+        projectId: input.projectId,
+        client: input.client,
+        tokenMode: input.tokenMode ?? 'shared',
+      },
+    });
+  }
+
+  async removeExternalMcpClient(input: {
+    projectId: string;
+    client: ManagedExternalMcpClient;
+    tokenMode?: ExternalMcpTokenMode;
+  }): Promise<ExternalMcpClientRemoveResult> {
+    return this.client.fetch<ExternalMcpClientRemoveResult>('/platform/mcp/clients/remove', {
+      method: 'POST',
+      data: {
+        projectId: input.projectId,
+        client: input.client,
+        tokenMode: input.tokenMode ?? 'shared',
+      },
+    });
   }
 }

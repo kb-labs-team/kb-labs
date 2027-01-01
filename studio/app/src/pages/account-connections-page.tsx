@@ -461,6 +461,7 @@ export function AccountConnectionsPage() {
           builtinLoading={effectiveConnectProjectId === projectId && mcpQuery.isLoading}
           mcpAuthRequired={snapshot?.mcpAuthRequired ?? true}
           canMintTokens={connectCanMintTokens}
+          securedMode={securedMode}
           initialClient={initialClient}
           onFallbackCopy={setFallbackCopy}
         />

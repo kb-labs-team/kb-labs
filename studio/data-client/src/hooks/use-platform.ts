@@ -6,6 +6,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   ApplyPlatformUpdateInput,
+  ExternalMcpTokenMode,
+  ManagedExternalMcpClient,
   PatchPlatformAdapterInput,
   PlatformDataSource,
   PlatformMcpPolicy,
@@ -375,6 +377,65 @@ export function useDisconnectMcpOAuth(source: PlatformDataSource) {
         throw new Error('Disconnecting MCP OAuth grant is unavailable.');
       }
       return source.disconnectMcpOAuth(input);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.platform.all });
+    },
+  });
+}
+
+export function useExternalMcpClients(
+  source: PlatformDataSource | undefined,
+  projectId: string | null | undefined,
+  tokenMode: ExternalMcpTokenMode = 'shared',
+  enabled = true,
+) {
+  const normalizedProjectId = projectId ?? undefined;
+  return useQuery({
+    queryKey: qk.platform.mcpClients(normalizedProjectId, tokenMode),
+    enabled: Boolean(enabled && normalizedProjectId && source?.getExternalMcpClients),
+    queryFn: () => {
+      if (!source?.getExternalMcpClients || !normalizedProjectId) {
+        throw new Error('Inspecting external MCP clients is unavailable.');
+      }
+      return source.getExternalMcpClients(normalizedProjectId, tokenMode);
+    },
+    staleTime: 10_000,
+    retry: 1,
+  });
+}
+
+export function useInstallExternalMcpClient(source: PlatformDataSource | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      projectId: string;
+      client: ManagedExternalMcpClient;
+      tokenMode?: ExternalMcpTokenMode;
+    }) => {
+      if (!source?.installExternalMcpClient) {
+        throw new Error('Installing external MCP client configuration is unavailable.');
+      }
+      return source.installExternalMcpClient(input);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.platform.all });
+    },
+  });
+}
+
+export function useRemoveExternalMcpClient(source: PlatformDataSource | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      projectId: string;
+      client: ManagedExternalMcpClient;
+      tokenMode?: ExternalMcpTokenMode;
+    }) => {
+      if (!source?.removeExternalMcpClient) {
+        throw new Error('Removing external MCP client configuration is unavailable.');
+      }
+      return source.removeExternalMcpClient(input);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: qk.platform.all });

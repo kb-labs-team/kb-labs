@@ -91,6 +91,15 @@ import {
   type McpServerProposalRecord,
 } from "./mcp-server-proposals.js";
 import { buildHostPrincipalFromRequest } from "./projects-routes.js";
+import {
+  ExternalMcpClientError,
+  inspectExternalMcpClients,
+  installExternalMcpClient,
+  isManagedExternalMcpClient,
+  parseExternalMcpTokenMode,
+  removeExternalMcpClient,
+  type ExternalMcpClientsOptions,
+} from "./external-mcp-clients.js";
 
 /**
  * Check whether a principal is an owner of the *installation* itself
@@ -242,6 +251,7 @@ export interface PlatformMcpRoutesOptions {
     readonly bootstrapTenantId?: string;
   } | undefined;
   readonly verifyProjectRuntimeToken?: (projectId: string, token: string) => boolean;
+  readonly externalMcpClients?: ExternalMcpClientsOptions;
 }
 
 interface McpWriteBody {
@@ -350,11 +360,91 @@ function isDelegatedOrNonHumanSource(source: AuthContext["source"]): boolean {
   );
 }
 
-function isLoopbackIp(ip: string | undefined): boolean {
+const LOCAL_FORWARDING_HEADERS = [
+  "x-forwarded-for",
+  "x-real-ip",
+  "forwarded",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "x-forwarded-port",
+  "x-forwarded-server",
+  "x-original-forwarded-for",
+  "x-cluster-client-ip",
+  "via",
+  "cf-connecting-ip",
+  "true-client-ip",
+  "fly-client-ip",
+  "x-proxy-user",
+  "x-remote-user",
+  "x-auth-request-user",
+] as const;
+
+const LOOPBACK_IPV4_RE = /^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+
+function isStrictLoopbackIp(ip: string | undefined): boolean {
   if (!ip) {
     return false;
   }
-  return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+  const normalized = ip.toLowerCase();
+  return (
+    normalized === "::1"
+    || LOOPBACK_IPV4_RE.test(normalized)
+    || (normalized.startsWith("::ffff:") && LOOPBACK_IPV4_RE.test(normalized.slice(7)))
+  );
+}
+
+function isStrictLoopbackHostHeader(request: FastifyRequest): boolean {
+  const rawHeaders = request.raw?.rawHeaders;
+  if (Array.isArray(rawHeaders)) {
+    let hostCount = 0;
+    for (let i = 0; i < rawHeaders.length; i += 2) {
+      if (rawHeaders[i]?.toLowerCase() === "host") {
+        hostCount += 1;
+        if (hostCount > 1) {
+          return false;
+        }
+      }
+    }
+  }
+  const hostHeader = request.headers.host;
+  if (typeof hostHeader !== "string" || !hostHeader || hostHeader.trim() !== hostHeader) {
+    return false;
+  }
+  if (/[\s/?#@\\]/.test(hostHeader)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(`http://${hostHeader}`);
+    if (parsed.pathname !== "/" || parsed.search || parsed.hash || parsed.username || parsed.password) {
+      return false;
+    }
+    const rawHostname = parsed.hostname.toLowerCase();
+    const unbracketed =
+      rawHostname.startsWith("[") && rawHostname.endsWith("]")
+        ? rawHostname.slice(1, -1)
+        : rawHostname;
+    return unbracketed === "localhost" || isStrictLoopbackIp(unbracketed);
+  } catch {
+    return false;
+  }
+}
+
+function hasAnyForwardingHeader(headers: FastifyRequest["headers"]): boolean {
+  for (const name of LOCAL_FORWARDING_HEADERS) {
+    if (headers[name] !== undefined) {
+      return true;
+    }
+  }
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase().startsWith("x-forwarded-") && headers[key] !== undefined) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isLoopbackIp(ip: string | undefined): boolean {
+  return isStrictLoopbackIp(ip);
 }
 
 function verifyBrowserOriginAndCsrf(request: FastifyRequest, reply: FastifyReply): boolean {
@@ -2393,6 +2483,248 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             return sendEnvelope(reply, createErrorEnvelope(error.code, { message: error.message }));
           }
           return sendEnvelope(reply, projectErrorEnvelope(error));
+        }
+      },
+    );
+
+    // ── Local CLI external MCP client inspection & 1-click connect (S-413.8) ──
+
+    async function authorizeLocalMcpClient(
+      request: FastifyRequest,
+      reply: FastifyReply,
+      projectId: string | undefined,
+      write: boolean,
+    ): Promise<{ projectId: string; projectName: string; builtinUrl: string; authRequired: boolean } | null> {
+      if (options.authEnabled) {
+        sendEnvelope(
+          reply,
+          createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission: "local-mode" },
+            message: "Local CLI MCP auto-configuration is only available in local mode.",
+          }),
+        );
+        return null;
+      }
+      const peerAddress = request.socket?.remoteAddress || request.ip;
+      if (
+        !isStrictLoopbackIp(peerAddress)
+        || hasAnyForwardingHeader(request.headers)
+        || !isStrictLoopbackHostHeader(request)
+      ) {
+        sendEnvelope(
+          reply,
+          createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission: "local-operator" },
+            message: "Local CLI MCP auto-configuration requires a direct loopback request without forwarding headers.",
+          }),
+        );
+        return null;
+      }
+      const auth = requestAuthContext(request);
+      const isLocalAdminContext =
+        auth?.type === "machine"
+        && (auth.source === undefined || auth.source === "local-studio")
+        && auth.userId === "local-admin"
+        && auth.namespaceId === "local"
+        && auth.assurance !== "none";
+      if (
+        auth
+        && (isDelegatedOrNonHumanSource(auth.source) || (auth.type === "machine" && !isLocalAdminContext))
+      ) {
+        sendEnvelope(
+          reply,
+          createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission: "human user session" },
+            message: "Delegated tokens and machine identities cannot manage local CLI MCP configurations.",
+          }),
+        );
+        return null;
+      }
+      if (write) {
+        if (!verifyBrowserOriginAndCsrf(request, reply)) {
+          return null;
+        }
+        const rbac = options.getRbac?.();
+        const principal = buildHostPrincipalFromRequest(request, rbac?.bootstrapTenantId ?? "local");
+        if (principal.kind === "human") {
+          try {
+            assertMinimumAssurance(principal, "browser-operator");
+          } catch (err) {
+            if (err instanceof GatewayAuthError) {
+              sendEnvelope(
+                reply,
+                createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                  details: { permission: "browser-operator" },
+                  message: err.message,
+                }),
+              );
+              return null;
+            }
+            throw err;
+          }
+        }
+      }
+      if (!projectId) {
+        sendEnvelope(reply, invalidBody("projectId", "is required"));
+        return null;
+      }
+      let projectName = projectId;
+      try {
+        await resolveProjectExecutionContext(options.registry, projectId);
+        const entry = await options.registry.getById(projectId);
+        projectName = entry.project.name || projectId;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/not found/i.test(message)) {
+          sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_RUNTIME_RESOURCE_NOT_FOUND", {
+              message: `Project "${projectId}" was not found.`,
+            }),
+          );
+          return null;
+        }
+        sendEnvelope(reply, projectErrorEnvelope(error));
+        return null;
+      }
+      const builtin = buildBuiltinEndpoint(projectId, options.getGatewayOrigin?.());
+      if (!builtin) {
+        sendEnvelope(
+          reply,
+          createErrorEnvelope("KB_RUNTIME_COMMAND_FAILED", {
+            templateValues: { binary: "kb-host" },
+            message: "Gateway origin is unavailable; cannot compute project MCP endpoint.",
+          }),
+        );
+        return null;
+      }
+      const authRequired = options.authEnabled || env.KB_MCP_LOCAL_AUTH !== "optional";
+      return { projectId, projectName, builtinUrl: builtin.url, authRequired };
+    }
+
+    function sendExternalMcpClientError(reply: FastifyReply, error: unknown) {
+      if (error instanceof ExternalMcpClientError) {
+        return sendEnvelope(
+          reply,
+          error.code === "KB_RUNTIME_COMMAND_FAILED"
+            ? createErrorEnvelope("KB_RUNTIME_COMMAND_FAILED", {
+                templateValues: { binary: "kb-host" },
+                message: error.message,
+              })
+            : createErrorEnvelope(error.code, { message: error.message }),
+        );
+      }
+      return sendEnvelope(reply, projectErrorEnvelope(error));
+    }
+
+    app.get<{ Querystring: { projectId?: string; tokenMode?: string } }>(
+      "/api/v1/platform/mcp/clients",
+      async (request, reply) => {
+        const projectId = request.query?.projectId?.trim() || undefined;
+        const tokenMode = parseExternalMcpTokenMode(request.query?.tokenMode);
+        if (!tokenMode) {
+          return sendEnvelope(reply, invalidBody("tokenMode", "must be 'shared' or 'isolated'"));
+        }
+        const ctx = await authorizeLocalMcpClient(request, reply, projectId, false);
+        if (!ctx) {
+          return reply;
+        }
+        try {
+          const clients = await inspectExternalMcpClients({
+            projectId: ctx.projectId,
+            projectName: ctx.projectName,
+            builtinUrl: ctx.builtinUrl,
+            authRequired: ctx.authRequired,
+            tokenMode,
+            options: { env, ...options.externalMcpClients },
+          });
+          return sendData(reply, {
+            projectId: ctx.projectId,
+            projectName: ctx.projectName,
+            builtinUrl: ctx.builtinUrl,
+            tokenMode,
+            authRequired: ctx.authRequired,
+            clients,
+          });
+        } catch (error) {
+          return sendExternalMcpClientError(reply, error);
+        }
+      },
+    );
+
+    app.post<{ Body: { projectId?: unknown; client?: unknown; tokenMode?: unknown } }>(
+      "/api/v1/platform/mcp/clients/install",
+      async (request, reply) => {
+        const body = isRecord(request.body) ? request.body : {};
+        const projectId = typeof body.projectId === "string" ? body.projectId.trim() || undefined : undefined;
+        const client = body.client;
+        if (!isManagedExternalMcpClient(client)) {
+          return sendEnvelope(reply, invalidBody("client", "must be 'claude', 'codex', 'gemini', or 'agy'"));
+        }
+        const tokenMode = parseExternalMcpTokenMode(body.tokenMode);
+        if (!tokenMode) {
+          return sendEnvelope(reply, invalidBody("tokenMode", "must be 'shared' or 'isolated'"));
+        }
+        const ctx = await authorizeLocalMcpClient(request, reply, projectId, true);
+        if (!ctx) {
+          return reply;
+        }
+        try {
+          const updated = await installExternalMcpClient({
+            client,
+            projectId: ctx.projectId,
+            projectName: ctx.projectName,
+            builtinUrl: ctx.builtinUrl,
+            authRequired: ctx.authRequired,
+            tokenMode,
+            options: { env, ...options.externalMcpClients },
+          });
+          return sendData(reply, {
+            projectId: ctx.projectId,
+            tokenMode,
+            client: updated,
+          });
+        } catch (error) {
+          return sendExternalMcpClientError(reply, error);
+        }
+      },
+    );
+
+    app.post<{ Body: { projectId?: unknown; client?: unknown; tokenMode?: unknown } }>(
+      "/api/v1/platform/mcp/clients/remove",
+      async (request, reply) => {
+        const body = isRecord(request.body) ? request.body : {};
+        const projectId = typeof body.projectId === "string" ? body.projectId.trim() || undefined : undefined;
+        const client = body.client;
+        if (!isManagedExternalMcpClient(client)) {
+          return sendEnvelope(reply, invalidBody("client", "must be 'claude', 'codex', 'gemini', or 'agy'"));
+        }
+        const tokenMode = parseExternalMcpTokenMode(body.tokenMode);
+        if (!tokenMode) {
+          return sendEnvelope(reply, invalidBody("tokenMode", "must be 'shared' or 'isolated'"));
+        }
+        const ctx = await authorizeLocalMcpClient(request, reply, projectId, true);
+        if (!ctx) {
+          return reply;
+        }
+        try {
+          const result = await removeExternalMcpClient({
+            client,
+            projectId: ctx.projectId,
+            projectName: ctx.projectName,
+            builtinUrl: ctx.builtinUrl,
+            authRequired: ctx.authRequired,
+            tokenMode,
+            options: { env, ...options.externalMcpClients },
+          });
+          return sendData(reply, {
+            projectId: ctx.projectId,
+            tokenMode,
+            removed: result.removed,
+            client: result.client,
+          });
+        } catch (error) {
+          return sendExternalMcpClientError(reply, error);
         }
       },
     );
