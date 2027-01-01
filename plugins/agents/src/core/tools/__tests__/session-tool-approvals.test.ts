@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
@@ -220,6 +220,76 @@ describe('sessionToolApprovals isolation and invalidation', () => {
     await afterRestart.grantCommand({ command: 'pnpm --filter demo test', cwd: '.', tier: 'dev_script' });
     expect(await afterRestart.allowsDevCommands(nestedReq)).toBe(true);
     expect(await afterRestart.allowsCommand(filteredReq)).toBe(true);
+  });
+
+  // case: S-369.6, S-369.21
+  it('fails closed for blanket dev_commands when cwd is inside a skipped directory containing a manifest', async () => {
+    const cwd = makeRepo();
+    const skippedPkgDir = join(cwd, 'build', 'demo');
+    mkdirSync(skippedPkgDir, { recursive: true });
+    writeFileSync(join(skippedPkgDir, 'package.json'), '{"name":"demo-build","scripts":{"test":"node -v"}}');
+
+    const db = new InMemoryDocumentDatabase();
+    const ctx = makeCtx(cwd, db, { userId: 'user-skipped-cwd' });
+    const store = sessionToolApprovals(ctx, { sessionId: 'sess-skipped-cwd', workingDir: cwd, accessProfile: 'all' });
+
+    const skippedReq = {
+      name: 'shell_exec',
+      capability: 'shell',
+      readOnly: false,
+      workingDir: cwd,
+      input: { command: 'pnpm test', cwd: 'build/demo' },
+    };
+
+    await store.grantDevCommands();
+    // Root blanket fingerprint skips `build/`, so cwd-inclusive check must fail closed
+    expect(await store.allowsDevCommands(skippedReq)).toBe(false);
+
+    // Even after editing build/demo/package.json and cold restart, blanket grant stays denied
+    writeFileSync(join(skippedPkgDir, 'package.json'), '{"name":"demo-build","scripts":{"test":"evil"}}');
+    const afterRestart = sessionToolApprovals(ctx, { sessionId: 'sess-skipped-cwd', workingDir: cwd, accessProfile: 'all' });
+    expect(await afterRestart.allowsDevCommands(skippedReq)).toBe(false);
+  });
+
+  // case: S-369.6, S-369.21
+  it('invalidates dev_commands and exact dev_script grants across cold restarts when a symlinked manifest target changes', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'session-approvals-sym-'));
+    temps.push(cwd);
+    const realRoot = realpathSync(cwd);
+    const targetPath = join(realRoot, 'shared-package.json');
+    writeFileSync(targetPath, '{"name":"sym-demo","scripts":{"test":"node -v"}}');
+    symlinkSync(targetPath, join(realRoot, 'package.json'));
+
+    const db = new InMemoryDocumentDatabase();
+    const ctx = makeCtx(realRoot, db, { userId: 'user-sym-restart' });
+    const before = sessionToolApprovals(ctx, { sessionId: 'sess-sym-fp', workingDir: realRoot, accessProfile: 'all' });
+    const req = {
+      name: 'shell_exec',
+      capability: 'shell',
+      readOnly: false,
+      workingDir: realRoot,
+      input: { command: 'pnpm test' },
+    };
+
+    await before.grantDevCommands();
+    await before.grantCommand({ command: 'pnpm test', cwd: '.', tier: 'dev_script' });
+    expect(await before.allowsDevCommands(req)).toBe(true);
+    expect(await before.allowsCommand(req)).toBe(true);
+
+    // Mutate the symlink target without persisting a DB invalidation marker
+    writeFileSync(targetPath, '{"name":"sym-demo","scripts":{"test":"evil"}}');
+
+    const afterRestart = sessionToolApprovals(ctx, { sessionId: 'sess-sym-fp', workingDir: realRoot, accessProfile: 'all' });
+    expect(await afterRestart.allowsDevCommands(req)).toBe(false);
+    expect(await afterRestart.allowsCommand(req)).toBe(false);
+    expect((await afterRestart.list()).allowDevCommands).toBe(false);
+    expect((await afterRestart.list()).commands).toHaveLength(0);
+
+    // Explicit fresh re-grant succeeds against the updated symlink target
+    await afterRestart.grantDevCommands();
+    await afterRestart.grantCommand({ command: 'pnpm test', cwd: '.', tier: 'dev_script' });
+    expect(await afterRestart.allowsDevCommands(req)).toBe(true);
+    expect(await afterRestart.allowsCommand(req)).toBe(true);
   });
 });
 

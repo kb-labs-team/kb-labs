@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, realpathSync, type Dirent } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { PluginError, type BaseDocument, type PluginContextV3 } from '@kb-labs/sdk';
 import type { SessionToolApproval, SessionToolApprovalsResponse } from '../../contracts/events.js';
@@ -103,8 +103,21 @@ function computeBuildManifestFingerprint(rootDir: string, cwd?: string): string 
     }
 
     for (const entry of entries) {
-      if (entry.isSymbolicLink()) { continue; }
       const fullPath = join(current.dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        if (!isBuildManifestPath(entry.name)) { continue; }
+        try {
+          if (!statSync(fullPath).isFile()) { return null; }
+        } catch {
+          return null;
+        }
+        if (!scannedFiles.has(fullPath)) {
+          scannedFiles.add(fullPath);
+          const rel = relative(canonicalRoot, fullPath).replace(/\\/g, '/');
+          manifestEntries.push({ key: rel || entry.name, fullPath });
+        }
+        continue;
+      }
       if (entry.isDirectory()) {
         if (current.recurse && !SKIP_MANIFEST_DIRS.has(entry.name)) {
           queue.push({ dir: fullPath, depth: current.depth + 1, recurse: true });
@@ -127,7 +140,7 @@ function computeBuildManifestFingerprint(rootDir: string, cwd?: string): string 
     try {
       hash.update(readFileSync(item.fullPath));
     } catch {
-      hash.update('missing\0');
+      return null;
     }
     hash.update('\0');
   }
@@ -297,14 +310,14 @@ export function sessionToolApprovals(
       const records = await docs.find<SessionApprovalRecord>(SESSION_APPROVALS_COLLECTION, { scope: activeScope });
       const manifestTouchedMs = await effectiveManifestTouchedMs(activeScope, records);
       const currentFp = computeBuildManifestFingerprint(workingDir, parsed.canonicalCwd);
-      const rootFp = parsed.canonicalCwd === '.' ? currentFp : computeBuildManifestFingerprint(workingDir);
+      if (!currentFp) { return false; }
       return records.some(r => {
         if (Date.parse(r.grantedAt) <= manifestTouchedMs) { return false; }
         if (r.kind === 'dev_commands') {
-          return Boolean(rootFp) && Boolean(r.manifestFingerprint) && r.manifestFingerprint === rootFp;
+          return Boolean(r.manifestFingerprint) && r.manifestFingerprint === currentFp;
         }
         if (r.kind === 'command' && r.command === parsed.normalizedCommand && r.cwd === parsed.canonicalCwd) {
-          return Boolean(currentFp) && Boolean(r.manifestFingerprint) && r.manifestFingerprint === currentFp;
+          return Boolean(r.manifestFingerprint) && r.manifestFingerprint === currentFp;
         }
         return false;
       });
