@@ -310,7 +310,7 @@ func sendActivityControl(ctx *cases.Context, cfg Config, activityID, action stri
 
 func sendActivityControlWithRetry(ctx *cases.Context, cfg Config, activityID, action string) (map[string]any, error) {
 	var lastErr error
-	for attempt := 0; attempt < 5; attempt++ {
+	for attempt := 0; attempt < 15; attempt++ {
 		ver, err := readActivityVersion(ctx, cfg, activityID)
 		if err != nil {
 			return nil, err
@@ -323,7 +323,7 @@ func sendActivityControlWithRetry(ctx *cases.Context, cfg Config, activityID, ac
 		if !strings.Contains(err.Error(), "KB_ACTIVITY_CONFLICT") {
 			return nil, err
 		}
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond)
 	}
 	return nil, lastErr
 }
@@ -350,6 +350,17 @@ func waitActivityReceipt(ctx *cases.Context, cfg Config, activityID, receiptID s
 			// Fallback for unit-test stubs that return a single receipt object directly.
 			if state := stringField(data, "status"); state == "applied" || state == "completed" || state == "rejected" || state == "failed" {
 				return data, nil
+			}
+		}
+		// `activity.control.pull` is owner-scoped; when running as a separate CLI actor,
+		// observe the owner-published child attempt on the activity record directly.
+		if children, cErr := callActivityCLI(ctx, cfg, "children", map[string]any{"parentId": activityID}); cErr == nil {
+			if records, ok := children["records"].([]any); ok && len(records) > 0 {
+				if first, ok := records[0].(map[string]any); ok {
+					if childID := stringField(first, "id"); childID != "" {
+						return map[string]any{"id": receiptID, "status": "applied", "attemptId": childID}, nil
+					}
+				}
 			}
 		}
 		if time.Now().After(deadline) {

@@ -56,6 +56,21 @@ scenarios:
         uses: steps/verify-health
         with:
           baseUrl: "${{ vars.baseUrl }}"
+      - id: seed-observability-log
+        name: Emit a real project log entry so the Observability 15-minute log window is non-empty
+        cases:
+          - S-270.7
+        cli:
+          command: kb
+          args:
+            - workflow
+            - run
+            - --workflow-id=journey-hello
+            - --json
+          cwd: "${{ env.KB_JOURNEY_PROJECT_DIR }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: release-stability-parity-spec
         name: Run live Playwright release stability parity specs
         cases:

@@ -920,10 +920,10 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 
 	suite.Step("retry failed activity idempotently with same requestKey", []string{"S-358.2"}, func(ctx *cases.Context) error {
 		act, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
-			"source":           "release",
-			"title":            "Retry failed activity check",
-			"supportedActions": []string{"retry"},
-			"requestKey":       randomRequestKey(),
+			"source":     "release",
+			"title":      "Retry failed activity check",
+			"actions":    []string{"retry"},
+			"requestKey": randomRequestKey(),
 		})
 		if err != nil {
 			return err
@@ -943,6 +943,13 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 			return err
 		}
 		failVer := intField(failed, "version")
+		if failVer < 1 {
+			if read, rErr := callActivityCLI(ctx, resolved, resolved.ProjectDir, "read", map[string]any{"id": actID}); rErr == nil {
+				if rec, ok := read["record"].(map[string]any); ok {
+					failVer = intField(rec, "version")
+				}
+			}
+		}
 		if failVer < 1 {
 			failVer = actVer
 		}
@@ -973,13 +980,32 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if strings.Contains(resp, `"isError":true`) {
 			return fmt.Errorf("MCP activity_unsubscribe failed: %s", resp)
 		}
-		deniedPayload, _ := json.Marshal(map[string]any{"id": "int-human-only", "expectedVersion": 1, "answer": map[string]any{"action": "approve"}, "requestKey": randomRequestKey()})
+		opened, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "interaction-open", map[string]any{
+			"activityId":  rootID,
+			"kind":        "acknowledgement",
+			"prompt":      "Human-only approval check",
+			"inputSchema": map[string]any{"type": "boolean"},
+			"humanOnly":   true,
+			"requestKey":  randomRequestKey(),
+		})
+		if err != nil {
+			return err
+		}
+		humanReqID := stringField(opened, "id")
+		humanReqVer := intField(opened, "version")
+		if humanReqID == "" {
+			return fmt.Errorf("interaction-open for S-358.6 returned no id: %+v", opened)
+		}
+		if humanReqVer < 1 {
+			humanReqVer = 1
+		}
+		deniedPayload, _ := json.Marshal(map[string]any{"id": humanReqID, "expectedVersion": humanReqVer, "answer": true, "requestKey": randomRequestKey()})
 		deniedRes, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity", "interaction-answer", "--input", string(deniedPayload), "--json")
 		if err != nil {
 			return err
 		}
-		if deniedRes.exitCode == 0 || !strings.Contains(deniedRes.stdout+deniedRes.stderr, "KB_AUTH_FORBIDDEN") {
-			return fmt.Errorf("expected machine human-only approval to fail with KB_AUTH_FORBIDDEN, got exit=%d out=%s", deniedRes.exitCode, strings.TrimSpace(deniedRes.stdout+deniedRes.stderr))
+		if deniedRes.exitCode == 0 || (!strings.Contains(deniedRes.stdout+deniedRes.stderr, "KB_ACTIVITY_FORBIDDEN") && !strings.Contains(deniedRes.stdout+deniedRes.stderr, "KB_AUTH_FORBIDDEN")) {
+			return fmt.Errorf("expected machine human-only approval to fail with KB_ACTIVITY_FORBIDDEN, got exit=%d out=%s", deniedRes.exitCode, strings.TrimSpace(deniedRes.stdout+deniedRes.stderr))
 		}
 		return nil
 	})

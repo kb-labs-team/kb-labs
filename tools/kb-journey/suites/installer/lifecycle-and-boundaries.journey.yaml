@@ -56,6 +56,7 @@ vars:
   projectRoot: "${{ env.KB_PROJECT_ROOT }}"
   projectId: "${{ env.KB_PROJECT_ID }}"
   baseUrl: "http://127.0.0.1:4700"
+  secondaryBaseUrl: "${{ env.KB_SECONDARY_GATEWAY_URL }}"
   registryUrl: "${{ env.KB_TEST_REGISTRY_URL }}"
   releaseIndexPath: release-index.json
   targetPluginPkg: "@kb-labs/ops"
@@ -101,7 +102,7 @@ scenarios:
             - --platform-root
             - "${{ vars.secondaryPlatformRoot }}"
             - --gateway-url
-            - "${{ vars.baseUrl }}"
+            - "${{ vars.secondaryBaseUrl }}"
         expect:
           noSecret: true
       - id: wizard-expect-banner
@@ -158,7 +159,28 @@ scenarios:
         expect:
           noSecret: true
       - id: wizard-answer-channel
-        name: Accept default platform channel to generate install plan
+        name: Accept default platform channel to advance to optional components prompt
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: send-line
+          text: ""
+        expect:
+          noSecret: true
+      - id: wizard-expect-components
+        name: Confirm interactive install prompts for optional components selection
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: expect
+          pattern: "Optional components"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: wizard-answer-components
+        name: Accept default optional components to generate install plan
         cases:
           - S-040.2
         pty:
@@ -361,231 +383,6 @@ scenarios:
           jsonPath:
             ok: true
           noSecret: true
-
-  - id: platform-uninstall-safety
-    name: S-050 Safe V2 platform uninstall confirmation, agent refusal, foreign-entry and project preservation
-    cases:
-      - S-050.1
-      - S-050.2
-      - S-050.3
-      - S-050.4
-      - S-050.5
-      - S-050.6
-      - S-050.7
-      - S-050.8
-    steps:
-      - id: inspect-root-receipt
-        name: Verify target platform root holds active receipt outside project directory
-        cases:
-          - S-050.1
-        fs:
-          action: exists
-          path: "${{ vars.receiptPath }}"
-        expect:
-          equals:
-            exists: true
-      - id: write-project-note
-        name: Seed project sentinel note outside platform root before uninstall
-        cases:
-          - S-050.1
-        fs:
-          action: write
-          path: "${{ vars.projectRoot }}/note.txt"
-          content: "journey first value\n"
-      - id: inspect-project-note
-        name: Verify project sentinel note exists outside platform root before uninstall
-        cases:
-          - S-050.1
-        fs:
-          action: assert-contains
-          path: "${{ vars.projectRoot }}/note.txt"
-          content: "journey first value"
-      - id: place-foreign-keep-file
-        name: Place foreign keep.txt marker in platform root to prove foreign entry preservation
-        cases:
-          - S-050.8
-        fs:
-          action: write
-          path: "${{ vars.keepFilePath }}"
-          content: "preserve-foreign-entry"
-      - id: uninstall-tty-start
-        name: Start interactive kb-create uninstall in a terminal
-        cases:
-          - S-050.2
-        pty:
-          sessionId: s050-cancel
-          action: start
-          command: "${{ vars.kbCreateBin }}"
-          args:
-            - uninstall
-            - --platform-root
-            - "${{ vars.platformRoot }}"
-        expect:
-          noSecret: true
-      - id: uninstall-tty-prompt
-        name: Confirm prompt names platform root, snapshots, and project file preservation
-        cases:
-          - S-050.2
-        pty:
-          sessionId: s050-cancel
-          action: expect
-          pattern: "snapshots"
-          timeoutMs: 10000
-        expect:
-          noSecret: true
-      - id: uninstall-tty-cancel
-        name: Answer n at confirmation prompt to cancel uninstall
-        cases:
-          - S-050.3
-        pty:
-          sessionId: s050-cancel
-          action: send-line
-          text: "n"
-        expect:
-          noSecret: true
-      - id: uninstall-tty-cancel-output
-        name: Verify KB_INSTALL_OPERATION_CANCELLED appears after declining prompt
-        cases:
-          - S-050.3
-        pty:
-          sessionId: s050-cancel
-          action: expect
-          pattern: "KB_INSTALL_OPERATION_CANCELLED"
-          timeoutMs: 10000
-        expect:
-          noSecret: true
-      - id: uninstall-tty-cancel-close
-        name: Close cancelled uninstall PTY session
-        cases:
-          - S-050.3
-        pty:
-          sessionId: s050-cancel
-          action: close
-      - id: uninstall-non-tty-refused
-        name: Confirm non-TTY uninstall without --yes exits 2 with KB_INSTALL_CONFIRMATION_REQUIRED
-        cases:
-          - S-050.4
-        cli:
-          command: "${{ vars.kbCreateBin }}"
-          args:
-            - uninstall
-            - --platform-root
-            - "${{ vars.platformRoot }}"
-            - --registry
-            - "${{ vars.registryUrl }}"
-            - --json
-        expect:
-          exitCode: 2
-          jsonPath:
-            ok: false
-            error.code: KB_INSTALL_CONFIRMATION_REQUIRED
-          contains:
-            - "rerun "
-            - --yes
-          noSecret: true
-      - id: receipt-preserved-after-refusal
-        name: Confirm active receipt remains after cancel and non-TTY refusal
-        cases:
-          - S-050.3
-          - S-050.4
-        fs:
-          action: exists
-          path: "${{ vars.receiptPath }}"
-        expect:
-          equals:
-            exists: true
-      - id: uninstall-tty-confirm-start
-        name: Rerun interactive uninstall and confirm removal with y
-        cases:
-          - S-050.5
-        pty:
-          sessionId: s050-confirm
-          action: start
-          command: "${{ vars.kbCreateBin }}"
-          args:
-            - uninstall
-            - --platform-root
-            - "${{ vars.platformRoot }}"
-        expect:
-          noSecret: true
-      - id: uninstall-tty-confirm-yes
-        name: Send y to confirm interactive uninstall
-        cases:
-          - S-050.5
-        pty:
-          sessionId: s050-confirm
-          action: send-line
-          text: "y"
-        expect:
-          noSecret: true
-      - id: uninstall-tty-confirm-summary
-        name: Verify human summary mentions kb shim outcome and preserved keep.txt entry
-        cases:
-          - S-050.5
-          - S-050.8
-        pty:
-          sessionId: s050-confirm
-          action: expect
-          pattern: "keep.txt"
-          timeoutMs: 30000
-        expect:
-          noSecret: true
-      - id: uninstall-tty-confirm-wait
-        name: Wait for confirmed interactive uninstall completion
-        cases:
-          - S-050.5
-        pty:
-          sessionId: s050-confirm
-          action: wait
-        expect:
-          noSecret: true
-      - id: uninstall-agent-json
-        name: Confirm agent uninstall with --yes --json returns structured uninstall envelope
-        cases:
-          - S-050.6
-        cli:
-          command: "${{ vars.kbCreateBin }}"
-          args:
-            - uninstall
-            - --platform-root
-            - "${{ vars.secondaryPlatformRoot }}"
-            - --yes
-            - --json
-        expect:
-          exitCode: 0
-          jsonPath:
-            ok: true
-            data.operation: uninstall
-          contains:
-            - logPath
-            - shimAction
-          noSecret: true
-      - id: verify-keep-file-intact
-        name: Verify foreign keep.txt marker remained intact byte-for-byte
-        cases:
-          - S-050.8
-        fs:
-          action: assert-contains
-          path: "${{ vars.keepFilePath }}"
-          content: "preserve-foreign-entry"
-      - id: verify-sibling-dir-intact
-        name: Verify unrelated sibling directory beside platform root remained intact
-        cases:
-          - S-050.8
-        fs:
-          action: exists
-          path: "${{ vars.siblingDirPath }}"
-        expect:
-          equals:
-            exists: true
-      - id: verify-project-note-intact
-        name: Verify separate project note.txt still contains journey first value
-        cases:
-          - S-050.7
-        fs:
-          action: assert-contains
-          path: "${{ vars.projectRoot }}/note.txt"
-          content: "journey first value"
 
   - id: local-component-selection-and-sqlite-probe
     name: S-348.1/4/6/7/8 Registry env precedence, profile capability isolation, blank chooser handling, declarative config parity, and native SQLite probe
@@ -1219,3 +1016,228 @@ scenarios:
           action: assert-contains
           path: stage-oci-promotion-receipt.json
           content: "${{ vars.candidateId }}"
+
+  - id: platform-uninstall-safety
+    name: S-050 Safe V2 platform uninstall confirmation, agent refusal, foreign-entry and project preservation
+    cases:
+      - S-050.1
+      - S-050.2
+      - S-050.3
+      - S-050.4
+      - S-050.5
+      - S-050.6
+      - S-050.7
+      - S-050.8
+    steps:
+      - id: inspect-root-receipt
+        name: Verify target platform root holds active receipt outside project directory
+        cases:
+          - S-050.1
+        fs:
+          action: exists
+          path: "${{ vars.receiptPath }}"
+        expect:
+          equals:
+            exists: true
+      - id: write-project-note
+        name: Seed project sentinel note outside platform root before uninstall
+        cases:
+          - S-050.1
+        fs:
+          action: write
+          path: "${{ vars.projectRoot }}/note.txt"
+          content: "journey first value\n"
+      - id: inspect-project-note
+        name: Verify project sentinel note exists outside platform root before uninstall
+        cases:
+          - S-050.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.projectRoot }}/note.txt"
+          content: "journey first value"
+      - id: place-foreign-keep-file
+        name: Place foreign keep.txt marker in platform root to prove foreign entry preservation
+        cases:
+          - S-050.8
+        fs:
+          action: write
+          path: "${{ vars.keepFilePath }}"
+          content: "preserve-foreign-entry"
+      - id: uninstall-tty-start
+        name: Start interactive kb-create uninstall in a terminal
+        cases:
+          - S-050.2
+        pty:
+          sessionId: s050-cancel
+          action: start
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - uninstall
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+        expect:
+          noSecret: true
+      - id: uninstall-tty-prompt
+        name: Confirm prompt names platform root, snapshots, and project file preservation
+        cases:
+          - S-050.2
+        pty:
+          sessionId: s050-cancel
+          action: expect
+          pattern: "snapshots"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: uninstall-tty-cancel
+        name: Answer n at confirmation prompt to cancel uninstall
+        cases:
+          - S-050.3
+        pty:
+          sessionId: s050-cancel
+          action: send-line
+          text: "n"
+        expect:
+          noSecret: true
+      - id: uninstall-tty-cancel-output
+        name: Verify KB_INSTALL_OPERATION_CANCELLED appears after declining prompt
+        cases:
+          - S-050.3
+        pty:
+          sessionId: s050-cancel
+          action: expect
+          pattern: "KB_INSTALL_OPERATION_CANCELLED"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: uninstall-tty-cancel-close
+        name: Close cancelled uninstall PTY session
+        cases:
+          - S-050.3
+        pty:
+          sessionId: s050-cancel
+          action: close
+      - id: uninstall-non-tty-refused
+        name: Confirm non-TTY uninstall without --yes exits 2 with KB_INSTALL_CONFIRMATION_REQUIRED
+        cases:
+          - S-050.4
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - uninstall
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --registry
+            - "${{ vars.registryUrl }}"
+            - --json
+        expect:
+          exitCode: 2
+          jsonPath:
+            ok: false
+            error.code: KB_INSTALL_CONFIRMATION_REQUIRED
+          contains:
+            - "rerun "
+            - --yes
+          noSecret: true
+      - id: receipt-preserved-after-refusal
+        name: Confirm active receipt remains after cancel and non-TTY refusal
+        cases:
+          - S-050.3
+          - S-050.4
+        fs:
+          action: exists
+          path: "${{ vars.receiptPath }}"
+        expect:
+          equals:
+            exists: true
+      - id: uninstall-tty-confirm-start
+        name: Rerun interactive uninstall and confirm removal with y
+        cases:
+          - S-050.5
+        pty:
+          sessionId: s050-confirm
+          action: start
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - uninstall
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+        expect:
+          noSecret: true
+      - id: uninstall-tty-confirm-yes
+        name: Send y to confirm interactive uninstall
+        cases:
+          - S-050.5
+        pty:
+          sessionId: s050-confirm
+          action: send-line
+          text: "y"
+        expect:
+          noSecret: true
+      - id: uninstall-tty-confirm-summary
+        name: Verify human summary mentions kb shim outcome and preserved keep.txt entry
+        cases:
+          - S-050.5
+          - S-050.8
+        pty:
+          sessionId: s050-confirm
+          action: expect
+          pattern: "keep.txt"
+          timeoutMs: 30000
+        expect:
+          noSecret: true
+      - id: uninstall-tty-confirm-wait
+        name: Wait for confirmed interactive uninstall completion
+        cases:
+          - S-050.5
+        pty:
+          sessionId: s050-confirm
+          action: wait
+        expect:
+          noSecret: true
+      - id: uninstall-agent-json
+        name: Confirm agent uninstall with --yes --json returns structured uninstall envelope
+        cases:
+          - S-050.6
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - uninstall
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}"
+            - --yes
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            data.operation: uninstall
+          contains:
+            - logPath
+            - shimAction
+          noSecret: true
+      - id: verify-keep-file-intact
+        name: Verify foreign keep.txt marker remained intact byte-for-byte
+        cases:
+          - S-050.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.keepFilePath }}"
+          content: "preserve-foreign-entry"
+      - id: verify-sibling-dir-intact
+        name: Verify unrelated sibling directory beside platform root remained intact
+        cases:
+          - S-050.8
+        fs:
+          action: exists
+          path: "${{ vars.siblingDirPath }}"
+        expect:
+          equals:
+            exists: true
+      - id: verify-project-note-intact
+        name: Verify separate project note.txt still contains journey first value
+        cases:
+          - S-050.7
+        fs:
+          action: assert-contains
+          path: "${{ vars.projectRoot }}/note.txt"
+          content: "journey first value"

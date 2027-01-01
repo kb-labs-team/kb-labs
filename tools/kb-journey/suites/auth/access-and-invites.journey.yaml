@@ -239,7 +239,7 @@ scenarios:
           - S-106.3
         http:
           method: POST
-          url: "${{ vars.baseUrl }}/auth/invites/${{ vars.inviteId }}/revoke"
+          url: "${{ vars.baseUrl }}/auth/invites/${{ steps.create-invite.out.json.data.inviteId }}/revoke"
           headers:
             Cookie: "${{ steps.admin-login.out.cookieHeader }}"
             Origin: "${{ vars.baseUrl }}"
@@ -247,7 +247,22 @@ scenarios:
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-invite-revoked
+        name: Confirm revoked invite is marked revoked in GET /auth/invites
+        cases:
+          - S-106.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
           contains:
+            - "${{ steps.create-invite.out.json.data.inviteId }}"
             - revoked
           noSecret: true
       - id: activate-revoked-invite
@@ -278,7 +293,7 @@ scenarios:
             Sec-Fetch-Site: same-origin
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
-          status: 200
+          status: 201
           contains:
             - url
           noSecret: true

@@ -417,9 +417,24 @@ func isIsolatedJourneyAuthStore(cfg Config) bool {
 	}
 	host := u.Hostname()
 	isLoopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
-	return strings.HasPrefix(filepath.Base(homeAbs), "kb-journey-home-") &&
-		platAbs == filepath.Join(homeAbs, "kb-platform") &&
-		isLoopback
+	if !isLoopback {
+		return false
+	}
+	if strings.HasPrefix(filepath.Base(homeAbs), "kb-journey-home-") &&
+		platAbs == filepath.Join(homeAbs, "kb-platform") {
+		return true
+	}
+	// Accept ManagedHost's isolated temp layout: <kb-journey-host-*>/platform/state/home
+	// paired with <kb-journey-host-*>/platform (or .../platform/current).
+	if filepath.Base(homeAbs) == "home" && filepath.Base(filepath.Dir(homeAbs)) == "state" {
+		installRoot := filepath.Dir(filepath.Dir(homeAbs))
+		hostTmpDir := filepath.Dir(installRoot)
+		if strings.HasPrefix(filepath.Base(hostTmpDir), "kb-journey-host-") &&
+			(platAbs == installRoot || platAbs == filepath.Join(installRoot, "current")) {
+			return true
+		}
+	}
+	return false
 }
 
 func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error) {

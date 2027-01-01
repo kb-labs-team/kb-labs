@@ -367,7 +367,21 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot.tar
           CANDIDATE_REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry.tar
-        run: bash scripts/ci/kb-journey-create-base-snapshot.sh
+        run: |
+          bash scripts/ci/kb-journey-create-base-snapshot.sh
+          if [[ -f "$CANDIDATE_REG_TAR" && -f "$CANDIDATE_DIR/release-index.json.sig" ]]; then
+            sig_stage="$SNAP_WORK/sig-stage"
+            rm -rf "$sig_stage"
+            mkdir -p "$sig_stage/.journey/release/journey-candidate"
+            tar -C "$sig_stage" -xf "$CANDIDATE_REG_TAR"
+            for companion in release-index.json.sig release-index.pub checksums.txt; do
+              if [[ -f "$CANDIDATE_DIR/$companion" ]]; then
+                cp "$CANDIDATE_DIR/$companion" "$sig_stage/.journey/release/journey-candidate/$companion"
+              fi
+            done
+            tar -C "$sig_stage" -cf "$CANDIDATE_REG_TAR" .
+            rm -rf "$sig_stage"
+          fi
 
       - name: Upload reusable base snapshot artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -455,7 +469,21 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-macos.tar
           CANDIDATE_REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-macos.tar
-        run: bash scripts/ci/kb-journey-create-base-snapshot.sh
+        run: |
+          bash scripts/ci/kb-journey-create-base-snapshot.sh
+          if [[ -f "$CANDIDATE_REG_TAR" && -f "$CANDIDATE_DIR/release-index.json.sig" ]]; then
+            sig_stage="$SNAP_WORK/sig-stage"
+            rm -rf "$sig_stage"
+            mkdir -p "$sig_stage/.journey/release/journey-candidate"
+            tar -C "$sig_stage" -xf "$CANDIDATE_REG_TAR"
+            for companion in release-index.json.sig release-index.pub checksums.txt; do
+              if [[ -f "$CANDIDATE_DIR/$companion" ]]; then
+                cp "$CANDIDATE_DIR/$companion" "$sig_stage/.journey/release/journey-candidate/$companion"
+              fi
+            done
+            tar -C "$sig_stage" -cf "$CANDIDATE_REG_TAR" .
+            rm -rf "$sig_stage"
+          fi
 
       - name: Upload reusable macOS base snapshot artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

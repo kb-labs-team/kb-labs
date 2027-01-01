@@ -640,6 +640,9 @@ scenarios:
         cli:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
+          env:
+            KB_PROJECT_ID: ""
+            KB_PROJECT_ROOT: ""
           args:
             - commit
             - commit
@@ -670,6 +673,9 @@ scenarios:
         cli:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
+          env:
+            KB_PROJECT_ID: ""
+            KB_PROJECT_ROOT: ""
           args:
             - commit
             - commit
