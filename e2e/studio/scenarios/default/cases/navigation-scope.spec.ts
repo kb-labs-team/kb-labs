@@ -288,13 +288,9 @@ test('local roles live under Administration Access and API tokens under personal
 test('scoped API tokens support role snapshot and explicit permissions in Studio @S-103.10', async ({ page }) => {
   await page.goto(`${gateway}/account/tokens`)
   await expect(page.getByRole('heading', { name: 'API tokens', exact: true })).toBeVisible()
-  const scopeSelect = page.getByRole('combobox', { name: 'Permissions' })
-  await page.locator('.ant-select:has(#api-token-scope-mode)').click()
-  const scopeDropdown = page.locator('.ant-select-dropdown:visible')
-  for (const label of ['By role', 'Custom permissions', 'Full access']) {
-    await expect(scopeDropdown.locator('.ant-select-item-option').filter({ hasText: label })).toBeVisible()
+  for (const label of ['By role', 'Custom', 'Full access']) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible()
   }
-  await page.keyboard.press('Escape')
 
   // Create a role-scoped token (default By role -> role:viewer) and confirm metadata + revocation.
   await page.getByLabel('Token name').fill('journey-s103-role-token')
@@ -307,17 +303,17 @@ test('scoped API tokens support role snapshot and explicit permissions in Studio
   await page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }).click()
   await expect(roleRow.getByText('Revoked', { exact: true })).toBeVisible()
 
-  // Switch to Custom permissions via combobox, filter virtualized dropdown for projects:read, create and revoke cleanly.
+  // Switch to Custom via segmented control, filter grouped McpPermissionPicker for projects:read, create and revoke cleanly.
   await expect(page.getByRole('dialog')).toBeHidden()
-  await page.locator('.ant-select:has(#api-token-scope-mode)').click()
-  await page.locator('.ant-select-dropdown:visible').locator('.ant-select-item-option').filter({ hasText: 'Custom permissions' }).click()
-  const permsInput = page.locator('#api-token-permissions')
-  await permsInput.click()
-  await permsInput.fill('projects:read')
-  await page.locator('.ant-select-dropdown:visible').locator('.ant-select-item-option').filter({ hasText: 'projects:read' }).first().click()
-  await page.keyboard.press('Escape')
+  await page.getByText('Custom', { exact: true }).click()
+  const createButton = page.getByRole('button', { name: 'Create token', exact: true })
+  await expect(createButton).toBeDisabled()
+  const searchInput = page.getByPlaceholder(/Search plugins and permissions|Поиск по плагинам/i)
+  await searchInput.fill('projects:read')
+  await page.locator('label').filter({ hasText: 'projects:read' }).first().click()
   await page.getByLabel('Token name').fill('journey-s103-custom-token')
-  await page.getByRole('button', { name: 'Create token', exact: true }).click()
+  await expect(createButton).toBeEnabled()
+  await createButton.click()
   await expect(page.getByRole('region', { name: 'New API token' }).getByText(/kbl_pat_/)).toBeVisible()
   const customRow = page.locator('li').filter({ hasText: 'journey-s103-custom-token' }).first()
   await expect(customRow).toContainText(/1 perm/)

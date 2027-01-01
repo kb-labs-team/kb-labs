@@ -60,6 +60,15 @@ test('harness discovery, verify, workspace context, and runner honesty @S-492.1 
 
   await openInstalledStudio(page, '/p/agent');
   await expect(page.getByRole('textbox').first()).toBeVisible({ timeout: 15_000 });
+  const modelButton = page.getByRole('button', { name: /Model settings|Настройки модели/i });
+  if (await modelButton.isVisible()) {
+    await modelButton.click();
+    const tierHelp = page.getByRole('img', { name: /Auto picks a tier|Авто — система сама/i });
+    if (await tierHelp.count() > 0) {
+      await expect(tierHelp.first()).toBeVisible();
+    }
+    await page.keyboard.press('Escape');
+  }
 });
 
 test('session ownership, origin filters, rename, search, archive, delete, and attention @S-365.9 @S-493.1 @S-493.2 @S-493.3 @S-493.4 @S-493.5 @S-493.6 @S-493.7 @S-493.8 @S-493.9 @S-493.10', async ({ page }) => {
@@ -90,6 +99,20 @@ test('net diff, preserved history, and worktree lifecycle @S-494.1 @S-494.2 @S-4
 
   await openInstalledStudio(page, `/p/agent?session=${encodeURIComponent(created.id)}&inspector=changes`);
   await expect(page.getByRole('complementary', { name: /Inspector|Инспектор/i })).toBeVisible({ timeout: 15_000 });
+
+  const missingDiffRes = await page.request.get(GATEWAY + projectPath('run/nonexistent-run/diff'));
+  expect(missingDiffRes.ok()).toBe(true);
+  const missingDiffBody = unwrapGatewaySuccess<{ available?: boolean; changedFiles: string[]; diff: string }>(await missingDiffRes.json());
+  expect(missingDiffBody.available).toBe(false);
+  expect(missingDiffBody.changedFiles).toEqual([]);
+  expect(missingDiffBody.diff).toBe('');
+
+  const mainOverflow = await page.locator('main main').last().evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { overflowY: cs.overflowY, scrollH: el.scrollHeight, clientH: el.clientHeight };
+  });
+  expect(mainOverflow.overflowY).toBe('hidden');
+  expect(mainOverflow.scrollH).toBeLessThanOrEqual(mainOverflow.clientH + 1);
 });
 
 test('surfaces, workflow drafts, outcomes, logs handoff, and automation handoff @S-495.1 @S-495.2 @S-495.3 @S-495.4 @S-495.5 @S-495.6 @S-495.7 @S-495.8 @S-495.9 @S-496.1 @S-496.2 @S-496.3 @S-496.4 @S-496.5 @S-496.6 @S-496.7 @S-496.8 @S-497.1 @S-497.2 @S-497.3 @S-497.4 @S-497.5 @S-497.6 @S-497.7 @S-498.1 @S-498.2 @S-498.3 @S-498.4 @S-498.5 @S-498.6 @S-482.1 @S-482.2 @S-482.3 @S-482.4 @S-482.5 @S-482.6', async ({ page }) => {

@@ -67,6 +67,31 @@ function buildAgentWsUrl(sessionId: string): string {
   return `${protocol}//${host}/api/v1/ws/plugins/agents/session/${sessionId}`;
 }
 
+const TOOL_ACCESS_STORAGE_PREFIX = 'kb.agents.toolAccess.v1';
+
+function toolAccessStorageKey(projectId: string | null | undefined, backend: string): string {
+  return `${TOOL_ACCESS_STORAGE_PREFIX}:${projectId || 'default'}:${backend}`;
+}
+
+function readSavedToolAccess(projectId: string | null | undefined, backend: string): ToolAccess | null {
+  if (backend === 'native') { return null; }
+  try {
+    const raw = window.localStorage.getItem(toolAccessStorageKey(projectId, backend));
+    return raw === 'ask' || raw === 'auto' || raw === 'full' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistToolAccess(projectId: string | null | undefined, backend: string, next: ToolAccess): void {
+  if (backend === 'native') { return; }
+  try {
+    window.localStorage.setItem(toolAccessStorageKey(projectId, backend), next);
+  } catch {
+    // Ignore storage errors (private browsing / quota).
+  }
+}
+
 // ---------- ConnectionBadge ----------
 
 function ConnectionBadge({
@@ -444,7 +469,25 @@ function AgentsPage() {
   const [hasSnapshot, setHasSnapshot] = useState(false);
   const [responseMode, setResponseMode] = useState<AgentResponseMode>('auto');
   const [workspace, setWorkspace] = useState<WorkspaceOptions>({ mode: 'local' });
-  const [toolAccess, setToolAccess] = useState<ToolAccess>('ask');
+  const [toolAccess, setToolAccess] = useState<ToolAccess>(() => readSavedToolAccess(projectId, backendId) ?? 'ask');
+  const prevBackendScopeRef = useRef<{ projectId?: string | null; backendId: string }>({ projectId, backendId });
+  useEffect(() => {
+    const prev = prevBackendScopeRef.current;
+    prevBackendScopeRef.current = { projectId, backendId };
+    const saved = readSavedToolAccess(projectId, backendId);
+    if (saved) {
+      setToolAccess(saved);
+      return;
+    }
+    if ((prev.projectId !== projectId || prev.backendId !== backendId)
+        && readSavedToolAccess(prev.projectId, prev.backendId) === 'full') {
+      setToolAccess('ask');
+    }
+  }, [projectId, backendId]);
+  const handleSetToolAccess = useCallback((next: ToolAccess) => {
+    setToolAccess(next);
+    persistToolAccess(projectId, backendId, next);
+  }, [projectId, backendId]);
   const [accessProfile, setAccessProfile] = useState<ThreadAccessProfileOption>('all');
   const harness = useAgentHarness(projectId);
   const backendsQuery = harness.backendsQuery;
@@ -1141,7 +1184,7 @@ function AgentsPage() {
     <div className={styles.pageRoot}>
       {contextHolder}
       <div className={styles.pageRow}>
-      <main className={`${styles.mainPane} ${currentSessionId || settingsView ? '' : styles.mainCentered}`}>
+      <main className={`${styles.mainPane} ${settingsView ? '' : currentSessionId ? styles.mainSession : styles.mainCentered}`}>
       {settingsView ? <AgentProjectSettings onBack={returnToChat}
         harness={harness}
         workspaceContext={workspaceContextQuery}
@@ -1329,7 +1372,7 @@ function AgentsPage() {
                   }, `${activeRunnerCaps?.label ?? backendId} requires Full access to execute tools. Your current setting (${toolAccess}) was kept unchanged.`)}
               </UITypographyText>
               {runnerPolicyIncompatible && allowedToolPolicies?.includes('full') && (
-                <UIButton size="small" onClick={() => setToolAccess('full')}>
+                <UIButton size="small" onClick={() => handleSetToolAccess('full')}>
                   {t('page.switchToFullAccess', undefined, 'Switch to Full access')}
                 </UIButton>
               )}
@@ -1560,7 +1603,7 @@ function AgentsPage() {
                 {agentMode === 'plan' && <UIButton size="small" variant="text" aria-label={t('page.removePlanModeAria', undefined, 'Remove plan mode')}
                   onClick={() => setAgentMode('execute')} disabled={isRunning}
                   icon={<UIIcon name="CloseOutlined" size="xs" />}>{t('page.planBadge', undefined, 'Plan')}</UIButton>}
-                <WorkspaceControls access={toolAccess} onAccess={setToolAccess} disabled={isRunning}
+                <WorkspaceControls access={toolAccess} onAccess={handleSetToolAccess} disabled={isRunning}
                   accessOpen={accessOpen} onAccessOpenChange={setAccessOpen}
                   allowedPolicies={allowedToolPolicies}
                   readOnly={accessProfile === 'read-only'}
@@ -1732,20 +1775,32 @@ function AgentsPage() {
                 branchName={workspaceContext?.git.branch ?? undefined}
               />
             </div>
-            {workspaceContext && (
-              <button
-                type="button"
-                className={styles.contextChipButton}
-                onClick={() => openSettings('skills')}
-                title={t('settings.title', undefined, 'Agent settings')}
-              >
-                {t('page.contextChip', {
-                  instructions: workspaceContext.instructionsCount,
-                  skills: workspaceContext.enabledSkillsCount,
-                  mcp: workspaceContext.mcpServers.filter(s => s.enabled).length,
-                }, `${workspaceContext.instructionsCount} AGENTS.md · ${workspaceContext.enabledSkillsCount} skills · ${workspaceContext.mcpServers.filter(s => s.enabled).length} MCP`)}
-              </button>
-            )}
+            {workspaceContext && (() => {
+              const usesExternalMcp = Boolean(
+                activeRunnerCaps
+                && activeRunnerCaps.id !== 'native'
+                && activeRunnerCaps.supportsMcpInjection === false,
+              );
+              return (
+                <button
+                  type="button"
+                  className={styles.contextChipButton}
+                  onClick={() => openSettings(usesExternalMcp ? 'runners' : 'skills')}
+                  title={t('settings.title', undefined, 'Agent settings')}
+                >
+                  {usesExternalMcp
+                    ? t('page.contextChipExternalMcp', {
+                      instructions: workspaceContext.instructionsCount,
+                      skills: workspaceContext.enabledSkillsCount,
+                    }, `${workspaceContext.instructionsCount} AGENTS.md · ${workspaceContext.enabledSkillsCount} skills · MCP: CLI`)
+                    : t('page.contextChip', {
+                      instructions: workspaceContext.instructionsCount,
+                      skills: workspaceContext.enabledSkillsCount,
+                      mcp: workspaceContext.mcpServers.filter(s => s.enabled).length,
+                    }, `${workspaceContext.instructionsCount} AGENTS.md · ${workspaceContext.enabledSkillsCount} skills · ${workspaceContext.mcpServers.filter(s => s.enabled).length} MCP`)}
+                </button>
+              );
+            })()}
           </div>}
         </div>
       </div>

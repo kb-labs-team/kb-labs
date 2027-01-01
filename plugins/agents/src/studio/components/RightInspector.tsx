@@ -379,7 +379,7 @@ export function RightInspector({
     { enabled: activeCoreTab === 'runs' && !!queriedRunId },
   );
   const runDiffTargetId = runDetailQuery.data?.run.runId ?? activeAgentFromSelection?.runId ?? queriedRunId ?? '';
-  const runDiffQuery = useData<{ workspaceId: string; baseCommit: string; changedFiles: string[]; diff: string }>(
+  const runDiffQuery = useData<{ available?: boolean; workspaceId: string | null; baseCommit: string | null; changedFiles: string[]; diff: string }>(
     `/v1/plugins/agents/run/${runDiffTargetId}/diff`,
     { enabled: activeCoreTab === 'runs' && runDiffOpen && !!runDiffTargetId },
   );
@@ -687,8 +687,7 @@ export function RightInspector({
 
   const formatNum = (n: number) => n.toLocaleString(locale);
   const tokenText = (count: number) => t('common.tokens', { count }, '{count, plural, one {# token} other {# tokens}}');
-  const unknownText = t('common.unknown', undefined, 'Unknown');
-  const usageFormat = (value: number | null) => (value === null ? unknownText : formatNum(value));
+  const usageFormat = (value: number | null) => (value === null ? '—' : formatNum(value));
   const usageLabels = {
     main: t('context.usageMain', undefined, 'Main execution'),
     child: t('context.usageChild', undefined, 'Child tasks'),
@@ -800,7 +799,7 @@ export function RightInspector({
 
         {runDetailQuery.isLoading && !snapshot && <UISkeletonDetail variant="drawer" />}
         {runDetailQuery.isError && !snapshot && (
-          <UIButton size="small" onClick={() => void runDetailQuery.refetch()}>
+          <UIButton size="small" className={styles.compactAction} onClick={() => void runDetailQuery.refetch()}>
             {t('runActivity.retryDetails', undefined, 'Retry run details')}
           </UIButton>
         )}
@@ -837,13 +836,13 @@ export function RightInspector({
             ) : displaySummary ? (
               <div className={styles.agentFieldBlock}>
                 <span className={styles.agentFieldLabel}>{t('inspector.agentSummaryLabel', undefined, 'Summary')}</span>
-                <UITypographyParagraph className={styles.agentFieldText}>{displaySummary}</UITypographyParagraph>
+                <WorkspaceMarkdown content={displaySummary} className={styles.planMarkdown} />
               </div>
             ) : null}
 
             <div className={styles.worktreeActions}>
               {runIdForLinks && (
-                <UIButton size="small" onClick={() => setRunDiffOpen((v) => !v)}>
+                <UIButton size="small" aria-expanded={runDiffOpen} onClick={() => setRunDiffOpen((v) => !v)}>
                   {t('runActivity.workspaceDiff', undefined, 'Workspace diff')}
                 </UIButton>
               )}
@@ -865,29 +864,43 @@ export function RightInspector({
             </div>
 
             {runIdForLinks && liveRun?.runId && (
-              <UITypographyLink href={`/p/analytics/llm?runId=${encodeURIComponent(liveRun.runId)}`}>
+              <UITypographyLink
+                className={styles.compactAction}
+                href={`/p/analytics/llm?runId=${encodeURIComponent(liveRun.runId)}`}
+              >
                 {t('runActivity.viewSpend', undefined, 'View run spend in Analytics')}
               </UITypographyLink>
             )}
 
             {runDiffOpen && runDiffQuery.isLoading && <UISkeletonDetail variant="code" />}
             {runDiffOpen && runDiffQuery.isError && (
-              <UIButton size="small" onClick={() => void runDiffQuery.refetch()}>
-                {t('runActivity.retryDiff', undefined, 'Retry workspace diff')}
-              </UIButton>
+              <div className={styles.inlineStatusRow}>
+                <UITypographyText type="secondary" className={styles.emptyNote}>
+                  {t('runActivity.diffLoadError', undefined, 'Could not load file changes.')}
+                </UITypographyText>
+                <UIButton size="small" className={styles.compactAction} onClick={() => void runDiffQuery.refetch()}>
+                  {t('runActivity.retryDiff', undefined, 'Retry workspace diff')}
+                </UIButton>
+              </div>
             )}
             {runDiffOpen && runDiffQuery.data && (
-              <div className={styles.section}>
-                <UITypographyText type="secondary" className={styles.statsText}>
-                  {t('runActivity.diffHeader', { workspaceId: runDiffQuery.data.workspaceId, baseCommit: runDiffQuery.data.baseCommit }, `Workspace ${runDiffQuery.data.workspaceId} · Base ${runDiffQuery.data.baseCommit}`)}
+              runDiffQuery.data.available === false || (runDiffQuery.data.changedFiles.length === 0 && !runDiffQuery.data.diff.trim()) ? (
+                <UITypographyText type="secondary" className={styles.emptyNote}>
+                  {t('runActivity.noRunDiff', undefined, 'No file changes were recorded in this run.')}
                 </UITypographyText>
-                {runDiffQuery.data.changedFiles.length > 0 && (
-                  <ul className={styles.evidenceList}>
-                    {runDiffQuery.data.changedFiles.map((file) => <li key={file}><code>{file}</code></li>)}
-                  </ul>
-                )}
-                <UIDiffViewer diff={runDiffQuery.data.diff} maxHeight={280} />
-              </div>
+              ) : (
+                <div className={styles.section}>
+                  <UITypographyText type="secondary" className={styles.statsText}>
+                    {t('runActivity.diffHeader', { workspaceId: runDiffQuery.data.workspaceId, baseCommit: runDiffQuery.data.baseCommit }, `Workspace ${runDiffQuery.data.workspaceId} · Base ${runDiffQuery.data.baseCommit}`)}
+                  </UITypographyText>
+                  {runDiffQuery.data.changedFiles.length > 0 && (
+                    <ul className={styles.evidenceList}>
+                      {runDiffQuery.data.changedFiles.map((file) => <li key={file}><code>{file}</code></li>)}
+                    </ul>
+                  )}
+                  <UIDiffViewer diff={runDiffQuery.data.diff} maxHeight={280} />
+                </div>
+              )
             )}
 
             {runDetailQuery.data?.events && runDetailQuery.data.events.length > 0 && (
@@ -1001,7 +1014,7 @@ export function RightInspector({
             <div className={styles.section}>
               {netDiff.isLoading && <UISkeleton active lines={4} />}
               {netDiff.isError && (
-                <UIButton size="small" onClick={() => void netDiff.refetch()}>
+                <UIButton size="small" className={styles.compactAction} onClick={() => void netDiff.refetch()}>
                   {t('common.retry', undefined, 'Retry')}
                 </UIButton>
               )}
@@ -1075,7 +1088,7 @@ export function RightInspector({
             <div className={styles.section}>
               {planQuery.isLoading && <UISkeleton active lines={4} />}
               {planQuery.isError && (
-                <UIButton size="small" onClick={() => void planQuery.refetch()}>
+                <UIButton size="small" className={styles.compactAction} onClick={() => void planQuery.refetch()}>
                   {t('common.retry', undefined, 'Retry')}
                 </UIButton>
               )}
@@ -1162,7 +1175,7 @@ export function RightInspector({
                 <>
                   {runsQuery.isLoading && allRuns.length === 0 && <UISkeleton active lines={4} />}
                   {runsQuery.isError && allRuns.length === 0 && (
-                    <UIButton size="small" onClick={() => void runsQuery.refetch()}>
+                    <UIButton size="small" className={styles.compactAction} onClick={() => void runsQuery.refetch()}>
                       {t('common.retry', undefined, 'Retry')}
                     </UIButton>
                   )}
@@ -1202,7 +1215,7 @@ export function RightInspector({
             <div className={styles.section}>
               {contextQuery.isLoading && <UISkeleton active lines={4} />}
               {contextQuery.isError && (
-                <UIButton size="small" onClick={() => void contextQuery.refetch()}>
+                <UIButton size="small" className={styles.compactAction} onClick={() => void contextQuery.refetch()}>
                   {t('common.retry', undefined, 'Retry')}
                 </UIButton>
               )}
@@ -1238,19 +1251,32 @@ export function RightInspector({
                   ) : null}
                   {contextQuery.data.cache && (
                     <div className={styles.dividerSection}>
-                      <UITypographyText type="secondary" className={styles.statsText}>
-                        {contextQuery.data.cache.status === 'reported' && typeof contextQuery.data.cache.cachedTokens === 'number'
-                          ? t('context.cachedInput', { tokens: tokenText(contextQuery.data.cache.cachedTokens) }, `Cached input: ${tokenText(contextQuery.data.cache.cachedTokens)}`)
-                          : t('context.cachedInputUnknown', undefined, 'Cached input: unknown')}
-                      </UITypographyText>
-                      <UIButton variant="text" size="small" aria-expanded={cacheOpen} onClick={() => setCacheOpen((v) => !v)}>
-                        {t('inspector.cacheDetails', undefined, 'Cache details')}
-                      </UIButton>
-                      {cacheOpen && (
-                        <UITypographyText type="secondary">
-                          {contextQuery.data.cache.status === 'reported' && typeof contextQuery.data.cache.inputTokens === 'number'
-                            ? t('context.providerReportedInput', { tokens: tokenText(contextQuery.data.cache.inputTokens) }, `Provider-reported input · ${tokenText(contextQuery.data.cache.inputTokens)}.`)
-                            : t('context.providerCacheUnavailable', undefined, 'Provider cache statistics unavailable.')}
+                      {contextQuery.data.cache.status === 'reported' && typeof contextQuery.data.cache.cachedTokens === 'number' ? (
+                        <>
+                          <UITypographyText type="secondary" className={styles.statsText}>
+                            {t('context.cachedInput', { tokens: tokenText(contextQuery.data.cache.cachedTokens) }, `Cached input: ${tokenText(contextQuery.data.cache.cachedTokens)}`)}
+                          </UITypographyText>
+                          <UIButton
+                            variant="text"
+                            size="small"
+                            className={styles.disclosureButton}
+                            icon={<UIIcon name={cacheOpen ? 'DownOutlined' : 'RightOutlined'} size="xs" />}
+                            aria-expanded={cacheOpen}
+                            onClick={() => setCacheOpen((v) => !v)}
+                          >
+                            {t('inspector.cacheDetails', undefined, 'Cache details')}
+                          </UIButton>
+                          {cacheOpen && (
+                            <UITypographyText type="secondary" className={styles.emptyNote}>
+                              {typeof contextQuery.data.cache.inputTokens === 'number'
+                                ? t('context.providerReportedInput', { tokens: tokenText(contextQuery.data.cache.inputTokens) }, `Provider-reported input · ${tokenText(contextQuery.data.cache.inputTokens)}.`)
+                                : t('context.providerCacheUnavailable', undefined, 'Provider cache statistics unavailable.')}
+                            </UITypographyText>
+                          )}
+                        </>
+                      ) : (
+                        <UITypographyText type="secondary" className={styles.statsText}>
+                          {t('context.providerCacheUnavailable', undefined, 'Provider cache statistics unavailable.')}
                         </UITypographyText>
                       )}
                     </div>
@@ -1327,38 +1353,61 @@ export function RightInspector({
                 </div>
               ) : null}
               <div className={styles.dividerSection}>
-                <UIButton variant="text" size="small" aria-expanded={usageOpen} onClick={() => setUsageOpen((v) => !v)}>
+                <UIButton
+                  variant="text"
+                  size="small"
+                  className={styles.disclosureButton}
+                  icon={<UIIcon name={usageOpen ? 'DownOutlined' : 'RightOutlined'} size="xs" />}
+                  aria-expanded={usageOpen}
+                  onClick={() => setUsageOpen((v) => !v)}
+                >
                   {t('inspector.runUsage', undefined, 'Run usage')}
                 </UIButton>
                 {usageOpen && usageQuery.isLoading && <UISkeleton active lines={2} />}
                 {usageOpen && usageQuery.isError && (
-                  <UIButton size="small" onClick={() => void usageQuery.refetch()}>
+                  <UIButton size="small" className={styles.compactAction} onClick={() => void usageQuery.refetch()}>
                     {t('context.retryUsage', undefined, 'Retry usage')}
                   </UIButton>
                 )}
-                {usageOpen && usageQuery.data?.categories && usageQuery.data.totals && (
-                  <div>
-                    {Object.entries(usageLabels).map(([key, label]) => {
-                      const item = usageQuery.data!.categories[key as keyof typeof usageLabels];
-                      if (!item) { return null; }
-                      const cost = item.costUsd == null ? unknownText : t('common.costUsd', { value: formatNum(item.costUsd) }, `${formatNum(item.costUsd)} USD`);
-                      return (
-                        <p key={key} className={styles.usageRowText}>
-                          {t('context.usageRow', { label, input: usageFormat(item.inputTokens), output: usageFormat(item.outputTokens), cost }, `${label} · ${usageFormat(item.inputTokens)} input · ${usageFormat(item.outputTokens)} output · ${cost}`)}
-                        </p>
-                      );
-                    })}
-                    <p className={styles.usageRowText}>
-                      <strong>
-                        {t('context.usageTotal', {
-                          input: usageFormat(usageQuery.data.totals.inputTokens),
-                          output: usageFormat(usageQuery.data.totals.outputTokens),
-                          cost: usageQuery.data.totals.costUsd == null ? unknownText : t('common.costUsd', { value: formatNum(usageQuery.data.totals.costUsd) }, `${formatNum(usageQuery.data.totals.costUsd)} USD`),
-                        }, `Total · ${usageFormat(usageQuery.data.totals.inputTokens)} input · ${usageFormat(usageQuery.data.totals.outputTokens)} output`)}
-                      </strong>
-                    </p>
-                  </div>
-                )}
+                {usageOpen && usageQuery.data?.categories && usageQuery.data.totals && (() => {
+                  const hasValues = (item?: Usage | null) =>
+                    Boolean(item && (item.inputTokens != null || item.outputTokens != null || item.costUsd != null));
+                  const hasAnyUsage =
+                    hasValues(usageQuery.data.totals) ||
+                    Object.values(usageQuery.data.categories).some((item) => hasValues(item));
+                  if (!hasAnyUsage) {
+                    return (
+                      <UITypographyText type="secondary" className={styles.emptyNote}>
+                        {runnerLabel
+                          ? t('context.usageUnavailableByRunner', { runner: runnerLabel }, `Token usage and cost are not reported by ${runnerLabel}.`)
+                          : t('context.usageUnavailable', undefined, 'Token usage and cost are unavailable for this session.')}
+                      </UITypographyText>
+                    );
+                  }
+                  return (
+                    <div>
+                      {Object.entries(usageLabels).map(([key, label]) => {
+                        const item = usageQuery.data!.categories[key as keyof typeof usageLabels];
+                        if (!hasValues(item)) { return null; }
+                        const cost = item.costUsd == null ? '—' : t('common.costUsd', { value: formatNum(item.costUsd) }, `${formatNum(item.costUsd)} USD`);
+                        return (
+                          <p key={key} className={styles.usageRowText}>
+                            {t('context.usageRow', { label, input: usageFormat(item.inputTokens), output: usageFormat(item.outputTokens), cost }, `${label} · ${usageFormat(item.inputTokens)} input · ${usageFormat(item.outputTokens)} output · ${cost}`)}
+                          </p>
+                        );
+                      })}
+                      <p className={styles.usageRowText}>
+                        <strong>
+                          {t('context.usageTotal', {
+                            input: usageFormat(usageQuery.data.totals.inputTokens),
+                            output: usageFormat(usageQuery.data.totals.outputTokens),
+                            cost: usageQuery.data.totals.costUsd == null ? '—' : t('common.costUsd', { value: formatNum(usageQuery.data.totals.costUsd) }, `${formatNum(usageQuery.data.totals.costUsd)} USD`),
+                          }, `Total · ${usageFormat(usageQuery.data.totals.inputTokens)} input · ${usageFormat(usageQuery.data.totals.outputTokens)} output · ${usageQuery.data.totals.costUsd == null ? '—' : `${formatNum(usageQuery.data.totals.costUsd)} USD`}`)}
+                        </strong>
+                      </p>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}

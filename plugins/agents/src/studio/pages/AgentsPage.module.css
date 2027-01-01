@@ -143,6 +143,10 @@
   overflow-y: auto;
 }
 
+.mainSession {
+  overflow: hidden;
+}
+
 .mainCentered {
   justify-content: safe center;
 }
@@ -213,6 +217,7 @@
   flex: 1;
   min-height: 0;
   position: relative;
+  overflow: hidden;
 }
 
 .transcriptScroll {

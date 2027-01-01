@@ -33,6 +33,18 @@
   font-weight: 500;
 }
 
+.choicesLabelRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.choicesHelpIcon {
+  display: inline-flex;
+  align-items: center;
+  cursor: help;
+}
+
 .segmentLabel {
   white-space: nowrap;
   font-size: 12px;

@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { mockCache } from '@kb-labs/sdk/testing';
 import {
   clearLimitsCacheForTests,
   computeEffectiveLimits,
@@ -154,13 +154,13 @@ setTimeout(() => {
         'process.stdout.write("Gemini\\tFive Hour\\t77%\\t2027-01-02T00:00:00Z\\n");',
       ].join('\n'),
     );
-    const sharedCache = new InMemoryCache();
+    const sharedCache = mockCache();
     const writtenKeys: string[] = [];
     const origSet = sharedCache.set.bind(sharedCache);
-    sharedCache.set = async <T>(key: string, value: T, ttl?: number) => {
+    sharedCache.set = (async <T>(key: string, value: T, ttl?: number) => {
       writtenKeys.push(key);
       return origSet(key, value, ttl);
-    };
+    }) as typeof sharedCache.set;
     const ctx = {
       securedMode: false,
       config: { agy: { binaryPath: mockBin } },

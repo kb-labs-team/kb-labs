@@ -891,3 +891,51 @@ it('never silently escalates Ask to Full access when selecting AGY and preserves
   expect(button('Switch to Full access')).toBeVisible();
   expect(button('Use KB Labs Native')).toBeVisible();
 });
+
+it('remembers explicit Full access choice for AGY across remounts without escalating Native', async () => {
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        controlledReadOnly: true, supportsTierRouting: true, supportsAutoEscalation: true,
+        supportsResponseMode: true, supportsCompaction: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'agy', label: 'Antigravity (AGY)', kind: 'cli', implemented: true, available: true, enabled: true,
+        controlledReadOnly: false, supportsTierRouting: false, supportsAutoEscalation: false,
+        supportsResponseMode: false, supportsCompaction: false, supportsModelSelection: true,
+        supportsEffortSelection: false, supportsExecuteWithPolicy: ['full'],
+        models: [{ id: 'gemini-4-neon-medium', label: 'Gemini Neon (Medium)' }],
+      },
+    ],
+  });
+  const first = render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('AGY'));
+  expect(button('Tool access')).toHaveTextContent('Ask');
+  expect(button('Switch to Full access')).toBeVisible();
+  await user.click(button('Switch to Full access'));
+  expect(button('Tool access')).toHaveTextContent('Full access');
+  expect(screen.queryByRole('button', { name: 'Switch to Full access' })).toBeNull();
+  first.unmount();
+
+  data.set('/v1/plugins/agents/sessions?limit=1000', {
+    sessions: [{ id: sessionId, name: 'AGY chat', backendId: 'agy' }],
+  });
+  const second = render(<MemoryRouter initialEntries={[`/p/agent?session=${sessionId}`]}><AgentsPage /></MemoryRouter>);
+  await waitFor(() => expect(button('Tool access')).toHaveTextContent('Full access'));
+  expect(screen.queryByRole('button', { name: 'Switch to Full access' })).toBeNull();
+  second.unmount();
+
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('AGY'));
+  expect(button('Tool access')).toHaveTextContent('Full access');
+
+  // Switching back to Native resets safely to Ask instead of leaking AGY's Full access.
+  await user.click(screen.getByText('Native'));
+  expect(button('Tool access')).toHaveTextContent('Ask');
+});

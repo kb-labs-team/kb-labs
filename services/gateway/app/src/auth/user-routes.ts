@@ -1636,11 +1636,31 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     return reply.send({ tokens });
   });
 
-  app.get('/auth/token-profiles', { config: { authScope: 'self' } }, async (request, reply) => {
+  app.get<{ Querystring: { projectId?: string } }>('/auth/token-profiles', { config: { authScope: 'self' } }, async (request, reply) => {
     const ctx = await requireTokenManager(request, reply);
     if (!ctx) {
       return;
     }
+    const rawProjectId = typeof request.query?.projectId === 'string' ? request.query.projectId.trim() : '';
+    if (rawProjectId && !isValidProjectId(rawProjectId)) {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          details: { field: 'projectId' },
+          message: 'projectId must be a valid project identifier.',
+          correlationId: String(request.id),
+        }),
+      });
+    }
+    const principal = await resolveRequestPrincipal(request);
+    const callerPermissions = isUnifiedPdp(pdp) && principal
+      ? (await pdp.enumerateScopedPermissions(
+          principal,
+          rawProjectId ? { projectId: rawProjectId } : undefined,
+        )).permissions
+      : undefined;
+    const snap = rbacPluginCatalog ? await rbacPluginCatalog.getCatalog(ctx.tenantId) : undefined;
+    const activeCatalogIds = snap ? new Set(snap.allPermissionIds) : undefined;
     const roleProfiles: Array<{
       id: string;
       roleId: string;
@@ -1651,14 +1671,18 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     }> = [];
     if (roles) {
       const tenantRoles = await roles.listRoles(ctx.tenantId);
-      const activeCatalogIds = rbacPluginCatalog
-        ? new Set((await rbacPluginCatalog.getCatalog(ctx.tenantId)).allPermissionIds)
-        : undefined;
       for (const role of tenantRoles) {
         if (!role.permissions.includes(WILDCARD_PERMISSION)) {
           const permissions = activeCatalogIds
             ? role.permissions.filter((perm) => activeCatalogIds.has(perm))
             : [...role.permissions];
+          if (
+            callerPermissions
+            && (rawProjectId || role.scope === 'organization')
+            && !permissions.every((perm) => permissionSetAllows(callerPermissions, perm))
+          ) {
+            continue;
+          }
           roleProfiles.push({
             id: `role:${role.roleId}`,
             roleId: role.roleId,
@@ -1670,6 +1694,36 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         }
       }
     }
+    const catalog = snap
+      ? {
+          platformPermissions: snap.platformPermissions.filter(
+            (entry) => !callerPermissions || permissionSetAllows(callerPermissions, entry.id),
+          ),
+          plugins: snap.plugins.flatMap((plugin) => {
+            const accessAllowed = !callerPermissions || permissionSetAllows(callerPermissions, plugin.accessPermission.id);
+            const capabilities = plugin.capabilities
+              .filter((cap) => !callerPermissions || permissionSetAllows(callerPermissions, cap.id))
+              .map((cap) => ({
+                ...cap,
+                permissionId: cap.id,
+              }));
+            if (!accessAllowed && capabilities.length === 0) {
+              return [];
+            }
+            return [{
+              pluginId: plugin.pluginId,
+              ...(plugin.version ? { version: plugin.version } : {}),
+              ...(accessAllowed
+                ? {
+                    accessPermissionId: plugin.accessPermission.id,
+                    accessPermission: plugin.accessPermission,
+                  }
+                : {}),
+              capabilities,
+            }];
+          }),
+        }
+      : undefined;
     return reply.send({
       profiles: BUILTIN_ACCESS_PROFILES.map((profile) => ({
         id: profile.id,
@@ -1678,6 +1732,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         permissions: profile.permissions === null ? null : [...profile.permissions],
       })),
       roles: roleProfiles,
+      ...(catalog ? { catalog } : {}),
     });
   });
 

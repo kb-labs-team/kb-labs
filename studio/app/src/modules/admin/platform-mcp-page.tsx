@@ -70,6 +70,7 @@ import {
 } from './external-mcp-config';
 import {
   McpPermissionPicker,
+  filterGrantablePermissions,
   normalizeCatalogPermissions,
   type NormalizedPermissionOption,
   type RawRbacCatalog,
@@ -94,6 +95,7 @@ interface TokenRoleOption {
 interface TokenProfilesPayload {
   profiles?: Array<{ id: string; label: string; description?: string }>;
   roles?: TokenRoleOption[];
+  catalog?: RawRbacCatalog;
 }
 
 function pluralRule(count: number, locale: string): 'one' | 'few' | 'many' | 'other' {
@@ -399,23 +401,33 @@ export function PlatformMcpPage() {
   } | null>(null);
 
   // External Connect tab state (S-413.2)
-  const [selectedClient, setSelectedClient] = React.useState<ExternalMcpClient>('claude');
+  const [selectedClient, setSelectedClient] = React.useState<ExternalMcpClient>(() => {
+    const param = searchParams.get('client');
+    return EXTERNAL_MCP_CLIENTS.some((c) => c.id === param) ? (param as ExternalMcpClient) : 'claude';
+  });
   const [tokenName, setTokenName] = React.useState('');
   const [tokenScopeMode, setTokenScopeMode] = React.useState<TokenScopeMode>('role');
   const [selectedRoleId, setSelectedRoleId] = React.useState('');
   const [selectedPermissions, setSelectedPermissions] = React.useState<string[]>([]);
   const [tokenRoles, setTokenRoles] = React.useState<TokenRoleOption[]>([]);
   const [rawCatalog, setRawCatalog] = React.useState<RawRbacCatalog | null>(null);
+  const [catalogFromFallback, setCatalogFromFallback] = React.useState(false);
   const [catalogUnavailable, setCatalogUnavailable] = React.useState(false);
   const [mintingToken, setMintingToken] = React.useState(false);
   const [mintError, setMintError] = React.useState<string | null>(null);
   const [revealedToken, setRevealedToken] = React.useState<string | null>(null);
   const mintGenerationRef = React.useRef(0);
 
-  const catalogPermissions: NormalizedPermissionOption[] = React.useMemo(
-    () => (rawCatalog ? normalizeCatalogPermissions(rawCatalog, locale) : []),
-    [rawCatalog, locale],
-  );
+  const catalogPermissions: NormalizedPermissionOption[] = React.useMemo(() => {
+    if (!rawCatalog) {
+      return [];
+    }
+    const normalized = normalizeCatalogPermissions(rawCatalog, locale);
+    if (catalogFromFallback && auth.status === 'authenticated') {
+      return filterGrantablePermissions(normalized, auth.permissions);
+    }
+    return normalized;
+  }, [rawCatalog, locale, catalogFromFallback, auth]);
 
   // Clear revealed secrets & clipboard fallbacks whenever project or tab changes.
   React.useEffect(() => {
@@ -425,40 +437,56 @@ export function PlatformMcpPage() {
     setMintError(null);
   }, [effectiveConnectProjectId, activeTab]);
 
-  // Load role profiles and RBAC catalog through Studio's own authClient when on Connect tab.
+  // Load role profiles and attenuated RBAC catalog through Studio's own authClient when on Connect tab.
   React.useEffect(() => {
     if ((activeTab !== 'connect' && !builtinAuthorizationOpen) || !canMintTokens) {
       return;
     }
     let cancelled = false;
+    const query = effectiveConnectProjectId
+      ? `?projectId=${encodeURIComponent(effectiveConnectProjectId)}`
+      : '';
     void (async () => {
+      let receivedCatalog = false;
       try {
-        const profiles = await authClient.fetch<TokenProfilesPayload>('/auth/token-profiles');
-        if (!cancelled && Array.isArray(profiles.roles)) {
+        const profiles = await authClient.fetch<TokenProfilesPayload>(`/auth/token-profiles${query}`);
+        if (cancelled) {
+          return;
+        }
+        if (Array.isArray(profiles.roles)) {
           setTokenRoles(profiles.roles);
           if (!selectedRoleId && profiles.roles.length > 0) {
             setSelectedRoleId(profiles.roles[0]!.roleId || profiles.roles[0]!.id);
           }
         }
-      } catch {
-        // Optional in local setups lacking profiles endpoint.
-      }
-      try {
-        const catalog = await authClient.fetch<RawRbacCatalog>('/v1/admin/rbac/catalog');
-        if (!cancelled) {
-          setRawCatalog(catalog);
+        if (profiles.catalog) {
+          receivedCatalog = true;
+          setRawCatalog(profiles.catalog);
+          setCatalogFromFallback(false);
           setCatalogUnavailable(false);
         }
       } catch {
-        if (!cancelled) {
-          setCatalogUnavailable(true);
+        // Optional in local setups lacking profiles endpoint.
+      }
+      if (!receivedCatalog && !cancelled) {
+        try {
+          const catalog = await authClient.fetch<RawRbacCatalog>('/v1/admin/rbac/catalog');
+          if (!cancelled) {
+            setRawCatalog(catalog);
+            setCatalogFromFallback(true);
+            setCatalogUnavailable(false);
+          }
+        } catch {
+          if (!cancelled) {
+            setCatalogUnavailable(true);
+          }
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeTab, canMintTokens, selectedRoleId, builtinAuthorizationOpen]);
+  }, [activeTab, canMintTokens, selectedRoleId, builtinAuthorizationOpen, effectiveConnectProjectId]);
 
   const handleTabChange = (key: string) => {
     const next = new URLSearchParams(searchParams);

@@ -189,6 +189,9 @@ function RunnersSettings({
   );
   const mcpServers = workspaceContext.data?.mcpServers ?? [];
   const enabledMcpCount = mcpServers.filter((s) => s.enabled).length;
+  const externalRunnerWithoutMcp = activeRunner && activeRunner.id !== 'native' && activeRunner.supportsMcpInjection === false
+    ? activeRunner
+    : null;
   const quotaRunners = !harness.securedMode
     ? visibleRunners.filter((r) => r.id === 'agy' && r.available && r.enabled)
     : [];
@@ -463,7 +466,31 @@ function RunnersSettings({
               </div>
             </div>
           )}
+          {externalRunnerWithoutMcp && (
+            <UIAlert
+              variant="info"
+              showIcon
+              message={t(
+                'settings.mcpExternalRunnerNote',
+                { runner: externalRunnerWithoutMcp.label },
+                `Project MCP servers are automatically injected into KB Labs Native. ${externalRunnerWithoutMcp.label} uses its own CLI MCP configuration — connect KB Labs MCP to expose platform tools to ${externalRunnerWithoutMcp.label}.`,
+              )}
+            />
+          )}
           <div style={settingsPanelDividerStyle} className={styles.mcpLinksRow}>
+            {externalRunnerWithoutMcp && (
+              <UIButton
+                size="small"
+                variant="default"
+                onClick={() => navigate(`/admin/platform/mcp?tab=connect&client=${encodeURIComponent(externalRunnerWithoutMcp.id)}`)}
+              >
+                {t(
+                  'settings.connectMcpForRunner',
+                  { runner: externalRunnerWithoutMcp.label },
+                  `Connect KB Labs MCP to ${externalRunnerWithoutMcp.label} →`,
+                )}
+              </UIButton>
+            )}
             <UIButton
               size="small"
               variant="default"

@@ -405,4 +405,128 @@ describe('RightInspector', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Plan' }));
     expect(onOpenCoreTab).toHaveBeenCalledWith('plan');
   });
+
+  it('renders Markdown in run summary and shows a calm empty note when run diff is unavailable', () => {
+    setQuery('/v1/plugins/agents/sessions/s1/runs/run-md', {
+      data: {
+        run: {
+          runId: 'run-md',
+          task: 'Open preview',
+          status: 'completed',
+          summary: 'Opened `http://localhost:3040/p/agent` (**KB Labs Studio**).',
+          startedAt: '2027-01-01T00:00:00Z',
+          completedAt: '2027-01-01T00:01:00Z',
+        },
+        events: [],
+      },
+    });
+    setQuery('/v1/plugins/agents/run/run-md/diff', {
+      data: {
+        available: false,
+        workspaceId: null,
+        baseCommit: null,
+        changedFiles: [],
+        diff: '',
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <RightInspector
+          sessionId="s1"
+          activeTab="runs"
+          selectedRunId="run-md"
+          onSelectTab={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    const strong = screen.getByText('KB Labs Studio');
+    expect(strong.tagName).toBe('STRONG');
+    expect(screen.queryByText(/\*\*KB Labs Studio\*\*/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace diff' }));
+    expect(screen.getByText('No file changes were recorded in this run.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry workspace diff' })).toBeNull();
+  });
+
+  it('renders calm unavailable messages for unknown cache and all-null run usage, and compact em-dash for partial usage', () => {
+    setQuery('/v1/plugins/agents/sessions/s-empty/context', {
+      data: {
+        sources: [{ kind: 'chat', name: 'Conversation', tokens: 200 }],
+        totalTokens: 200,
+        modelWindowTokens: 128000,
+        cache: { status: 'unknown' },
+      },
+    });
+    setQuery('/v1/plugins/agents/sessions/s-empty/usage', {
+      data: {
+        categories: {
+          main: { inputTokens: null, outputTokens: null, cachedTokens: null, costUsd: null },
+          child: { inputTokens: null, outputTokens: null, cachedTokens: null, costUsd: null },
+          safety: { inputTokens: null, outputTokens: null, cachedTokens: null, costUsd: null },
+          compaction: { inputTokens: null, outputTokens: null, cachedTokens: null, costUsd: null },
+        },
+        totals: { inputTokens: null, outputTokens: null, cachedTokens: null, costUsd: null },
+      },
+    });
+
+    const { rerender } = render(
+      <RightInspector
+        sessionId="s-empty"
+        activeTab="context"
+        supportsCompaction={false}
+        runnerLabel="Antigravity (AGY)"
+        onSelectTab={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Provider cache statistics unavailable.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cache details' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run usage' }));
+    expect(screen.getByText('Token usage and cost are not reported by Antigravity (AGY).')).toBeInTheDocument();
+    expect(screen.queryByText(/Unknown/)).toBeNull();
+
+    setQuery('/v1/plugins/agents/sessions/s-partial/context', {
+      data: {
+        sources: [{ kind: 'chat', name: 'Conversation', tokens: 200 }],
+        totalTokens: 200,
+        modelWindowTokens: 128000,
+        cache: { status: 'reported', inputTokens: 200, cachedTokens: 80 },
+      },
+    });
+    setQuery('/v1/plugins/agents/sessions/s-partial/usage', {
+      data: {
+        categories: {
+          main: { inputTokens: 120, outputTokens: 40, cachedTokens: null, costUsd: null },
+          child: { inputTokens: null, outputTokens: null, cachedTokens: null, costUsd: null },
+          safety: { inputTokens: null, outputTokens: null, cachedTokens: null, costUsd: null },
+          compaction: { inputTokens: null, outputTokens: null, cachedTokens: null, costUsd: null },
+        },
+        totals: { inputTokens: 120, outputTokens: 40, cachedTokens: null, costUsd: null },
+      },
+    });
+
+    rerender(
+      <RightInspector
+        sessionId="s-partial"
+        activeTab="context"
+        supportsCompaction={false}
+        runnerLabel="Codex CLI"
+        onSelectTab={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Cache details' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Run usage' }));
+    expect(screen.getByText('Main execution · 120 input · 40 output · —')).toBeInTheDocument();
+    expect(screen.queryByText(/Child tasks/)).toBeNull();
+    expect(screen.queryByText(/Safety checks/)).toBeNull();
+    expect(screen.queryByText(/Compaction/)).toBeNull();
+    expect(screen.getByText(/Total · 120 input · 40 output · —/)).toBeInTheDocument();
+  });
 });

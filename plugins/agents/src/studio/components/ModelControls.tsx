@@ -146,9 +146,17 @@ export function ModelControls({
             {capabilities.isLoading && <UITypographyText>{t('model.loading', undefined, 'Loading model capabilities…')}</UITypographyText>}
             {capabilities.isError && <UIButton onClick={() => void capabilities.refetch()}>{t('model.retry', undefined, 'Retry model settings')}</UIButton>}
             {capabilities.data && <>
-              <ControlChoices label={t('model.tierLabel', undefined, 'Model tier')} value={value.tier}
+              <ControlChoices
+                label={t('model.tierLabel', undefined, 'Model tier')}
+                tooltip={t(
+                  'model.tierTooltip',
+                  undefined,
+                  'Auto picks a tier for the task. Small — fast and economical for simple edits. Medium — balanced for everyday coding. Large — strongest for complex tasks and debugging.',
+                )}
+                value={value.tier}
                 options={capabilities.data.tiers.map(tier => ({ value: tier, label: tierLabel(tier) }))}
-                onChange={tier => changeTier(tier as ModelTier)} />
+                onChange={tier => changeTier(tier as ModelTier)}
+              />
               {supportedEfforts(capabilities.data, value.tier).length > 1 && (
                 <ControlChoices label={t('model.effortLabel', undefined, 'Reasoning effort')} value={value.effort}
                   options={supportedEfforts(capabilities.data, value.tier).map(effort => ({ value: effort, label: effortLabel(effort) }))}

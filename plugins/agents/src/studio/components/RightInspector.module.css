@@ -143,7 +143,7 @@
   opacity: 0;
   flex-shrink: 0;
   cursor: pointer;
-  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+  transition: opacity var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 
 .inspectorTabs :global(.ant-tabs-tab-active) .tabCloseBtn,
@@ -471,6 +471,32 @@
   gap: 6px;
   padding-top: 10px;
   border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.disclosureButton {
+  align-self: flex-start;
+  padding-inline: 0;
+  height: auto;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.compactAction {
+  align-self: flex-start;
+}
+
+.inlineStatusRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.emptyNote {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
 }
 
 .usageRowText {

@@ -1,5 +1,5 @@
 import React, { forwardRef, type ReactNode } from 'react';
-import { UIButton, UIIcon, UIInput, UIPopover, UISegmented, UITypographyText, usePluginI18n } from '@kb-labs/sdk/studio';
+import { UIButton, UIIcon, UIInput, UIPopover, UISegmented, UITooltip, UITypographyText, usePluginI18n } from '@kb-labs/sdk/studio';
 import styles from './WorkspaceControls.module.css';
 
 export interface WorkspaceOptions {
@@ -27,11 +27,21 @@ export function ControlMenu({ children }: { children: ReactNode }) {
 }
 
 /** Labelled kit segments keep the current selection and keyboard focus visible. */
-export function ControlChoices({ label, value, options, onChange }: {
+export function ControlChoices({ label, value, options, onChange, tooltip }: {
   label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void;
+  tooltip?: string;
 }) {
   return <div className={styles.choices}>
-    <UITypographyText type="secondary" className={styles.choicesLabel}>{label}</UITypographyText>
+    <div className={styles.choicesLabelRow}>
+      <UITypographyText type="secondary" className={styles.choicesLabel}>{label}</UITypographyText>
+      {tooltip && (
+        <UITooltip title={tooltip} trigger={['hover', 'focus']}>
+          <span tabIndex={0} role="img" aria-label={tooltip} className={styles.choicesHelpIcon}>
+            <UIIcon name="QuestionCircleOutlined" size="xs" color="tertiary" />
+          </span>
+        </UITooltip>
+      )}
+    </div>
     <UISegmented block size="small" name={label} aria-label={label} value={value} onChange={next => onChange(String(next))}
       options={options.map(option => ({
         value: option.value,
