@@ -17,6 +17,17 @@ describe('CLI unknown command errors', () => {
     });
   });
 
+  // case: S-043.3, S-047.3
+  it('lists fuzzy suggestions in hint and details for uninstalled commands like ops', () => {
+    const error = createUnknownCommandError('ops', ['docs', 'logs']);
+    expect(error).toMatchObject({
+      code: 'KB_RUNTIME_UNKNOWN_COMMAND',
+      message: 'Unknown command: ops',
+      details: { command: 'ops', suggestions: 'docs, logs' },
+    });
+    expect(error.hint).toContain(`Did you mean: ${cliBinaryName} docs, ${cliBinaryName} logs`);
+  });
+
   // case: S-203.21
   it('names discovery failures and their exact doctor command in human and JSON errors', () => {
     const error = createUnknownCommandError('journey analytics emit', [], [{

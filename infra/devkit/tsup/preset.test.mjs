@@ -146,3 +146,17 @@ test('createPluginConfig scopes dts.entry to published exports + manifest and au
     },
   );
 });
+
+test('package exports expose ./tsup/plugin and ./tsup/node presets used by scaffold templates', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const pkgPath = fileURLToPath(new URL('../package.json', import.meta.url));
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  for (const subpath of ['./tsup/plugin', './tsup/plugin.js', './tsup/node', './tsup/node.js']) {
+    assert.ok(pkg.exports[subpath], `missing export for ${subpath}`);
+  }
+  const pluginMod = await import('@kb-labs/devkit/tsup/plugin');
+  const nodeMod = await import('@kb-labs/devkit/tsup/node');
+  assert.equal(typeof pluginMod.createPluginConfig, 'function');
+  assert.equal(typeof nodeMod.createNodeConfig, 'function');
+});
