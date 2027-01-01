@@ -320,7 +320,22 @@ scenarios:
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-member-disabled
+        name: Confirm member status is disabled in GET /auth/users
+        cases:
+          - S-106.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
           contains:
+            - "${{ vars.memberEmail }}"
             - disabled
           noSecret: true
       - id: disabled-member-rejected
@@ -349,7 +364,22 @@ scenarios:
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-member-enabled
+        name: Confirm member status is active in GET /auth/users
+        cases:
+          - S-106.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
           contains:
+            - "${{ vars.memberEmail }}"
             - active
           noSecret: true
       - id: promote-member-to-admin

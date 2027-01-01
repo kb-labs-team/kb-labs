@@ -425,13 +425,24 @@ func isIsolatedJourneyAuthStore(cfg Config) bool {
 		return true
 	}
 	// Accept ManagedHost's isolated temp layout: <kb-journey-host-*>/platform/state/home
-	// paired with <kb-journey-host-*>/platform (or .../platform/current).
+	// paired with <kb-journey-host-*>/platform (or .../platform/current), as well as
+	// ManagedHost runs that inherit the runner's HOME while isolating PlatformRoot
+	// under <kb-journey-host-*>/platform.
 	if filepath.Base(homeAbs) == "home" && filepath.Base(filepath.Dir(homeAbs)) == "state" {
 		installRoot := filepath.Dir(filepath.Dir(homeAbs))
 		hostTmpDir := filepath.Dir(installRoot)
 		if strings.HasPrefix(filepath.Base(hostTmpDir), "kb-journey-host-") &&
 			(platAbs == installRoot || platAbs == filepath.Join(installRoot, "current")) {
 			return true
+		}
+	}
+	for dir := platAbs; ; dir = filepath.Dir(dir) {
+		if strings.HasPrefix(filepath.Base(dir), "kb-journey-host-") {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
 		}
 	}
 	return false

@@ -180,7 +180,28 @@ scenarios:
         expect:
           noSecret: true
       - id: wizard-answer-components
-        name: Accept default optional components to generate install plan
+        name: Accept default optional components to advance to studio access prompt
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: send-line
+          text: ""
+        expect:
+          noSecret: true
+      - id: wizard-expect-studio-access
+        name: Confirm interactive install prompts for Studio access mode
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: expect
+          pattern: "Studio access"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: wizard-answer-studio-access
+        name: Accept default local Studio access mode to generate install plan
         cases:
           - S-040.2
         pty:
@@ -506,7 +527,6 @@ scenarios:
             - "${{ vars.secondaryPlatformRoot }}"
             - --registry
             - "${{ vars.tamperedDefaultRegistry }}"
-            - --yes
             - --json
         expect:
           jsonPath:
@@ -726,7 +746,6 @@ scenarios:
             - "${{ vars.secondaryPlatformRoot }}"
             - --registry
             - "${{ vars.missingDefaultRegistry }}"
-            - --yes
             - --json
         expect:
           jsonPath:

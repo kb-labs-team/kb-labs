@@ -394,9 +394,9 @@ scenarios:
           action: write
           path: "${{ vars.adapterDir }}/pnpm-workspace.yaml"
           content: |
-            onlyBuiltDependencies:
-              - "@kb-labs/devkit"
-              - esbuild
+            allowBuilds:
+              "@kb-labs/devkit": true
+              esbuild: true
       - id: install-adapter-deps
         name: Install dependencies for scaffolded adapter
         cli:
