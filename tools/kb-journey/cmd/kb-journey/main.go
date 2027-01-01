@@ -2059,18 +2059,17 @@ func runShardSpecIsolated(
 						}
 						loginCmd.Env = merged
 						if out, lErr := loginCmd.CombinedOutput(); lErr != nil {
-							writeJourneyWarn(opts.ErrOut, "secured CLI login for %s failed: %v (%s)", loadedSpec.Name, lErr, strings.TrimSpace(string(out)))
+							return nil, diag.Wrap(lErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed secured CLI login for spec %q: %s", loadedSpec.Name, strings.TrimSpace(string(out))), diag.WithCause(lErr.Error()))
 						}
 					}
 				}
 				for _, pkg := range []string{"@kb-labs/agents", "@kb-labs/release"} {
 					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "install", pkg, "--scope", "project", "--json"); iErr != nil {
-						writeJourneyWarn(opts.ErrOut, "seed %s for %s failed: %v", pkg, loadedSpec.Name, iErr)
-						continue
+						return nil, diag.Wrap(iErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to seed %s for spec %q.", pkg, loadedSpec.Name), diag.WithCause(iErr.Error()))
 					}
 					if needsSecured {
 						if _, tErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "trust", "grant", pkg, "--scope", "project", "--project-id", projAID, "--json"); tErr != nil {
-							writeJourneyWarn(opts.ErrOut, "trust grant %s for %s failed: %v", pkg, loadedSpec.Name, tErr)
+							return nil, diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to trust grant %s for spec %q.", pkg, loadedSpec.Name), diag.WithCause(tErr.Error()))
 						}
 					}
 				}
