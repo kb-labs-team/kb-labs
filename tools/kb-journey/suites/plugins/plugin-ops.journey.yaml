@@ -77,9 +77,14 @@ scenarios:
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
           contains:
-            - "{"
-            - '"ok":'
+            - '"overall"'
+            - '"checkedAt"'
+            - '"sourceStatus"'
+            - '"hosts"'
           noSecret: true
       - id: ops-diagnose-json
         name: Invoke kb ops diagnose --json and confirm structured JSON output without leaking secrets
@@ -93,9 +98,13 @@ scenarios:
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
           contains:
-            - "{"
-            - '"ok":'
+            - '"overall"'
+            - '"sourceStatus"'
+            - '"anomalies"'
           noSecret: true
       - id: ops-unknown-host-rejected
         name: Reject status query for an unconfigured host with OPS_HOST_NOT_FOUND

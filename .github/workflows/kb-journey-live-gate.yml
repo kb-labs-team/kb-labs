@@ -554,28 +554,28 @@ jobs:
           run_install: false
 
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: |
           pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio... --filter @kb-labs/marketplace-registry...
           pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)
         id: playwright-version
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: |
           version=$(node -e "const fs=require('fs'),s=fs.readFileSync('pnpm-lock.yaml','utf8'),m=[...new Set([...s.matchAll(/^  playwright-core@([^:\s(]+):/gm)].map(x=>x[1]))].sort();if(!m.length)throw new Error('playwright-core not found in pnpm-lock.yaml');console.log(m.join('-'));")
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Restore Playwright Chromium cache (studio-live and auth-secured live mode only)
         id: playwright-cache
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/journey-playwright-browsers
           key: journey-playwright-chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
 
       - name: Install Playwright Chromium and system deps (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
         run: |
@@ -587,7 +587,7 @@ jobs:
           fi
 
       - name: Expose e2e/studio Playwright binary on PATH (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: echo "$GITHUB_WORKSPACE/e2e/studio/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Run shard and emit timing report
@@ -805,34 +805,34 @@ jobs:
           run_install: false
 
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: |
           pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio... --filter @kb-labs/marketplace-registry...
           pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)
         id: playwright-version
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: |
           version=$(node -e "const fs=require('fs'),s=fs.readFileSync('pnpm-lock.yaml','utf8'),m=[...new Set([...s.matchAll(/^  playwright-core@([^:\s(]+):/gm)].map(x=>x[1]))].sort();if(!m.length)throw new Error('playwright-core not found in pnpm-lock.yaml');console.log(m.join('-'));")
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Restore Playwright Chromium cache (studio-live and auth-secured live mode only)
         id: playwright-cache
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/journey-playwright-browsers
           key: journey-playwright-chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
 
       - name: Install Playwright Chromium (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live' && steps.playwright-cache.outputs.cache-hit != 'true'
+        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live' && steps.playwright-cache.outputs.cache-hit != 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
         run: pnpm --dir e2e/studio exec playwright install chromium
 
       - name: Expose e2e/studio Playwright binary on PATH (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: echo "$GITHUB_WORKSPACE/e2e/studio/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Run shard and emit timing report
