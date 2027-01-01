@@ -93,7 +93,7 @@ describe('decideRetry', () => {
     expect(decideRetry({ failure, attempt: 0 }).retry).toBe(true);
   });
 
-  it('denies retry even if retryOn includes the failure kind when transient is false or retrySafety is never', () => {
+  it('denies retry for KB_QUOTA_* codes even when retryOn includes the failure kind', () => {
     const failure = classifyFailure({ code: 'KB_QUOTA_EXCEEDED', status: 429, message: 'quota exceeded' });
     expect(decideRetry({
       failure,
@@ -104,5 +104,15 @@ describe('decideRetry', () => {
       reason: 'policy_denied',
       delayMs: 0,
     });
+  });
+
+  it('denies unknown execution failures by default but honors explicit workflow retryOn overrides', () => {
+    const failure = classifyFailure(new Error('retry fixture'), { source: 'execution', phase: 'response' });
+    expect(decideRetry({ failure, attempt: 0 }).retry).toBe(false);
+    expect(decideRetry({
+      failure,
+      attempt: 0,
+      policy: { maxAttempts: 4, retryOn: ['infrastructure', 'unknown', 'command'] },
+    }).retry).toBe(true);
   });
 });

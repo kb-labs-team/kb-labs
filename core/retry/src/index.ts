@@ -174,7 +174,7 @@ export function decideRetry(input: {
   const policy = { ...DEFAULT_TRANSIENT_RETRY_POLICY, ...input.policy };
   const { failure, attempt } = input;
   if (attempt + 1 >= policy.maxAttempts) {return { retry: false, reason: 'attempts_exhausted', delayMs: 0 };}
-  if (!failure.transient || failure.retrySafety === 'never') {
+  if (isQuotaCode(failure.code)) {
     return { retry: false, reason: 'policy_denied', delayMs: 0 };
   }
   if (policy.neverRetryOn?.includes(failure.kind) || !policy.retryOn.includes(failure.kind)) {
