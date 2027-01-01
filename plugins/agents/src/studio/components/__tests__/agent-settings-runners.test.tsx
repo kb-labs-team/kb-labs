@@ -221,6 +221,35 @@ describe('AgentProjectSettings Runners & Instructions overhaul (S-492.12, S-374.
     expect(mockNavigate).toHaveBeenCalledWith('/admin/platform/mcp');
   });
 
+  it('links external CLI runner MCP setup to the user Account page instead of Admin', () => {
+    const codexNoInject: BackendDescriptorDto = { ...codexRunner, supportsMcpInjection: false };
+    const harness = makeHarness({
+      availableRunners: [nativeRunner, codexNoInject],
+      effectiveDefaultBackend: 'codex',
+      backendsQuery: {
+        data: { securedMode: false, backends: [nativeRunner, codexNoInject] },
+        isLoading: false,
+        isError: false,
+        error: null,
+        refetch: vi.fn(),
+      } as unknown as AgentHarnessState['backendsQuery'],
+      getRunnerCapabilities: (id) => [nativeRunner, codexNoInject].find((r) => r.id === id),
+    });
+    render(
+      <MemoryRouter>
+        <AgentProjectSettings
+          onBack={vi.fn()}
+          section="runners"
+          onSection={vi.fn()}
+          harness={harness}
+          workspaceContext={makeWorkspaceContext()}
+        />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Connect KB Labs MCP to Codex CLI/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('/account/connections?tab=connect&client=codex');
+  });
+
   it('shows distinct preview button label in Instructions tab', () => {
     render(
       <MemoryRouter>

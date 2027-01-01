@@ -16,7 +16,7 @@
 }
 
 .menu {
-  width: min(304px, calc(100vw - 48px));
+  width: min(332px, calc(100vw - 48px));
   display: flex;
   flex-direction: column;
   gap: 12px;

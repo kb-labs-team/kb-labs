@@ -902,9 +902,10 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
                 allowUserMcpServers: mcpPolicy.allowUserMcpServers,
                 allowSharedOAuthGrants: mcpPolicy.allowSharedOAuthGrants,
               },
+              ...(builtin ? { builtin } : {}),
               securedMode: options.authEnabled,
-              mcpAuthRequired: true,
-              canMintTokens: false,
+              mcpAuthRequired,
+              canMintTokens,
             });
           }
 

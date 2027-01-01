@@ -23,6 +23,7 @@ export async function describeSession(root: string, session: AgentSessionInfo): 
     ...(state.backendId ? { backendId: state.backendId } : {}),
     ...(state.backendModel ? { backendModel: state.backendModel } : {}),
     ...(state.backendEffort ? { backendEffort: state.backendEffort } : {}),
+    ...(state.accessProfileId ? { accessProfileId: state.accessProfileId } : {}),
     runStatus: status === 'running' || status === 'stopping' ? status :
       state.activeRunId || state.dispatchingId ? 'interrupted' : state.lastRunStatus,
   };

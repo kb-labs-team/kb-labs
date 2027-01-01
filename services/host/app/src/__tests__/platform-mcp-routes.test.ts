@@ -627,6 +627,10 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       expect(listEnabled.json().data.inheritedPlatformServers).toBeUndefined();
       expect(listEnabled.json().data.effectiveServers).toBeUndefined();
       expect(listEnabled.json().data.sharedServerIds).toContain('shared-docs');
+      expect(listEnabled.json().data.canMintTokens).toBe(true);
+      if (listEnabled.json().data.builtin) {
+        expect(listEnabled.json().data.builtin.url).toContain(`/api/v1/projects/${projectId}/mcp`);
+      }
 
       // P1 #1: Personal connections cannot reference host environment variables or header refs
       const secretRefBlocked = await app.inject({

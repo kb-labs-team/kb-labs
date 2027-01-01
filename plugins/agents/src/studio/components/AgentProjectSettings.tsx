@@ -485,7 +485,7 @@ function RunnersSettings({
               <UIButton
                 size="small"
                 variant="default"
-                onClick={() => navigate(`/admin/platform/mcp?tab=connect&client=${encodeURIComponent(externalRunnerWithoutMcp.id)}`)}
+                onClick={() => navigate(`/account/connections?tab=connect&client=${encodeURIComponent(externalRunnerWithoutMcp.id)}`)}
               >
                 {t(
                   'settings.connectMcpForRunner',

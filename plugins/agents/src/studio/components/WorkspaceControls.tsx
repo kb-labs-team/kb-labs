@@ -77,12 +77,26 @@ export function WorkspaceChoice({ workspace, onWorkspace, disabled, open, onOpen
     </UIPopover>;
 }
 
-export function WorkspaceControls({ access, onAccess, disabled, onPermissions, accessOpen, onAccessOpenChange, allowedPolicies, readOnly, onReadOnlyChange }: {
+export function WorkspaceControls({
+  access,
+  onAccess,
+  disabled,
+  onPermissions,
+  accessOpen,
+  onAccessOpenChange,
+  allowedPolicies,
+  readOnly,
+  onReadOnlyChange,
+  supportsReadOnly = true,
+  readOnlyLocked = false,
+}: {
   access: ToolAccess; onAccess: (value: ToolAccess) => void; disabled: boolean; onPermissions: () => void;
   accessOpen?: boolean; onAccessOpenChange?: (open: boolean) => void;
   allowedPolicies?: readonly ToolAccess[];
   readOnly?: boolean;
   onReadOnlyChange?: (readOnly: boolean) => void;
+  supportsReadOnly?: boolean;
+  readOnlyLocked?: boolean;
 }) {
   const { t } = usePluginI18n('@kb-labs/agents');
   const readOnlyLabel = t('workspace.accessReadOnly', undefined, 'Read-only');
@@ -90,6 +104,7 @@ export function WorkspaceControls({ access, onAccess, disabled, onPermissions, a
   const autoLabel = t('workspace.accessAuto', undefined, 'Auto');
   const fullLabel = t('workspace.accessFull', undefined, 'Full access');
   const toolAccessLabel = t('workspace.toolAccess', undefined, 'Tool access');
+  const effectiveReadOnly = Boolean(readOnly || readOnlyLocked);
   const allExecuteOptions: Array<{ value: ToolAccess; label: string }> = [
     { value: 'ask', label: askLabel },
     { value: 'auto', label: autoLabel },
@@ -98,36 +113,61 @@ export function WorkspaceControls({ access, onAccess, disabled, onPermissions, a
   const executeOptions = allowedPolicies?.length
     ? allExecuteOptions.filter((opt) => allowedPolicies.includes(opt.value))
     : allExecuteOptions;
-  const visibleOptions: Array<{ value: string; label: string }> = [
-    { value: 'read-only', label: readOnlyLabel },
-    ...executeOptions,
-  ];
-  const activeValue = readOnly ? 'read-only' : access;
-  const triggerText = readOnly
+  const includeReadOnly = supportsReadOnly !== false || effectiveReadOnly;
+  const visibleOptions: Array<{ value: string; label: string }> = readOnlyLocked
+    ? [{ value: 'read-only', label: readOnlyLabel }]
+    : [
+        ...(includeReadOnly ? [{ value: 'read-only', label: readOnlyLabel }] : []),
+        ...executeOptions,
+      ];
+  const activeValue = effectiveReadOnly ? 'read-only' : access;
+  const triggerText = effectiveReadOnly
     ? readOnlyLabel
     : access === 'ask' ? askLabel : access === 'auto' ? autoLabel : fullLabel;
   return <UIPopover trigger="click" placement="topLeft" open={accessOpen} onOpenChange={onAccessOpenChange} content={
       <ControlMenu>
-        <ControlChoices label={toolAccessLabel} value={activeValue}
-          options={visibleOptions}
-          onChange={value => {
-            if (value === 'read-only') {
-              onReadOnlyChange?.(true);
-            } else {
-              onReadOnlyChange?.(false);
-              onAccess(value as ToolAccess);
-            }
-          }} />
+        {readOnlyLocked ? (
+          <div className={styles.choices}>
+            <div className={styles.choicesLabelRow}>
+              <UITypographyText type="secondary" className={styles.choicesLabel}>{toolAccessLabel}</UITypographyText>
+            </div>
+            <UISegmented
+              block
+              disabled
+              size="small"
+              name={toolAccessLabel}
+              aria-label={toolAccessLabel}
+              value="read-only"
+              options={[{
+                value: 'read-only',
+                label: <span className={styles.segmentLabel}>{readOnlyLabel}</span>,
+              }]}
+            />
+          </div>
+        ) : (
+          <ControlChoices label={toolAccessLabel} value={activeValue}
+            options={visibleOptions}
+            onChange={value => {
+              if (value === 'read-only') {
+                onReadOnlyChange?.(true);
+              } else {
+                onReadOnlyChange?.(false);
+                onAccess(value as ToolAccess);
+              }
+            }} />
+        )}
         <UITypographyText type="secondary">
-          {readOnly
-            ? t('workspace.accessReadOnlyHint', undefined, 'Read, search, and analyze only. File edits and mutating commands are blocked.')
-            : access === 'ask'
-              ? t('workspace.accessAskHint', undefined, 'Ask before running shell commands or changing files. Reads and session plans can proceed.')
-              : access === 'auto'
-                ? t('workspace.accessAutoHint', undefined, 'Rules allow routine work. A model checks shell commands and other uncertain operations. Risky actions need approval.')
-                : t('workspace.accessFullHint', undefined, 'Hard restrictions still apply.')}
+          {readOnlyLocked
+            ? t('workspace.accessReadOnlyLockedHint', undefined, 'This chat was started in Read-only mode. File edits and commands stay blocked; start a new chat to allow changes.')
+            : effectiveReadOnly
+              ? t('workspace.accessReadOnlyHint', undefined, 'Read, search, and analyze only. File edits and mutating commands are blocked.')
+              : access === 'ask'
+                ? t('workspace.accessAskHint', undefined, 'Ask before running shell commands or changing files. Reads and session plans can proceed.')
+                : access === 'auto'
+                  ? t('workspace.accessAutoHint', undefined, 'Rules allow routine work. A model checks shell commands and other uncertain operations. Risky actions need approval.')
+                  : t('workspace.accessFullHint', undefined, 'Hard restrictions still apply.')}
         </UITypographyText>
-        {!readOnly && (
+        {!effectiveReadOnly && (
           <UIButton size="small" block onClick={onPermissions}>{t('workspace.managePermissions', undefined, 'Manage command permissions')}</UIButton>
         )}
       </ControlMenu>

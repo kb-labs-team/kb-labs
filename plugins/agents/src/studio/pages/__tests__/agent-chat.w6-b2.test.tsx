@@ -621,6 +621,63 @@ it('unifies Read-only inside Tool access, hides command permissions and Open Act
   expect(mutate.mock.calls.at(-1)?.[2]).toMatchObject({ accessProfileId: 'read-only' });
 });
 
+// case: S-413.3
+it('sends accessProfileId read-only when narrowing an existing chat', async () => {
+  const { user } = openChat();
+  snapshot({ activeRunId: null, activeTurns: [], runStatus: 'idle' });
+  await user.click(button('Tool access'));
+  const readOnlyRadio = await screen.findByRole('radio', { name: 'Read-only' });
+  await user.click(readOnlyRadio.closest('label') ?? readOnlyRadio);
+  expect(button('Tool access')).toHaveTextContent('Read-only');
+  mutate.mockResolvedValueOnce({ sessionId, runId: 'run-b', userTurn });
+  enter('Inspect safely without edits');
+  await waitFor(() => expect(mutate).toHaveBeenCalled());
+  expect(mutate.mock.calls.at(-1)?.[2]).toMatchObject({
+    sessionId,
+    accessProfileId: 'read-only',
+  });
+});
+
+// case: S-413.3
+it('locks Tool access to Read-only when the opened session has accessProfileId read-only', async () => {
+  data.set('/v1/plugins/agents/sessions?limit=1000', {
+    sessions: [{ id: sessionId, name: 'Read-only chat', accessProfileId: 'read-only' }],
+  });
+  const { user } = openChat();
+  snapshot({ activeRunId: null, activeTurns: [], runStatus: 'idle' });
+  await waitFor(() => expect(button('Tool access')).toHaveTextContent('Read-only'));
+  await user.click(button('Tool access'));
+  expect(screen.queryByRole('radio', { name: 'Ask' })).toBeNull();
+  expect(screen.queryByRole('radio', { name: 'Auto' })).toBeNull();
+  expect(screen.queryByRole('radio', { name: 'Full access' })).toBeNull();
+  expect(screen.getByText(/started in Read-only mode/i)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Manage command permissions' })).toBeNull();
+});
+
+// case: S-492.13
+it('hides Read-only in Tool access when active runner has controlledReadOnly false', async () => {
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        controlledReadOnly: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'agy', label: 'Antigravity (AGY)', kind: 'cli', implemented: true, available: true, enabled: true,
+        controlledReadOnly: false, supportsExecuteWithPolicy: ['full'],
+      },
+    ],
+  });
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('AGY'));
+  await user.click(button('Tool access'));
+  expect(screen.queryByRole('radio', { name: 'Read-only' })).toBeNull();
+  expect(screen.getByRole('radio', { name: 'Full access' })).toBeInTheDocument();
+});
+
 // case: S-492.11
 it('renders UISelect model picker with context windows for Codex CLI and updates efforts', async () => {
   data.set('/v1/plugins/agents/backends', {

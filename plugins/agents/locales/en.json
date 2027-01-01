@@ -94,6 +94,7 @@
     "workspace.accessAuto": "Auto",
     "workspace.accessFull": "Full access",
     "workspace.accessReadOnlyHint": "Read, search, and analyze only. File edits and mutating commands are blocked.",
+    "workspace.accessReadOnlyLockedHint": "This chat was started in Read-only mode. File edits and commands stay blocked; start a new chat to allow changes.",
     "workspace.accessAskHint": "Ask before running shell commands or changing files. Reads and session plans can proceed.",
     "workspace.accessAutoHint": "Rules allow routine work. A model checks shell commands and other uncertain operations. Risky actions need approval.",
     "workspace.accessFullHint": "Hard restrictions still apply.",

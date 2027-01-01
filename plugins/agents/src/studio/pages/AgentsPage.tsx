@@ -489,6 +489,7 @@ function AgentsPage() {
     persistToolAccess(projectId, backendId, next);
   }, [projectId, backendId]);
   const [accessProfile, setAccessProfile] = useState<ThreadAccessProfileOption>('all');
+  const [lockedReadOnlySessionId, setLockedReadOnlySessionId] = useState<string | null>(null);
   const harness = useAgentHarness(projectId);
   const backendsQuery = harness.backendsQuery;
   const availableRunners = harness.availableRunners;
@@ -540,17 +541,25 @@ function AgentsPage() {
   const [enableEscalation, setEnableEscalation] = useState(true);
   const [agentMode, setAgentMode] = useState<'execute' | 'plan'>('execute');
   const [inputFocused, setInputFocused] = useState(false);
+  const { data: chatList } = useData<{ sessions: AgentSessionInfo[] }>(
+    '/v1/plugins/agents/sessions?limit=1000', { enabled: !!currentSessionId });
+  const selectedChat = chatList?.sessions.find(chat => chat.id === currentSessionId);
+  const sessionReadOnlyLocked = Boolean(
+    currentSessionId
+    && (selectedChat?.accessProfileId === 'read-only' || lockedReadOnlySessionId === currentSessionId),
+  );
+  const effectiveReadOnly = accessProfile === 'read-only' || sessionReadOnlyLocked;
   // P0 security invariant (S-492.4): NEVER silently escalate toolAccess when switching runners.
   const runnerPolicyIncompatible = Boolean(
     backendId !== 'native'
     && agentMode !== 'plan'
-    && accessProfile !== 'read-only'
+    && !effectiveReadOnly
     && allowedToolPolicies?.length
     && !allowedToolPolicies.includes(toolAccess),
   );
   const runnerReadOnlyIncompatible = Boolean(
     backendId !== 'native'
-    && (agentMode === 'plan' || accessProfile === 'read-only')
+    && (agentMode === 'plan' || effectiveReadOnly)
     && activeRunnerCaps?.controlledReadOnly === false,
   );
   const quotaExhausted = agentLimits.data?.effective.state === 'exhausted';
@@ -574,9 +583,6 @@ function AgentsPage() {
   const deleteQueueMutation = useMutateData<{ id: string }, QueueMutationResult>(
     (input) => `/v1/plugins/agents/sessions/${currentSessionId}/queue/${input.id}`, 'DELETE');
 
-  const { data: chatList } = useData<{ sessions: AgentSessionInfo[] }>(
-    '/v1/plugins/agents/sessions?limit=1000', { enabled: !!currentSessionId });
-  const selectedChat = chatList?.sessions.find(chat => chat.id === currentSessionId);
   useEffect(() => {
     if (!currentSessionId || !selectedChat) { return; }
     if (selectedChat.backendId) {
@@ -584,7 +590,16 @@ function AgentsPage() {
       setExternalModel(selectedChat.backendModel);
       setExternalEffort(selectedChat.backendEffort);
     }
-  }, [currentSessionId, selectedChat?.backendId, selectedChat?.backendModel, selectedChat?.backendEffort]);
+    if (selectedChat.accessProfileId) {
+      setAccessProfile(selectedChat.accessProfileId);
+    }
+  }, [
+    currentSessionId,
+    selectedChat?.backendId,
+    selectedChat?.backendModel,
+    selectedChat?.backendEffort,
+    selectedChat?.accessProfileId,
+  ]);
   const chatTitle = selectedChat?.name || selectedChat?.task || t('page.defaultChatTitle', undefined, 'Conversation');
   const startWith = (prompt: string) => {
     setTask(previous => previous.trim() ? previous + '\n' + prompt : prompt);
@@ -731,7 +746,9 @@ function AgentsPage() {
     dispatchRun({ type: 'select', sessionId });
     setModelSettings({ tier: 'auto', effort: 'default' });
     setWorkspace({ mode: 'local' });
-    setToolAccess('ask');
+    setAccessProfile('all');
+    setLockedReadOnlySessionId(null);
+    setToolAccess(readSavedToolAccess(projectId, harness.effectiveDefaultBackend) ?? 'ask');
     setBackendId(harness.effectiveDefaultBackend);
     setQueue(initialQueue(sessionId));
     setCorrection(undefined);
@@ -842,7 +859,11 @@ function AgentsPage() {
         workspace: !currentSessionId && workspace.mode === 'worktree'
           ? { mode: 'worktree', sourceRef: workspace.sourceRef?.trim() || undefined } : undefined,
         toolPolicy: { mode: toolAccess },
-        ...(!currentSessionId ? { accessProfileId: accessProfile } : {}),
+        ...(!currentSessionId
+          ? { accessProfileId: effectiveReadOnly ? 'read-only' : accessProfile }
+          : effectiveReadOnly
+            ? { accessProfileId: 'read-only' as const }
+            : {}),
         backendId: backendId as RunRequest['backendId'],
         ...(backendId !== 'native' && externalModel ? { model: externalModel } : {}),
         ...(backendId !== 'native' && externalEffort ? { backendEffort: externalEffort } : {}),
@@ -857,6 +878,9 @@ function AgentsPage() {
       });
 
       if (version !== selectionVersion.current) { return; }
+      if (!currentSessionId && effectiveReadOnly) {
+        setLockedReadOnlySessionId(response.sessionId);
+      }
       if (!currentSessionId) {
         dispatchRun({ type: 'select', sessionId: response.sessionId });
         setQueue(initialQueue(response.sessionId));
@@ -1626,8 +1650,13 @@ function AgentsPage() {
                 <WorkspaceControls access={toolAccess} onAccess={handleSetToolAccess} disabled={isRunning}
                   accessOpen={accessOpen} onAccessOpenChange={setAccessOpen}
                   allowedPolicies={allowedToolPolicies}
-                  readOnly={accessProfile === 'read-only'}
-                  onReadOnlyChange={(ro) => setAccessProfile(ro ? 'read-only' : 'all')}
+                  readOnly={effectiveReadOnly}
+                  readOnlyLocked={sessionReadOnlyLocked}
+                  supportsReadOnly={activeRunnerCaps?.controlledReadOnly !== false}
+                  onReadOnlyChange={(ro) => {
+                    if (sessionReadOnlyLocked) { return; }
+                    setAccessProfile(ro ? 'read-only' : 'all');
+                  }}
                   onPermissions={() => openSettings('commands')} />
                 <ModelControls
                   key={currentSessionId ?? 'new'}

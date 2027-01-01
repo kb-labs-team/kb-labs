@@ -1190,6 +1190,7 @@ export interface AgentSessionInfo extends AgentSession {
   backendId?: string;
   backendModel?: string;
   backendEffort?: string;
+  accessProfileId?: 'all' | 'dev' | 'read-only';
   /** Number of runs in this session */
   runCount: number;
   /** Last message preview (truncated) */
