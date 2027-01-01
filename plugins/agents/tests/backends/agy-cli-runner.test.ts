@@ -451,5 +451,17 @@ rl.on('close', () => {
     expect(streamed).not.toContain('kbl_pat_');
     expect(streamed).not.toContain('abcdefgh12345678');
     expect(streamed).toContain('[REDACTED]');
+
+    // Verify intermediate KB Labs prefixes (`kbl_`, `kbl_pa`) and ordinary word endings (`task`)
+    const { StreamingSecretRedactor } = await import('../../src/backends/redactor.js');
+    for (const [a, b] of [['kbl_', 'pat_abcdefgh12345678 done'], ['kbl_pa', 't_abcdefgh12345678 done'], ['kbl_pat_', 'abcdefgh12345678 done']] as const) {
+      const r = new StreamingSecretRedactor();
+      const first = r.push(a) + r.flushIfSafe();
+      const second = r.push(b) + r.flush();
+      expect(first).toBe('');
+      expect(second).toBe('[REDACTED] done');
+    }
+    const prose = new StreamingSecretRedactor();
+    expect(prose.push('Finish task') + prose.flushIfSafe()).toBe('Finish task');
   });
 });

@@ -29,19 +29,37 @@ export function redactSecrets(input: string): string {
   return output;
 }
 
-const PARTIAL_SECRET_TAIL_RE = /(?:kbl_(?:pat|app|host|enroll)_|kbrt_|sk-|gh[pousr]_|AKIA|eyJ)[A-Za-z0-9._~+/=-]*$/i;
-const BEARER_TAIL_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]*$/i;
-const SHORT_SECRET_PREFIXES = ['kbl', 'kbrt', 'kbr', 'sk', 'ghp', 'gho', 'ghu', 'ghs', 'ghr', 'gh', 'aki', 'ak', 'eyj', 'ey', 'bearer', 'beare', 'bear', 'bea', 'be'];
+const PARTIAL_SECRET_TAIL_RE = /(?:^|[^A-Za-z0-9_])(?:kbl_(?:pat|app|host|enroll)_|kbrt_|sk-|gh[pousr]_|AKIA|eyJ)[A-Za-z0-9._~+/=-]*$/;
+const BEARER_TAIL_RE = /(?:^|[^A-Za-z0-9_])Bearer\s+[A-Za-z0-9._~+/=-]*$/i;
+const TOKEN_START_PREFIXES = [
+  'kbl_pat_',
+  'kbl_app_',
+  'kbl_host_',
+  'kbl_enroll_',
+  'kbrt_',
+  'sk-ant-',
+  'sk-proj-',
+  'sk-or-',
+  'sk-',
+  'ghp_',
+  'gho_',
+  'ghu_',
+  'ghs_',
+  'ghr_',
+  'AKIA',
+  'eyJ',
+];
 
 function hasPotentialSecretTail(text: string): boolean {
   if (PARTIAL_SECRET_TAIL_RE.test(text) || BEARER_TAIL_RE.test(text)) {
     return true;
   }
-  const tailMatch = /([A-Za-z0-9._~+/=-]+)$/.exec(text);
+  const tailMatch = /(?:^|[^A-Za-z0-9_])([A-Za-z0-9._~+/=-]+)$/.exec(text);
   if (!tailMatch) { return false; }
-  const tail = tailMatch[1]!.toLowerCase();
+  const tail = tailMatch[1]!;
   if (tail.length < 2) { return false; }
-  return SHORT_SECRET_PREFIXES.some((prefix) => tail === prefix || tail.endsWith(prefix));
+  if ('bearer'.startsWith(tail.toLowerCase())) { return true; }
+  return TOKEN_START_PREFIXES.some((prefix) => prefix.startsWith(tail));
 }
 
 export class StreamingSecretRedactor {
