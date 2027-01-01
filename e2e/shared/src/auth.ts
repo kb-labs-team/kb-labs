@@ -30,9 +30,26 @@ export async function loginAdmin(request: APIRequestContext): Promise<void> {
   const loginRes = await request.post(`${GATEWAY}/auth/login`, {
     data: { email: E2E_ADMIN_EMAIL, password: E2E_ADMIN_PASSWORD, tenantId: E2E_ADMIN_TENANT },
   })
-  if (!loginRes.ok()) {
-    throw new Error(`admin login failed: ${loginRes.status()} ${await loginRes.text()}`)
+  if (loginRes.ok()) {
+    return
   }
+  if (
+    loginRes.status() === 404
+    && process.env['KB_SECURED_MODE'] !== '1'
+    && process.env['KB_SECURED_MODE'] !== 'true'
+    && process.env['KB_ACCESS_MODE'] !== 'secured'
+  ) {
+    const healthRes = await request.get(`${GATEWAY}/health/auth`).catch(() => null)
+    if (healthRes?.ok()) {
+      const health = unwrapGatewaySuccess<{ ok?: unknown; authEnabled?: unknown } | null>(
+        await healthRes.json().catch(() => null),
+      )
+      if (health?.authEnabled === false) {
+        return
+      }
+    }
+  }
+  throw new Error(`admin login failed: ${loginRes.status()} ${await loginRes.text()}`)
 }
 
 /**

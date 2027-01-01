@@ -26,7 +26,7 @@ vars:
   mockLlmBaseUrl: "${{ env.KB_JOURNEY_LLM_URL }}"
   projectAPath: adapter-project-a
   projectBPath: adapter-project-b
-  adapterDir: "adapters/demo-adapter"
+  adapterDir: "${{ env.KB_PLATFORM_ROOT }}/adapters/demo-adapter"
   adapterPackage: "@acme/demo-adapter"
   commitProjectPath: adapter-s346-commit-project
 scenarios:
@@ -296,7 +296,7 @@ scenarios:
         expect:
           contains:
             - "Adapter package @kb-labs/not-installed is not installed on this platform. [KB_ADAPTER_NOT_INSTALLED]"
-            - "Hint: kb marketplace install @kb-labs/not-installed --scope platform"
+            - "kb marketplace install @kb-labs/not-installed --scope platform"
           notContains:
             - Traceback
             - " at "

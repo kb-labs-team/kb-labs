@@ -9,7 +9,7 @@ for (const theme of ['light', 'dark']) {
     test.skip(!enabled, 'Requires the local Studio journey with a selected project')
     await page.addInitScript(mode => localStorage.setItem('studio-ui-theme', mode), theme)
     await page.goto(`${gateway}/marketplace`)
-    await expect(page.getByRole('heading', { name: 'Marketplace', exact: true })).toHaveCSS('font-size', '20px', { timeout: 20_000 })
+    await expect(page.getByRole('heading', { name: 'Installed', exact: true })).toHaveCSS('font-size', '22px', { timeout: 20_000 })
     const marketplace = page.getByRole('navigation', { name: 'Marketplace navigation' })
     await expect(marketplace.getByRole('link', { name: 'Installed' })).toHaveAttribute('aria-current', 'page')
     await marketplace.getByRole('link', { name: 'Discover' }).click()
@@ -27,7 +27,7 @@ for (const theme of ['light', 'dark']) {
     })
     expect(colors).toEqual(theme === 'dark'
       ? ['rgb(230, 234, 244)', 'rgb(9, 9, 11)']
-      : ['rgb(15, 17, 21)', 'rgb(244, 245, 247)'])
+      : ['rgb(9, 9, 11)', 'rgb(250, 250, 250)'])
     await secondary.focus()
     await page.keyboard.press('Tab')
     await expect(primary).toBeFocused()
@@ -40,14 +40,33 @@ test('Dashboard status and resources remain flat on hover @S-352.2', async ({ pa
   test.skip(!enabled, 'Requires the local Studio journey with a selected project')
   await page.addInitScript(() => localStorage.setItem('studio-ui-theme', 'dark'))
   await page.goto(`${gateway}/`)
-  const panel = page.locator('.ant-card').filter({ hasText: 'Gateway Process Resources' }).first()
-  await expect(panel).toBeVisible({ timeout: 20_000 })
-  await panel.hover()
-  await expect(panel).toHaveCSS('box-shadow', 'none')
-  const state = panel.locator('.ant-tag').first()
-  await state.hover()
-  await expect(state).toHaveCSS('transform', 'none')
-  await expect(state).toHaveCSS('background-color', 'rgb(26, 27, 34)')
+  const healthStrip = page.getByTestId('dashboard-system-health')
+  const projectCard = page.getByTestId('dashboard-active-project')
+  const appsCard = page.getByTestId('dashboard-installed-apps')
+  const timelineCard = page.locator('.ant-card').filter({ hasText: 'Project REST Request History' }).first()
+  await expect(healthStrip).toBeVisible({ timeout: 20_000 })
+  await expect(projectCard).toBeVisible()
+  await expect(appsCard).toBeVisible()
+  await expect(timelineCard).toBeVisible()
+
+  for (const staticSurface of [projectCard, healthStrip]) {
+    await staticSurface.hover()
+    await expect(staticSurface).toHaveCSS('box-shadow', 'none')
+    await expect(staticSurface).toHaveCSS('transform', 'none')
+  }
+
+  for (const card of [appsCard, timelineCard]) {
+    const beforeShadow = await card.evaluate(el => getComputedStyle(el).boxShadow)
+    await card.hover()
+    await expect(card).toHaveCSS('transform', 'none')
+    await expect(card).toHaveCSS('box-shadow', beforeShadow)
+  }
+
+  const statusBadge = projectCard.locator('.ant-badge').first()
+  if (await statusBadge.count()) {
+    await statusBadge.hover()
+    await expect(statusBadge).toHaveCSS('transform', 'none')
+  }
 })
 
 test('Add project mode selection is a keyboard accessible segment @S-352.5', async ({ page }) => {

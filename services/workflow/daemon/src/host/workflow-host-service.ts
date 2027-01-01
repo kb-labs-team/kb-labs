@@ -333,7 +333,7 @@ export class WorkflowHostService {
       throw new Error('Workflow not found');
     }
 
-    const specInput = workflow.input as Record<string, unknown>;
+    const specInput = this.requireRunnableSpec(workflow, id);
     const configuredTarget = specInput['target'];
     const target = request.target
       ? {
@@ -427,7 +427,7 @@ export class WorkflowHostService {
       throw new Error('Workflow not found');
     }
 
-    const specInput = workflow.input as Record<string, unknown>;
+    const specInput = this.requireRunnableSpec(workflow, workflowId);
     const spec = {
       ...specInput,
     } as unknown as import('@kb-labs/workflow-contracts').WorkflowSpec;
@@ -843,6 +843,18 @@ export class WorkflowHostService {
     if (finalRun.status !== 'cancelled') {
       throw new Error(`Cannot cancel run with status "${finalRun.status}"`);
     }
+  }
+
+  private requireRunnableSpec(workflow: WorkflowRuntime, id: string): Record<string, unknown> {
+    const raw = workflow.input;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error(`Workflow "${id}" does not have a runnable workflow spec.`);
+    }
+    const specInput = raw as Record<string, unknown>;
+    if (!specInput['jobs'] || typeof specInput['jobs'] !== 'object' || Array.isArray(specInput['jobs'])) {
+      throw new Error(`Workflow "${id}" does not have a runnable workflow spec (missing jobs definition).`);
+    }
+    return specInput;
   }
 
   private requireWorkflowService(): WorkflowService {

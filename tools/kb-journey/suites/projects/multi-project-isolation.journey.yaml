@@ -314,15 +314,15 @@ scenarios:
           jsonPath:
             ok: true
           noSecret: true
-      - id: run-review-in-a
-        name: Verify Review plugin command resolves in project A
+      - id: run-ops-in-a
+        name: Verify Ops plugin command resolves in project A
         cases:
           - S-043.6
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - review
-            - run
+            - ops
+            - status
             - --help
           cwd: "${{ vars.projectAPath }}"
         expect:

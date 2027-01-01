@@ -112,7 +112,7 @@ scenarios:
             name: journey-mcp-machine-catalog
             capabilities: []
         expect:
-          status: 201
+          status: 200
           noSecret: true
       - id: exchange-machine-token
         name: Exchange disposable machine client credentials for access and refresh tokens

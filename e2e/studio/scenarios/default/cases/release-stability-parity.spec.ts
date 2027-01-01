@@ -39,7 +39,7 @@ test('Marketplace installed plugins shows platform-scoped plugins when project h
   await nav.getByRole('link', { name: 'Installed', exact: true }).click();
   await expect(nav.getByRole('link', { name: 'Installed', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.getByText('Plugins', { exact: true }).first().click();
-  await expect(page.getByRole('heading', { name: 'Plugins' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Platform plugins' })).toBeVisible();
   await expect(page.getByText('Platform', { exact: false }).first()).toBeVisible();
 
   expect(pageErrors).toEqual([]);
@@ -59,7 +59,7 @@ test('Observability log row expands and collapses via keyboard activation @S-270
   expect(response.ok()).toBe(true);
   await expect(page.getByRole('heading', { name: 'Logs', exact: true })).toBeVisible();
 
-  const row = page.getByRole('button').filter({ hasText: /info|warn|error/i }).first();
+  const row = page.locator('[data-log-row-index] button[aria-expanded]').first();
   await expect(row).toBeVisible();
   await row.focus();
   await page.keyboard.press('Enter');

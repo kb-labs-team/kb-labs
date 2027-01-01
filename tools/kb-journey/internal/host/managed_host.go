@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,12 +23,14 @@ import (
 	"time"
 
 	"github.com/kb-labs/create/v2/contracts"
+	creategateway "github.com/kb-labs/create/v2/gateway"
 	createhost "github.com/kb-labs/create/v2/host"
 	createshim "github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/versionroot"
 
 	"github.com/kb-labs/kb-journey/internal/diag"
 	"github.com/kb-labs/kb-journey/internal/snapshot"
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -332,9 +335,23 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 				return nil, fmt.Errorf("rebind cloned marketplace sources: %w", err)
 			}
 		}
+		if err := rebindClonedInstallLayout(installRoot, activePlatformRoot); err != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("rebind cloned install layout: %w", err)
+		}
 		if err := rebindClonedKBShim(installRoot, activePlatformRoot); err != nil {
 			cleanupOnErr()
 			return nil, fmt.Errorf("rebind cloned kb shim: %w", err)
+		}
+		if err := rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot); err != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("rebind cloned workspace overrides: %w", err)
+		}
+		if _, rStatErr := os.Stat(filepath.Join(activePlatformRoot, ".kb", "v2", "receipt.json")); rStatErr == nil {
+			gwReg := creategateway.Registry{Path: filepath.Join(xdgDataHome, "kb-create", "gateway-roots.json")}
+			if regErr := gwReg.Writer(creategateway.Apply).Register(activePlatformRoot, baseURL); regErr != nil {
+				fmt.Fprintf(os.Stderr, "[kb-journey] warn: register cloned gateway root failed: %v\n", regErr)
+			}
 		}
 	}
 	installationID, err := readAndRebindInstallReceipt(activePlatformRoot, baseURL, snapDir != "")
@@ -881,7 +898,124 @@ func rebindClonedGatewayURL(platformRoot, activePlatformRoot, baseURL string, po
 			return err
 		}
 	}
-	return nil
+	return rebindClonedReceiptHealthURL(activePlatformRoot, baseURL)
+}
+
+// rebindClonedReceiptHealthURL updates plan.host.healthUrl inside a disposable
+// snapshot clone's .kb/v2/receipt.json to match the cloned host's dynamic port,
+// preserving all identity and artifact fields (plan.planHash, plan.artifacts,
+// installationId, id, schema). Plan artifact identity checks remain untouched.
+func rebindClonedReceiptHealthURL(activePlatformRoot, baseURL string) error {
+	receiptPath := filepath.Join(activePlatformRoot, ".kb", "v2", "receipt.json")
+	raw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", receiptPath, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("decode %s: %w", receiptPath, err)
+	}
+	plan, ok := doc["plan"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	hostCfg, ok := plan["host"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	wantHealthURL := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/health"
+	if cur, _ := hostCfg["healthUrl"].(string); cur == wantHealthURL {
+		return nil
+	}
+	hostCfg["healthUrl"] = wantHealthURL
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", receiptPath, err)
+	}
+	encoded = append(encoded, '\n')
+	return writeHostFileAtomic(receiptPath, encoded, 0o600)
+}
+
+func rebindClonedInstallLayout(installRoot, _ string) error {
+	// 1. Rebind <installRoot>/current if it is a stale absolute symlink into /versions/.
+	currentLink := filepath.Join(installRoot, "current")
+	if info, err := os.Lstat(currentLink); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if target, readErr := os.Readlink(currentLink); readErr == nil && filepath.IsAbs(target) {
+			norm := filepath.ToSlash(target)
+			if idx := strings.Index(norm, "/versions/"); idx >= 0 {
+				relTarget := strings.TrimPrefix(norm[idx:], "/")
+				if relTarget != "" && !strings.Contains(relTarget, "..") {
+					localCandidate := filepath.Join(installRoot, filepath.FromSlash(relTarget))
+					if _, statErr := os.Stat(localCandidate); statErr == nil {
+						tmpLink := currentLink + ".rebind-tmp"
+						_ = os.Remove(tmpLink)
+						if err := os.Symlink(filepath.FromSlash(relTarget), tmpLink); err != nil {
+							return fmt.Errorf("create relative current symlink: %w", err)
+						}
+						if err := os.Rename(tmpLink, currentLink); err != nil {
+							_ = os.Remove(tmpLink)
+							return fmt.Errorf("replace current symlink: %w", err)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Rebind InstallerStateDir()/layout.json (initialTarget, lastHealthyRoot, recoveryRoot).
+	layout, err := versionroot.ForPlatformPath(installRoot)
+	if err != nil {
+		return nil
+	}
+	metaPath := filepath.Join(layout.InstallerStateDir(), "layout.json")
+	raw, err := os.ReadFile(metaPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", metaPath, err)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return fmt.Errorf("decode %s: %w", metaPath, err)
+	}
+	changed := false
+	for _, field := range []string{"lastHealthyRoot", "recoveryRoot"} {
+		oldVal, _ := meta[field].(string)
+		if oldVal == "" {
+			continue
+		}
+		norm := filepath.ToSlash(oldVal)
+		idx := strings.Index(norm, "/versions/")
+		if idx < 0 {
+			continue
+		}
+		rel := strings.TrimPrefix(norm[idx:], "/")
+		if rel == "" || strings.Contains(rel, "..") {
+			continue
+		}
+		candidate := filepath.Join(layout.InstallRoot(), filepath.FromSlash(rel))
+		if _, statErr := os.Stat(candidate); statErr == nil && candidate != oldVal {
+			meta[field] = candidate
+			changed = true
+		}
+	}
+	if oldInit, _ := meta["initialTarget"].(string); oldInit != "" && filepath.Clean(oldInit) != filepath.Clean(layout.InstallRoot()) {
+		meta["initialTarget"] = layout.InstallRoot()
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	encoded, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", metaPath, err)
+	}
+	encoded = append(encoded, '\n')
+	return writeHostFileAtomic(metaPath, encoded, 0o644)
 }
 
 func rebindClonedKBShim(installRoot, activePlatformRoot string) error {
@@ -907,6 +1041,107 @@ func rebindClonedKBShim(installRoot, activePlatformRoot string) error {
 		return fmt.Errorf("stat cloned kb shim %s: %w", shimPath, err)
 	}
 	return createshim.EnsureVersionTarget(layout.InstallRoot(), versionRoot)
+}
+
+var sealedCacheOverrideRe = regexp.MustCompile(`^file:(?:.+/)?(\.kb/v2|state)/cache/(packages|marketplace/packages)/([a-f0-9]{64}\.tgz)$`)
+
+// rebindClonedWorkspaceOverrides updates sealed platform runtime cache file:
+// overrides inside a disposable snapshot clone's pnpm-workspace.yaml so they
+// point to realpath(<cacheRoot>/<scope>/<sha256>.tgz), matching both absolute
+// and relative `.kb/v2/cache/...` and external `state/cache/...` paths while
+// preserving assertSealedPlatformOverrides (S-054.14) without weakening it.
+// Non-sealed overrides are left untouched. Missing target archives fail closed.
+func rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot string) error {
+	if strings.TrimSpace(platformRoot) == "" {
+		platformRoot = activePlatformRoot
+	}
+	workspacePath := filepath.Join(activePlatformRoot, "pnpm-workspace.yaml")
+	raw, err := os.ReadFile(workspacePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", workspacePath, err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("decode %s: %w", workspacePath, err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	rootMap := doc.Content[0]
+	var overridesNode *yaml.Node
+	for i := 0; i+1 < len(rootMap.Content); i += 2 {
+		if rootMap.Content[i].Value == "overrides" {
+			overridesNode = rootMap.Content[i+1]
+			break
+		}
+	}
+	if overridesNode == nil || overridesNode.Kind != yaml.MappingNode {
+		return nil
+	}
+
+	realCacheRoots := make(map[string]string, 2)
+	resolveRealCacheRoot := func(cacheKind string) (string, bool, error) {
+		if cached, ok := realCacheRoots[cacheKind]; ok {
+			return cached, true, nil
+		}
+		var cacheRoot string
+		if cacheKind == "state" {
+			cacheRoot = filepath.Join(platformRoot, "state", "cache")
+		} else {
+			cacheRoot = filepath.Join(activePlatformRoot, ".kb", "v2", "cache")
+		}
+		resolved, evalErr := filepath.EvalSymlinks(cacheRoot)
+		if evalErr != nil {
+			if os.IsNotExist(evalErr) {
+				return "", false, nil
+			}
+			return "", false, fmt.Errorf("resolve cloned cache root %s: %w", cacheRoot, evalErr)
+		}
+		realCacheRoots[cacheKind] = resolved
+		return resolved, true, nil
+	}
+
+	changed := false
+	for i := 0; i+1 < len(overridesNode.Content); i += 2 {
+		keyNode := overridesNode.Content[i]
+		valNode := overridesNode.Content[i+1]
+		if valNode.Kind != yaml.ScalarNode {
+			continue
+		}
+		match := sealedCacheOverrideRe.FindStringSubmatch(strings.TrimSpace(valNode.Value))
+		if match == nil {
+			continue
+		}
+		cacheKind, scope, filename := match[1], match[2], match[3]
+		realCacheRoot, exists, resolveErr := resolveRealCacheRoot(cacheKind)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		if !exists {
+			return fmt.Errorf("sealed override %q targets missing cache root for %s/cache/%s/%s", keyNode.Value, cacheKind, scope, filename)
+		}
+		targetArchive := filepath.Join(realCacheRoot, scope, filename)
+		if info, statErr := os.Stat(targetArchive); statErr != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("sealed override %q targets missing archive %s", keyNode.Value, targetArchive)
+		}
+		rebound := "file:" + filepath.ToSlash(targetArchive)
+		if valNode.Value != rebound {
+			valNode.Value = rebound
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+
+	encoded, err := yaml.Marshal(&doc)
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", workspacePath, err)
+	}
+	return writeHostFileAtomic(workspacePath, encoded, 0o644)
 }
 
 func rebindClonedGatewayConfigFile(cfgPath, baseURL string, port int) error {

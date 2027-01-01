@@ -73,7 +73,7 @@ vars:
   unavailableVersion: "99.0.0-unavailable"
   installConfigYaml: install-config.yaml
   installRequestJson: install-request.json
-  receiptPath: "${{ env.KB_PLATFORM_ROOT }}/current/.kb/v2/receipt.json"
+  receiptPath: "${{ env.KB_PLATFORM_ROOT }}/.kb/v2/receipt.json"
   receiptBackupPath: "${{ env.KB_PLATFORM_ROOT }}/receipt.json.bak"
   keepFilePath: "${{ env.KB_PLATFORM_ROOT }}/keep.txt"
   siblingDirPath: "${{ env.KB_SIBLING_DIR }}"
@@ -116,7 +116,49 @@ scenarios:
         expect:
           noSecret: true
       - id: wizard-answer-and-wait
-        name: Continue interactive install and confirm plan version, artifact count, and completion
+        name: Accept default project directory prompt in interactive install wizard
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: send-line
+          text: ""
+        expect:
+          noSecret: true
+      - id: wizard-expect-scenario
+        name: Confirm interactive install prompts for scenario selection
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: expect
+          pattern: "Scenario"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: wizard-answer-scenario
+        name: Accept default explore scenario to advance to channel prompt
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: send-line
+          text: ""
+        expect:
+          noSecret: true
+      - id: wizard-expect-channel
+        name: Confirm interactive install prompts for platform channel selection
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: expect
+          pattern: "Platform channel"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: wizard-answer-channel
+        name: Accept default platform channel to generate install plan
         cases:
           - S-040.2
         pty:
@@ -160,9 +202,9 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            running: true
-            reachable: true
+            data.installed: true
+            data.running: true
+            data.reachable: true
           noSecret: true
       - id: status-current-symlink
         name: Check kb-create status using the current symlink path
@@ -179,9 +221,9 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            running: true
-            reachable: true
+            data.installed: true
+            data.running: true
+            data.reachable: true
           noSecret: true
       - id: status-active-version-root
         name: Check kb-create status using the canonical active version root path
@@ -198,9 +240,9 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            running: true
-            reachable: true
+            data.installed: true
+            data.running: true
+            data.reachable: true
           noSecret: true
       - id: doctor-after-install
         name: Verify kb-create doctor reports healthy installed platform
@@ -217,8 +259,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            platform.ok: true
+            data.installed: true
+            data.platform.ok: true
           noSecret: true
 
   - id: marketplace-plugin-uninstall
@@ -228,6 +270,22 @@ scenarios:
       - S-047.2
       - S-047.3
     steps:
+      - id: install-target-plugin
+        name: Install target marketplace plugin (@kb-labs/ops) into project root before uninstall check
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.targetPluginPkg }}"
+          expectedPluginId: "${{ vars.targetPluginPkg }}"
+          cwd: "${{ vars.projectRoot }}"
+      - id: install-unrelated-plugin
+        name: Install sibling marketplace plugin (@kb-labs/commit) into project root before uninstall check
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.unrelatedPluginPkg }}"
+          expectedPluginId: "${{ vars.unrelatedPluginPkg }}"
+          cwd: "${{ vars.projectRoot }}"
       - id: uninstall-target-plugin
         name: Remove target marketplace plugin from project root
         cases:
@@ -322,10 +380,18 @@ scenarios:
           - S-050.1
         fs:
           action: exists
-          path: "${{ vars.platformRoot }}/current/.kb/v2/receipt.json"
+          path: "${{ vars.receiptPath }}"
         expect:
           equals:
             exists: true
+      - id: write-project-note
+        name: Seed project sentinel note outside platform root before uninstall
+        cases:
+          - S-050.1
+        fs:
+          action: write
+          path: "${{ vars.projectRoot }}/note.txt"
+          content: "journey first value\n"
       - id: inspect-project-note
         name: Verify project sentinel note exists outside platform root before uninstall
         cases:
@@ -424,7 +490,7 @@ scenarios:
           - S-050.4
         fs:
           action: exists
-          path: "${{ vars.platformRoot }}/current/.kb/v2/receipt.json"
+          path: "${{ vars.receiptPath }}"
         expect:
           equals:
             exists: true
@@ -554,7 +620,6 @@ scenarios:
             - install
             - --config
             - "${{ vars.installConfigYaml }}"
-            - --yes
             - --json
         expect:
           exitCode: 0
@@ -571,7 +636,6 @@ scenarios:
             - install
             - --input
             - "${{ vars.installRequestJson }}"
-            - --yes
             - --json
         expect:
           exitCode: 0
@@ -673,8 +737,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            platform.ok: true
+            data.installed: true
+            data.platform.ok: true
           noSecret: true
       - id: move-receipt-aside
         name: Temporarily move active receipt.json aside to simulate broken install metadata
@@ -753,8 +817,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            platform.ok: true
+            data.installed: true
+            data.platform.ok: true
           noSecret: true
 
   - id: platform-marketplace-release-boundaries
@@ -776,9 +840,8 @@ scenarios:
         cases:
           - S-375.1
         cli:
-          command: "${{ vars.pnpmBin }}"
+          command: "${{ vars.kbBin }}"
           args:
-            - kb
             - release
             - plan
             - --flow
@@ -970,9 +1033,8 @@ scenarios:
         cases:
           - S-377.1
         cli:
-          command: "${{ vars.pnpmBin }}"
+          command: "${{ vars.kbBin }}"
           args:
-            - kb
             - release
             - plan
             - --flow
@@ -988,9 +1050,8 @@ scenarios:
         cases:
           - S-377.2
         cli:
-          command: "${{ vars.pnpmBin }}"
+          command: "${{ vars.kbBin }}"
           args:
-            - kb
             - release
             - status
             - --flow

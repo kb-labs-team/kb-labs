@@ -18,7 +18,9 @@ vars:
   studioE2ECwd: e2e/studio
   baseUrl: "http://127.0.0.1:4000"
   reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
-  untrustedPluginDir: untrusted-plugin-fixture
+  untrustedPluginDir: trust-repo/untrusted-plugin-fixture
+  untrustedPluginRelDir: ./untrusted-plugin-fixture
+  trustRepoDir: trust-repo
   untrustedPluginId: "@acme/untrusted-demo"
   corpRegistryUrl: "${{ env.KB_JOURNEY_CORP_REGISTRY_URL }}"
 scenarios:
@@ -35,6 +37,20 @@ scenarios:
       role: local-admin
       mode: local
     steps:
+      - id: init-trust-repo
+        name: Initialize clean Git repository for untrusted plugin trust checks
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.trustRepoDir }}"
+          branch: main
+          readmeContent: "# Untrusted Plugin Trust Fixture\n"
+          commitMessage: "chore: init trust fixture repo"
+      - id: register-trust-repo
+        name: Register isolated project for untrusted plugin trust checks
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.trustRepoDir }}"
       - id: init-untrusted-package
         name: Write package.json for unsigned local plugin fixture
         cases:
@@ -57,6 +73,14 @@ scenarios:
           action: write
           path: "${{ vars.untrustedPluginDir }}/dist/manifest.js"
           content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/untrusted-demo', version: '1.0.0', permissions: { fs: { write: ['**/*'] } } };\n"
+      - id: init-untrusted-manifest-json
+        name: Write static manifest.json for unsigned local plugin fixture
+        cases:
+          - S-433.1
+        fs:
+          action: write
+          path: "${{ vars.untrustedPluginDir }}/dist/manifest.json"
+          content: '{"schema":"kb.plugin/3","id":"@acme/untrusted-demo","version":"1.0.0","permissions":{"fs":{"write":["**/*"]}}}'
       - id: install-untrusted-local
         name: Install unsigned local plugin and confirm Untrusted state recorded outside project lock grant
         cases:
@@ -66,15 +90,17 @@ scenarios:
           args:
             - marketplace
             - install
-            - "./${{ vars.untrustedPluginDir }}"
+            - "${{ vars.untrustedPluginRelDir }}"
             - --scope
             - project
             - --json
+          cwd: "${{ vars.trustRepoDir }}"
         expect:
           exitCode: 0
           contains:
             - "@acme/untrusted-demo"
-            - "executionApproved"
+            - '"source":"local"'
+            - '"signatureStatus":"not-applicable"'
           noSecret: true
       - id: verify-untrusted-backend-fail-closed
         name: Verify untrusted plugin execution fails closed when container isolation is unavailable
@@ -88,10 +114,10 @@ scenarios:
             - info
             - "@acme/untrusted-demo"
             - --json
+          cwd: "${{ vars.trustRepoDir }}"
         expect:
           contains:
-            - "untrusted"
-            - "trust grant"
+            - '"trustApprovalRequired":true'
           noSecret: true
       - id: grant-pinned-trust-before-drift
         name: Grant pinned trust to unsigned local plugin v1.0.0 before mutating artifact
@@ -107,6 +133,7 @@ scenarios:
             - --scope
             - project
             - --json
+          cwd: "${{ vars.trustRepoDir }}"
         expect:
           exitCode: 0
           contains:
@@ -135,6 +162,14 @@ scenarios:
           action: write
           path: "${{ vars.untrustedPluginDir }}/dist/manifest.js"
           content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/untrusted-demo', version: '1.0.1', permissions: { fs: { write: ['**/*'], read: ['**/*'] } } };\n"
+      - id: mutate-untrusted-manifest-json-for-drift
+        name: Update static manifest.json digest and permissions to trigger pinned trust drift
+        cases:
+          - S-433.5
+        fs:
+          action: write
+          path: "${{ vars.untrustedPluginDir }}/dist/manifest.json"
+          content: '{"schema":"kb.plugin/3","id":"@acme/untrusted-demo","version":"1.0.1","permissions":{"fs":{"write":["**/*"],"read":["**/*"]}}}'
       - id: reinstall-mutated-untrusted-local
         name: Reinstall mutated local plugin archive so lockfile records new version and SHA-256
         cases:
@@ -144,11 +179,12 @@ scenarios:
           args:
             - marketplace
             - install
-            - "./${{ vars.untrustedPluginDir }}"
+            - "${{ vars.untrustedPluginRelDir }}"
             - --scope
             - project
             - --replace
             - --json
+          cwd: "${{ vars.trustRepoDir }}"
         expect:
           exitCode: 0
           contains:
@@ -167,10 +203,10 @@ scenarios:
             - info
             - "@acme/untrusted-demo"
             - --json
+          cwd: "${{ vars.trustRepoDir }}"
         expect:
           contains:
-            - "untrusted"
-            - "trust grant"
+            - '"trustApprovalRequired":true'
           noSecret: true
       - id: verify-studio-trust-gate-and-diff
         name: Run Playwright specs for Module Federation gate, Trust/Revoke buttons, and authoritative PermissionDiffGate

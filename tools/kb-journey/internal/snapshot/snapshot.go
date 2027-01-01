@@ -88,16 +88,30 @@ type Options struct {
 	SanitizeSecrets bool
 }
 
+func isUnderNodeModules(rel string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg == "node_modules" {
+			return true
+		}
+	}
+	return false
+}
+
 // IsForbiddenSecretFile reports whether a relative path (slash-separated)
 // refers to a credential or secret material file that must never be included
 // in a snapshot. Matching is case-insensitive on the basename; documentation
-// templates (.env.example, .env.sample, .env.template) are allowed.
+// templates (.env.example, .env.sample, .env.template) and third-party files
+// under node_modules/ (such as bundled test fixture keys) are allowed.
 // Launcher private state records are delegated to secretstate so ordinary
-// identity-only local installations can be snapshotted safely.
+// identity-only local installations can be snapshotted safely and remain
+// forbidden even if nested under node_modules/.
 func IsForbiddenSecretFile(rel string) bool {
 	base := strings.ToLower(filepath.Base(filepath.FromSlash(rel)))
 	if secretstate.IsPrivateRecordFile(rel) || secretstate.IsTemporaryPrivateRecordFile(rel) {
 		return true
+	}
+	if isUnderNodeModules(rel) {
+		return false
 	}
 	if strings.HasSuffix(base, ".key") {
 		return true

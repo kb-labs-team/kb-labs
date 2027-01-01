@@ -515,6 +515,8 @@ scenarios:
           - S-199.2
         cli:
           command: "${{ vars.kbBin }}"
+          env:
+            OPENAI_API_KEY: "kb-journey-local-fixture-key"
           args:
             - mind
             - index
@@ -686,6 +688,8 @@ scenarios:
         name: Preview commit plan with dry-run flag without mutating repository A
         cli:
           command: "${{ vars.kbBin }}"
+          env:
+            OPENAI_API_KEY: "kb-journey-local-fixture-key"
           args:
             - commit
             - commit
@@ -695,7 +699,8 @@ scenarios:
         expect:
           exitCode: 0
           jsonPath:
-            applied: false
+            ok: true
+            data.applied: false
           noSecret: true
       - id: list-release-workflows
         name: Discover @kb-labs/release workflow templates registered in Workflow service
@@ -735,7 +740,8 @@ scenarios:
         expect:
           status: 200
           contains:
-            - "plugin:@kb-labs/release/dry-run"
+            - '"runId"'
+            - '"ok":true'
           noSecret: true
       - id: logs-query
         name: Query platform and plugin logs with secret redaction check

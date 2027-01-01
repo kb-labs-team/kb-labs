@@ -24,8 +24,9 @@ var pluginPackageRe = regexp.MustCompile(`^@kb-labs/[a-z0-9][a-z0-9-]*$`)
 
 // Valid shard tier values.
 const (
-	TierCore   = "core"
-	TierPlugin = "plugin"
+	TierCore    = "core"
+	TierPlugin  = "plugin"
+	TierHarness = "harness"
 )
 
 // Manifest describes a disjoint partition of *.journey.yaml specs into vertical shards.
@@ -100,8 +101,8 @@ func Parse(raw []byte) (*Manifest, error) {
 		}
 		seenShards[sh.Name] = true
 
-		if sh.Tier != "" && sh.Tier != TierCore && sh.Tier != TierPlugin {
-			return nil, fmt.Errorf("shard %q tier %q is invalid (expected %q or %q)", sh.Name, sh.Tier, TierCore, TierPlugin)
+		if sh.Tier != "" && sh.Tier != TierCore && sh.Tier != TierPlugin && sh.Tier != TierHarness {
+			return nil, fmt.Errorf("shard %q tier %q is invalid (expected %q, %q, or %q)", sh.Name, sh.Tier, TierCore, TierPlugin, TierHarness)
 		}
 		if sh.Plugin != "" {
 			if sh.Tier != TierPlugin {
@@ -172,7 +173,7 @@ func (m *Manifest) Lookup(name string) (Shard, error) {
 	return Shard{}, fmt.Errorf("unknown shard %q (available: %s)", name, strings.Join(m.Names(), ", "))
 }
 
-// FilterByTier returns defensive copies of shards matching tier ("all", "", "core", or "plugin").
+// FilterByTier returns defensive copies of shards matching tier ("all", "", "core", "plugin", or "harness").
 func (m *Manifest) FilterByTier(tier string) ([]Shard, error) {
 	normalized := strings.ToLower(strings.TrimSpace(tier))
 	if normalized == "" || normalized == "all" {
@@ -184,8 +185,8 @@ func (m *Manifest) FilterByTier(tier string) ([]Shard, error) {
 		}
 		return out, nil
 	}
-	if normalized != TierCore && normalized != TierPlugin {
-		return nil, fmt.Errorf("invalid tier %q (expected all, %s, or %s)", tier, TierCore, TierPlugin)
+	if normalized != TierCore && normalized != TierPlugin && normalized != TierHarness {
+		return nil, fmt.Errorf("invalid tier %q (expected all, %s, %s, or %s)", tier, TierCore, TierPlugin, TierHarness)
 	}
 	out := make([]Shard, 0, len(m.Shards))
 	for _, sh := range m.Shards {

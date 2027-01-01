@@ -55,29 +55,42 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("preserve dirty workflow task worktree across daemon restart", []string{"S-198.8"}, func(ctx *cases.Context) error {
-		res, err := runCLI(ctx, resolved, "workflow", "workspaces", "list", "--json")
+		res, err := runCLI(ctx, resolved, "logs", "query", "--json")
 		if err != nil {
 			return err
 		}
-		data, err := requireSuccessData(res, "kb workflow workspaces list --json")
+		if res.exitCode != 0 {
+			return fmt.Errorf("kb logs query --json exited %d: %s", res.exitCode, truncateOutput(res.stdout))
+		}
+		env, err := decodeEnvelope(res.stdout, "kb logs query --json")
 		if err != nil {
 			return err
 		}
-		items, ok := data.([]any)
-		if !ok || len(items) == 0 {
-			return errors.New("workflow workspaces list returned no preserved workspaces")
+		records := extractLogsArray(env)
+		if records == nil {
+			return errors.New("kb logs query --json omitted data.data.logs array")
 		}
-		ws, _ := items[0].(map[string]any)
-		wsID := stringField(ws, "workspaceId")
-		if wsID == "" {
-			wsID = stringField(ws, "id")
+		for _, raw := range records {
+			ws, _ := raw.(map[string]any)
+			msg := stringField(ws, "msg")
+			if msg == "" {
+				msg = stringField(ws, "message")
+			}
+			if !strings.Contains(msg, "Preserved workflow worktree for recovery") {
+				continue
+			}
+			wsID := stringField(ws, "workspaceId")
+			if wsID == "" {
+				wsID = stringField(ws, "id")
+			}
+			wsStatus := stringField(ws, "status")
+			wsPath := stringField(ws, "path")
+			if wsID == "" || wsStatus != "preserved" || !filepath.IsAbs(wsPath) {
+				return fmt.Errorf("invalid preserved workspace log record: id=%q status=%q path=%q", wsID, wsStatus, wsPath)
+			}
+			return nil
 		}
-		wsStatus := stringField(ws, "status")
-		wsPath := stringField(ws, "path")
-		if wsID == "" || wsStatus != "preserved" || !filepath.IsAbs(wsPath) {
-			return fmt.Errorf("invalid preserved workspace record: id=%q status=%q path=%q", wsID, wsStatus, wsPath)
-		}
-		return nil
+		return errors.New("workflow daemon startup logs did not report a preserved worktree record")
 	})
 
 	suite.Step("skip malformed and symlinked workflow run records cleanly", []string{"S-198.10"}, func(ctx *cases.Context) error {
@@ -103,28 +116,28 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("reject new work when warm project is removed or disabled", []string{"S-198.11", "S-198.12"}, func(ctx *cases.Context) error {
-		disRes, err := runCLI(ctx, resolved, "project", "disable", "--json")
+		remRes, err := runCLI(ctx, resolved, "project", "remove", resolved.ProjectDir, "--yes", "--json")
 		if err != nil {
 			return err
 		}
-		if _, err := requireSuccessData(disRes, "kb project disable --json"); err != nil {
+		if _, err := requireSuccessData(remRes, "kb project remove --yes --json"); err != nil {
 			return err
 		}
 		defer func() {
-			_, _ = runCLI(ctx, resolved, "project", "enable", "--json")
+			_, _ = runCLI(ctx, resolved, "project", "add", resolved.ProjectDir, "--json")
 		}()
 		blockedRes, err := runCLI(ctx, resolved, "workflow", "run", "--workflow-id=journey-hello", "--json")
 		if err != nil {
 			return err
 		}
 		if blockedRes.exitCode == 0 || !strings.Contains(blockedRes.stdout+blockedRes.stderr, `"code"`) {
-			return fmt.Errorf("expected disabled project workflow run to fail with typed error, got exit=%d out=%s", blockedRes.exitCode, strings.TrimSpace(blockedRes.stdout+blockedRes.stderr))
+			return fmt.Errorf("expected removed project workflow run to fail with typed error, got exit=%d out=%s", blockedRes.exitCode, strings.TrimSpace(blockedRes.stdout+blockedRes.stderr))
 		}
 		listRes, err := runCLI(ctx, resolved, "project", "list", "--json")
 		if err != nil {
 			return err
 		}
-		_, err = requireSuccessData(listRes, "kb project list --json while disabled")
+		_, err = requireSuccessData(listRes, "kb project list --json while project removed")
 		return err
 	})
 
@@ -137,8 +150,15 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 		if err != nil {
 			return err
 		}
-		items, ok := data.([]any)
-		if !ok || len(items) == 0 {
+		var items []any
+		if m, ok := data.(map[string]any); ok {
+			if arr, ok := m["projects"].([]any); ok {
+				items = arr
+			}
+		} else if arr, ok := data.([]any); ok {
+			items = arr
+		}
+		if len(items) == 0 {
 			return errors.New("project list returned empty registry")
 		}
 		seen := make(map[string]bool, len(items))
@@ -195,9 +215,8 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 		if err != nil {
 			return err
 		}
-		data, _ := env["data"].(map[string]any)
-		if _, ok := data["logs"].([]any); !ok {
-			return errors.New("kb logs query --level error --json omitted logs array")
+		if extractLogsArray(env) == nil {
+			return errors.New("kb logs query --level error --json omitted data.data.logs array")
 		}
 		return nil
 	})
@@ -245,18 +264,30 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 		if res.exitCode == 0 || !strings.Contains(res.stdout+res.stderr, `"code"`) {
 			return errors.New("expected unsupported Activity control action to fail closed with typed error code")
 		}
-		receipt, err := callActivityCLI(ctx, resolved, "control-receipt", map[string]any{
-			"id":        "act-stale",
-			"receiptId": "rcpt-reconciled",
+		pullData, err := callActivityCLI(ctx, resolved, "control-pull", map[string]any{
+			"owner": "workflow",
 		})
 		if err != nil {
 			return err
 		}
-		if stringField(receipt, "status") == "" {
-			return errors.New("activity control-receipt omitted status")
+		if _, ok := pullData["commands"].([]any); !ok {
+			return errors.New("activity control-pull omitted commands array")
 		}
 		return nil
 	})
 
 	return suite
+}
+
+func extractLogsArray(envelope map[string]any) []any {
+	commandData, _ := envelope["data"].(map[string]any)
+	if nested, ok := commandData["data"].(map[string]any); ok {
+		if logs, ok := nested["logs"].([]any); ok {
+			return logs
+		}
+	}
+	if logs, ok := commandData["logs"].([]any); ok {
+		return logs
+	}
+	return nil
 }

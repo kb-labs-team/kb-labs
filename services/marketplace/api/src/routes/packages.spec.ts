@@ -1134,4 +1134,67 @@ describe('Marketplace API error boundary', () => {
     expect(errors[0]?.fields).toMatchObject({ correlationId, errorCode: 'KB_ADAPTER_MANIFEST_LOAD' });
     expect(errors[0]?.error?.stack).toContain('AdapterManifestLoadError');
   });
+
+  // case: S-435.1
+  it('enriches GET /packages entries with studioRoute and permissions from the plugin manifest', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'marketplace-packages-enrich-'));
+    roots.push(root);
+    const pluginRoot = path.join(root, 'plugins', 'agents');
+    await mkdir(path.join(pluginRoot, 'dist'), { recursive: true });
+    await writeFile(path.join(pluginRoot, 'package.json'), JSON.stringify({
+      name: '@kb-labs/agents',
+      version: '1.0.0',
+      type: 'module',
+      kb: { manifest: './dist/manifest.js' },
+    }));
+    await writeFile(path.join(pluginRoot, 'dist', 'manifest.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/agents',
+      version: '1.0.0',
+      permissions: {
+        fs: { mode: 'read', allow: ['src/**'] },
+        network: { fetch: ['https://example.com'] },
+      },
+      studio: {
+        version: 2,
+        pages: [{ id: 'agent.overview', route: '/p/agent', entry: './AgentsPage' }],
+      },
+    }));
+
+    await mkdir(path.join(root, '.kb'), { recursive: true });
+    await writeFile(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {
+        '@kb-labs/agents': {
+          link: './plugins/agents',
+          enabled: true,
+          source: 'local',
+          version: '1.0.0',
+        },
+      },
+    }));
+
+    const { logger } = makeContextLogger();
+    const service = makeMarketplaceService({
+      platformRoot: root,
+      logger,
+      source: createFailingSource(new Error('unused'), true),
+    });
+
+    const server = await createServer({ service, logger });
+    servers.push(server);
+
+    const response = await server.inject({
+      method: 'GET',
+      url: '/api/v1/marketplace/packages?scope=platform',
+      headers: platformAdminHeaders,
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as { entries: Array<Record<string, unknown>>; total: number };
+    expect(body.total).toBe(1);
+    expect(body.entries[0]?.studioRoute).toBe('/p/agent');
+    expect(Array.isArray(body.entries[0]?.permissions)).toBe(true);
+    expect((body.entries[0]?.permissions as string[]).length).toBeGreaterThan(0);
+  });
 });

@@ -1338,6 +1338,36 @@ describe('POST /auth/invites (admin only)', () => {
     expect(created?.expiresAt).toBeLessThanOrEqual(Date.now() + 7 * 24 * HOUR + 5_000);
   });
 
+  // case: S-106.2
+  it('returns 409 KB_UPDATE_CONFLICT instead of 500 when an active invite already exists for the email', async () => {
+    const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, {
+      email: 'admin@test.com',
+      password: 'Password123!',
+    });
+
+    const first = await ctx.app.inject({
+      method: 'POST',
+      url: '/auth/invites',
+      headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
+      payload: { email: 'dup@test.com', role: 'member' },
+    });
+    expect(first.statusCode).toBe(201);
+
+    const second = await ctx.app.inject({
+      method: 'POST',
+      url: '/auth/invites',
+      headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
+      payload: { email: 'DUP@test.com', role: 'member' },
+    });
+    expect(second.statusCode).toBe(409);
+    expect(second.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_UPDATE_CONFLICT',
+      },
+    });
+  });
+
   // case: S-104.2
   it('creates a tenant-admin invite when requested by an admin', async () => {
     const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, {

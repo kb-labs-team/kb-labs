@@ -21,6 +21,7 @@ import (
 // internal/primitives.Dispatch.
 type primitivesAdapterConfig struct {
 	WorkspaceRoot    string
+	AllowedRoots     []string
 	LogDir           string
 	BaseURL          string
 	InstallRoot      string
@@ -84,12 +85,23 @@ func newPrimitivesAdapter(cfg primitivesAdapterConfig) (*primitivesAdapter, erro
 	}
 
 	var allowedRoots []string
-	if root := strings.TrimSpace(cfg.InstallRoot); root != "" {
-		if absRoot, err := filepath.Abs(root); err == nil {
-			allowedRoots = append(allowedRoots, absRoot)
-		} else {
-			allowedRoots = append(allowedRoots, root)
+	seenRoots := make(map[string]bool)
+	addAllowed := func(r string) {
+		trimmed := strings.TrimSpace(r)
+		if trimmed == "" {
+			return
 		}
+		if absRoot, err := filepath.Abs(trimmed); err == nil {
+			trimmed = absRoot
+		}
+		if !seenRoots[trimmed] {
+			seenRoots[trimmed] = true
+			allowedRoots = append(allowedRoots, trimmed)
+		}
+	}
+	addAllowed(cfg.InstallRoot)
+	for _, r := range cfg.AllowedRoots {
+		addAllowed(r)
 	}
 
 	st := &primitives.State{

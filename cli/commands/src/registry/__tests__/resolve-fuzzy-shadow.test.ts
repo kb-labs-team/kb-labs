@@ -49,9 +49,37 @@ describe('TrieBackedRegistry exact plugin match over fuzzy system ambiguity', ()
     expect(group.type).toBe('group');
 
     const unknownTypo = registry.resolve(['oxs', 'status']);
-    expect(unknownTypo.type).toBe('ambiguous');
-    if (unknownTypo.type === 'ambiguous') {
-      expect(unknownTypo.candidates).toEqual(expect.arrayContaining(['docs status', 'logs status']));
+    expect(unknownTypo.type).toBe('not-found');
+    if (unknownTypo.type === 'not-found') {
+      expect(unknownTypo.suggestions).toEqual(expect.arrayContaining(['docs status', 'logs status']));
+    }
+  });
+
+  // case: S-043.3, S-047.3
+  it('returns not-found with fuzzy suggestions instead of ambiguous when an uninstalled command like ops is missing', () => {
+    const registry = new TrieBackedRegistry();
+
+    registry.registerGroup({
+      name: 'docs',
+      describe: 'Documentation commands',
+      commands: [makeStatusCommand('Docs status')],
+    });
+    registry.registerGroup({
+      name: 'logs',
+      describe: 'Logs commands',
+      commands: [makeStatusCommand('Logs status')],
+    });
+
+    const missingOps = registry.resolve(['ops']);
+    expect(missingOps.type).toBe('not-found');
+    if (missingOps.type === 'not-found') {
+      expect(missingOps.suggestions).toEqual(expect.arrayContaining(['docs', 'logs']));
+    }
+
+    const missingOpsStatus = registry.resolve(['ops', 'status']);
+    expect(missingOpsStatus.type).toBe('not-found');
+    if (missingOpsStatus.type === 'not-found') {
+      expect(missingOpsStatus.suggestions).toEqual(expect.arrayContaining(['docs status', 'logs status']));
     }
   });
 
@@ -105,13 +133,13 @@ describe('TrieBackedRegistry exact plugin match over fuzzy system ambiguity', ()
     expect(unknownNested.type).toBe('not-found');
 
     const unknownTypo = registry.resolve(['oxs', 'status']);
-    expect(unknownTypo.type).toBe('ambiguous');
-    if (unknownTypo.type === 'ambiguous') {
-      expect(unknownTypo.candidates).toEqual(expect.arrayContaining(['docs status', 'logs status']));
+    expect(unknownTypo.type).toBe('not-found');
+    if (unknownTypo.type === 'not-found') {
+      expect(unknownTypo.suggestions).toEqual(expect.arrayContaining(['docs status', 'logs status']));
     }
   });
 
-  it('preserves system ambiguous matches when plugin lookup is also ambiguous', () => {
+  it('returns not-found with suggestions when both system and plugin fuzzy lookups match multiple siblings', () => {
     const registry = new TrieBackedRegistry();
 
     registry.registerGroup({
@@ -143,9 +171,9 @@ describe('TrieBackedRegistry exact plugin match over fuzzy system ambiguity', ()
     }
 
     const res = registry.resolve(['oxs', 'status']);
-    expect(res.type).toBe('ambiguous');
-    if (res.type === 'ambiguous') {
-      expect(res.candidates).toEqual(expect.arrayContaining(['docs status', 'logs status']));
+    expect(res.type).toBe('not-found');
+    if (res.type === 'not-found') {
+      expect(res.suggestions).toEqual(expect.arrayContaining(['docs status', 'logs status']));
     }
   });
 });

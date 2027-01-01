@@ -625,19 +625,19 @@ describe('toErrorEnvelope (platform errors)', () => {
     expect(envelope.details).toEqual({
       service: 'llm',
       adapter: 'platform.adapters.llm',
-      command: 'kb adapter bind llm @kb-labs/adapters-openai',
+      command: 'kb marketplace bind llm @kb-labs/adapters-openai',
     });
     expect(envelope.correlationId).toBe('c1');
-    expect(envelope.hint).toContain('kb adapter bind llm @kb-labs/adapters-openai');
+    expect(envelope.hint).toContain('kb marketplace bind llm @kb-labs/adapters-openai');
     expect(envelope.actions?.[0]?.command).toBe(
-      'kb adapter bind llm @kb-labs/adapters-openai',
+      'kb marketplace bind llm @kb-labs/adapters-openai',
     );
   });
 
   it('normalizes typed platform errors structurally when they cross a package boundary', () => {
     const error = Object.assign(new Error('Adapter "llm" is not available.'), {
       code: 'KB_ADAPTER_NOT_CONFIGURED',
-      details: { service: 'llm', adapter: 'platform.adapters.llm', command: 'kb adapter bind llm @kb-labs/adapters-openai' },
+      details: { service: 'llm', adapter: 'platform.adapters.llm', command: 'kb marketplace bind llm @kb-labs/adapters-openai' },
     });
 
     expect(toErrorEnvelope(error)).toMatchObject({
@@ -669,8 +669,8 @@ describe('toErrorEnvelope (platform errors)', () => {
     expect(validateErrorEnvelope(envelope)).toEqual([]);
     expect(envelope.code).toBe('KB_ADAPTER_NOT_CONFIGURED');
     expect(envelope.details?.service).toBe('vectorStore');
-    expect(envelope.actions?.[0]?.command).toMatch(/^kb adapter bind vectorStore /);
-    expect(envelope.hint).toContain('kb adapter bind vectorStore');
+    expect(envelope.actions?.[0]?.command).toMatch(/^kb marketplace bind vectorStore /);
+    expect(envelope.hint).toContain('kb marketplace bind vectorStore');
   });
 
   it('maps a load-failed adapter to KB_HOST_ADAPTER_UNAVAILABLE', () => {

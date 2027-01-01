@@ -11,9 +11,11 @@ import {
   DEFAULT_BASELINE_SECONDS,
   MACOS_RELEASE1_SHARDS,
   SHARD_TIERS,
+  SHARD_PLUGINS,
   aggregateTimingReports,
   buildCrossCompileCommands,
   formatMarkdownSummary,
+  loadExcludedPlugins,
   loadShardsManifest,
   normalizeOsFilter,
   normalizeTierFilter,
@@ -70,8 +72,9 @@ test('buildCrossCompileCommands emits linux/amd64 and darwin/arm64 static Go bui
 
 test('selectShardsForOS returns all manifest shards for linux, 4 for macos, and throws for unknown OS', () => {
   const linux = selectShardsForOS('linux', ALL_SHARDS);
-  assert.equal(linux.length, 15);
+  assert.equal(linux.length, 16);
   assert.ok(linux.includes('plugin-finops'));
+  assert.ok(linux.includes('workspace-harnesses'));
   assert.deepEqual(linux, [...ALL_SHARDS]);
   assert.notEqual(linux, ALL_SHARDS, 'should return a copy');
 
@@ -406,9 +409,23 @@ test('CLI matrix enforces --os-filter and --shard-filter end-to-end', () => {
   assert.equal(normalizeTierFilter(undefined), 'all');
   assert.equal(normalizeTierFilter('CORE'), 'core');
   assert.equal(normalizeTierFilter('plugin'), 'plugin');
+  assert.equal(normalizeTierFilter('harness'), 'harness');
   assert.throws(() => normalizeTierFilter('bogus'), /Unsupported --tier-filter/);
   assert.equal(SHARD_TIERS['plugin-mind'], 'plugin');
   assert.equal(SHARD_TIERS['runtime-mcp'], 'core');
+  assert.equal(SHARD_TIERS['workspace-harnesses'], 'harness');
+
+  const harnessOnly = JSON.parse(runMatrix(['--tier-filter', 'harness']));
+  assert.deepEqual(harnessOnly, {
+    linux: ['workspace-harnesses'],
+    macos: [],
+  });
+
+  const liveDefault = JSON.parse(runMatrix(['--os-filter', 'linux', '--exclude-harness', '--exclude-excluded-plugins']));
+  assert.ok(!liveDefault.linux.includes('workspace-harnesses'));
+  assert.ok(!liveDefault.linux.includes('plugin-finops'));
+  assert.ok(liveDefault.linux.includes('foundation'));
+  assert.ok(liveDefault.linux.includes('plugin-mind'));
 
   const coreOnly = JSON.parse(runMatrix(['--tier-filter', 'core']));
   assert.equal(coreOnly.linux.length, 8);
@@ -452,6 +469,7 @@ test('loadShardsManifest parses shards.yaml and rejects invalid manifests', () =
     const parsed = loadShardsManifest(validPath);
     assert.deepEqual(parsed.allShards, ['alpha', 'plugin-beta']);
     assert.deepEqual(parsed.shardTiers, { alpha: 'core', 'plugin-beta': 'plugin' });
+    assert.deepEqual(parsed.shardPlugins, { 'plugin-beta': '@kb-labs/beta' });
 
     const missingTierPath = path.join(tmpDir, 'missing-tier.yaml');
     fs.writeFileSync(missingTierPath, 'shards:\n  - name: orphan\n');
@@ -463,6 +481,25 @@ test('loadShardsManifest parses shards.yaml and rejects invalid manifests', () =
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('selectMatrix skips marketplace.excludedPlugins shards when excludeExcludedPlugins is enabled', () => {
+  const excluded = loadExcludedPlugins();
+  assert.ok(excluded.has('@kb-labs/finops'));
+  assert.equal(SHARD_PLUGINS['plugin-finops'], '@kb-labs/finops');
+
+  const withExcluded = selectMatrix({ osFilter: 'linux', tierFilter: 'plugin', excludeExcludedPlugins: true });
+  assert.ok(!withExcluded.linux.includes('plugin-finops'));
+  assert.ok(withExcluded.linux.includes('plugin-mind'));
+  assert.ok(withExcluded.linux.includes('plugin-commit'));
+
+  const cliFiltered = JSON.parse(
+    execFileSync(process.execPath, [SCRIPT_PATH, 'matrix', '--os-filter', 'linux', '--tier-filter', 'plugin', '--exclude-excluded-plugins'], {
+      encoding: 'utf8',
+    }),
+  );
+  assert.ok(!cliFiltered.linux.includes('plugin-finops'));
+  assert.ok(cliFiltered.linux.includes('plugin-ops'));
 });
 
 test('resolveCandidateInstallConfig extracts sealed npm pin and gates /etc/hosts alias safely', () => {

@@ -519,3 +519,38 @@ scenarios:
 		}
 	})
 }
+
+func TestRunSpecResolvesVarsDeterministically(t *testing.T) {
+	sp := &spec.JourneySpec{
+		Schema: spec.JourneySpecSchema,
+		Name:   "deterministic-vars",
+		Cases:  []string{"S-001.1"},
+		Vars: map[string]any{
+			"zeta":  "${{ env.MISSING_ZETA }}",
+			"alpha": "${{ env.MISSING_ALPHA }}",
+			"mid":   "${{ env.MISSING_MID }}",
+		},
+		Scenarios: []spec.ScenarioSpec{
+			{
+				ID:    "s1",
+				Name:  "noop",
+				Cases: []string{"S-001.1"},
+				Steps: []spec.StepSpec{
+					{Name: "noop", FS: map[string]any{"action": "read", "path": "x"}},
+				},
+			},
+		},
+	}
+	exec := &spec.Executor{
+		Primitives: &dispatchPrimitiveExecutor{state: &primitives.State{WorkspaceRoot: t.TempDir()}},
+	}
+	for i := 0; i < 20; i++ {
+		_, err := exec.RunSpec(context.Background(), sp, nil)
+		if err == nil {
+			t.Fatal("expected missing env var error")
+		}
+		if !strings.Contains(err.Error(), "resolve vars.alpha:") {
+			t.Fatalf("iteration %d: expected deterministic first missing var alpha, got: %v", i, err)
+		}
+	}
+}

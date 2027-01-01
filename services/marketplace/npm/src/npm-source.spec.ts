@@ -992,6 +992,23 @@ describe('NpmPackageSource', () => {
       await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-fs', '2.120.1', [
         { package: '@kb-labs/platform-core', version: '2.120.1', sha256: digest },
       ])).resolves.toBeUndefined();
+      // Relative file: override pointing to the exact same canonical sealed archive also passes.
+      await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), `overrides:\n  "@kb-labs/platform-core": file:.kb/v2/cache/packages/${digest}.tgz\n`);
+      await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-fs', '2.120.1', [
+        { package: '@kb-labs/platform-core', version: '2.120.1', sha256: digest },
+      ])).resolves.toBeUndefined();
+      // URL query/fragment suffix is rejected.
+      await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), `overrides:\n  "@kb-labs/platform-core": file:.kb/v2/cache/packages/${digest}.tgz?x=1\n`);
+      await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-fs', '2.120.1', [
+        { package: '@kb-labs/platform-core', version: '2.120.1', sha256: digest },
+      ])).rejects.toMatchObject({ code: 'KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING' });
+      // Symlink resolving to a different archive is rejected.
+      await fs.writeFile(path.join(cacheRoot, 'packages', 'other.tgz'), archive);
+      await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), `overrides:\n  "@kb-labs/platform-core": file:.kb/v2/cache/packages/other.tgz\n`);
+      await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-fs', '2.120.1', [
+        { package: '@kb-labs/platform-core', version: '2.120.1', sha256: digest },
+      ])).rejects.toMatchObject({ code: 'KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING' });
+      await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), `overrides:\n  "@kb-labs/platform-core": file:${path.join(canonicalCacheRoot, 'packages', `${digest}.tgz`)}\n`);
       await fs.writeFile(path.join(cacheRoot, 'packages', `${digest}.tgz`), 'different archive bytes');
       await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-fs', '2.120.1', [
         { package: '@kb-labs/platform-core', version: '2.120.1', sha256: digest },

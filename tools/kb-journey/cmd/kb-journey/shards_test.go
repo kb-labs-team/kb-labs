@@ -55,6 +55,7 @@ func TestCLIShardsCommands(t *testing.T) {
 		"plugin-analytics",
 		"plugin-ops",
 		"plugin-finops",
+		"workspace-harnesses",
 	}
 	if listEnv.Data.Schema != "kb.journey-shards/v1" || listEnv.Data.Count != len(wantNames) || !reflect.DeepEqual(listEnv.Data.Names, wantNames) {
 		t.Fatalf("unexpected list-shards payload: %+v", listEnv.Data)
@@ -91,6 +92,31 @@ func TestCLIShardsCommands(t *testing.T) {
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &pluginEnv); err != nil || !pluginEnv.Ok || pluginEnv.Data.Count != len(wantPlugins) || !reflect.DeepEqual(pluginEnv.Data.Names, wantPlugins) {
 		t.Fatalf("unexpected list-shards --tier plugin payload: %s (err=%v)", stdout.String(), err)
+	}
+
+	// 1b2. list-shards --tier harness filters to harness shards only
+	stdout.Reset()
+	stderr.Reset()
+	status = executeForTest([]string{
+		"list-shards",
+		"--shards-file", shardsPath,
+		"--suites-dir", suitesDir,
+		"--tier", "harness",
+		"--json",
+	}, &stdout, &stderr)
+	if status.Code() != 0 {
+		t.Fatalf("list-shards --tier harness failed: status=%v stderr=%s stdout=%s", status, stderr.String(), stdout.String())
+	}
+	var harnessEnv struct {
+		Ok   bool `json:"ok"`
+		Data struct {
+			Count int      `json:"count"`
+			Names []string `json:"names"`
+		} `json:"data"`
+	}
+	wantHarnesses := []string{"workspace-harnesses"}
+	if err := json.Unmarshal(stdout.Bytes(), &harnessEnv); err != nil || !harnessEnv.Ok || harnessEnv.Data.Count != len(wantHarnesses) || !reflect.DeepEqual(harnessEnv.Data.Names, wantHarnesses) {
+		t.Fatalf("unexpected list-shards --tier harness payload: %s (err=%v)", stdout.String(), err)
 	}
 
 	// 1c. invalid --tier fails loudly
@@ -154,8 +180,14 @@ func TestCLIShardsCommands(t *testing.T) {
 			Count int    `json:"count"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &valShardEnv); err != nil || !valShardEnv.Ok || valShardEnv.Data.Shard != "platform" || valShardEnv.Data.Count != 7 {
-		t.Fatalf("unexpected validate --shard platform payload: %s (err=%v)", stdout.String(), err)
+	expectedPlatformSpecs := 0
+	for _, s := range manifest.Shards {
+		if s.Name == "platform" {
+			expectedPlatformSpecs = len(s.Specs)
+		}
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &valShardEnv); err != nil || !valShardEnv.Ok || valShardEnv.Data.Shard != "platform" || valShardEnv.Data.Count != expectedPlatformSpecs {
+		t.Fatalf("unexpected validate --shard platform payload: %s (expected=%d err=%v)", stdout.String(), expectedPlatformSpecs, err)
 	}
 
 	// 4. Unknown shard fails loudly for both validate and run

@@ -1524,13 +1524,16 @@ export async function assertSealedPlatformOverrides(
     const override = overrides.get(name, true);
     const expected = expectedArtifacts?.find(item => item.package === name);
     const scope = expected?.cacheScope ?? 'packages';
-    const archive = path.join(cacheRoot, scope, `${sha256}.tgz`).split(path.sep).join('/');
-    const spec = `file:${archive}`;
-    if (!isScalar(override) || override.value !== spec) {
+    const expectedArchive = path.join(cacheRoot, scope, `${sha256}.tgz`);
+    const spec = `file:${expectedArchive.split(path.sep).join('/')}`;
+    const matchesOverride = isScalar(override) && typeof override.value === 'string' && (
+      override.value === spec || await fileOverrideMatchesCanonicalArchive(override.value, root, expectedArchive)
+    );
+    if (!matchesOverride) {
       throw new PlatformArtifactPinsError(root, packageId, version);
     }
     if (expectedArtifacts) {
-      const archivePath = path.join(cacheRoot, scope, `${sha256}.tgz`);
+      const archivePath = expectedArchive;
       const archiveBytes = await fs.readFile(archivePath).catch(() => undefined);
       const expectedIntegrity = expected?.integrity;
       const actualIntegrity = archiveBytes ? `sha512-${crypto.createHash('sha512').update(archiveBytes).digest('base64')}` : '';
@@ -1540,6 +1543,23 @@ export async function assertSealedPlatformOverrides(
       }
     }
   }
+}
+
+async function fileOverrideMatchesCanonicalArchive(
+  overrideValue: string,
+  root: string,
+  canonicalExpectedArchive: string,
+): Promise<boolean> {
+  if (!overrideValue.startsWith('file:')) {
+    return false;
+  }
+  const rawTarget = overrideValue.slice('file:'.length);
+  if (!rawTarget || rawTarget.includes('?') || rawTarget.includes('#')) {
+    return false;
+  }
+  const candidatePath = path.isAbsolute(rawTarget) ? rawTarget : path.resolve(root, rawTarget);
+  const resolvedCandidate = await fs.realpath(candidatePath).catch(() => undefined);
+  return resolvedCandidate !== undefined && resolvedCandidate === canonicalExpectedArchive;
 }
 
 function validateBootstrapPeerPins(

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { AdapterUnavailableError } from '@kb-labs/sdk';
 import { AgentResponseSchema, resolveMindConfig } from '@kb-labs/mind/contracts';
 import { createMind, type Mind } from '../../../src/core/index.js';
 import { makeTestWorkspace, makeScriptedLLM, type TestServices } from '../../../src/core/testing';
@@ -76,6 +77,35 @@ describe('mind.ask — agent answers (frozen agent-response-v1)', () => {
     );
     await mind.ask({ text: 'login', indexId: 'code', mode: 'instant' });
     expect(recorded.some(([, , member]) => member === 'login')).toBe(true);
+  });
+
+  // case: S-016.6
+  it('throws AdapterUnavailableError for llm on auto mode when llm is unbound while allowing index and status', async () => {
+    const { llm: _unusedLlm, ...servicesWithoutLlm } = services;
+    const mind = createMind(servicesWithoutLlm, resolveMindConfig({}), { cwd, now: () => 1000 });
+
+    await expect(mind.index({ indexId: 'code', scope: 'src/' })).resolves.toMatchObject({
+      indexId: 'code',
+      filesIndexed: 2,
+    });
+    await expect(mind.status('code')).resolves.toMatchObject({
+      healthy: true,
+      indexes: [expect.objectContaining({ indexId: 'code', documents: 2 })],
+    });
+    await expect(mind.health()).resolves.toMatchObject({
+      ok: true,
+      llm: false,
+    });
+
+    let caught: unknown;
+    try {
+      await mind.ask({ text: 'how does login work', indexId: 'code', mode: 'auto' });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(AdapterUnavailableError);
+    expect((caught as AdapterUnavailableError).slot).toBe('llm');
+    expect((caught as AdapterUnavailableError).hint).toContain('kb marketplace bind llm');
   });
 });
 

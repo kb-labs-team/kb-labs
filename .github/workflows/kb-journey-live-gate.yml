@@ -26,13 +26,14 @@ on:
         required: false
         default: ''
       tier_filter:
-        description: 'Shard tier filter: all, core, or plugin'
+        description: 'Shard tier filter: all, core, plugin, or harness'
         type: choice
         default: all
         options:
           - all
           - core
           - plugin
+          - harness
       shard_filter:
         description: 'Comma-separated shard IDs to run, or "all"'
         type: string
@@ -170,6 +171,7 @@ jobs:
       - name: Compute OS shard matrices
         id: matrix
         env:
+          MODE: ${{ steps.mode.outputs.mode }}
           TIER_FILTER: ${{ inputs.tier_filter || 'all' }}
           SHARD_FILTER: ${{ inputs.shard_filter || 'all' }}
           OS_FILTER: ${{ inputs.os_filter || 'all' }}
@@ -181,10 +183,18 @@ jobs:
               exit 1
             fi
           fi
+          extra_args=()
+          if [[ "$MODE" == "live" && "$SHARD_FILTER" == "all" ]]; then
+            extra_args+=(--exclude-excluded-plugins)
+            if [[ "$TIER_FILTER" == "all" ]]; then
+              extra_args+=(--exclude-harness)
+            fi
+          fi
           node scripts/ci/kb-journey-prepare-snapshot.mjs matrix \
             --tier-filter "$TIER_FILTER" \
             --shard-filter "$SHARD_FILTER" \
             --os-filter "$OS_FILTER" \
+            "${extra_args[@]}" \
             --github-output >> "$GITHUB_OUTPUT"
 
       - name: Cross-compile kb-journey and kb-create (reuse candidate kb-create when live)
@@ -506,6 +516,7 @@ jobs:
         env:
           REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-archive/kb-journey-candidate-registry.tar
           REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
+          START_CORP_REGISTRY: ${{ matrix.shard == 'marketplace' && '1' || '' }}
         run: bash scripts/ci/kb-journey-candidate-registry-ctl.sh start
 
       - name: Set up pnpm (live mode only)
@@ -515,26 +526,28 @@ jobs:
           run_install: false
 
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live'
-        run: pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        run: |
+          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+          pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)
         id: playwright-version
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live'
+        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: |
           version=$(node -e "const fs=require('fs'),s=fs.readFileSync('pnpm-lock.yaml','utf8'),m=[...new Set([...s.matchAll(/^  playwright-core@([^:\s(]+):/gm)].map(x=>x[1]))].sort();if(!m.length)throw new Error('playwright-core not found in pnpm-lock.yaml');console.log(m.join('-'));")
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Restore Playwright Chromium cache (studio-live and auth-secured live mode only)
         id: playwright-cache
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live'
+        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/journey-playwright-browsers
           key: journey-playwright-chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
 
       - name: Install Playwright Chromium and system deps (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live'
+        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
         run: |
@@ -546,7 +559,7 @@ jobs:
           fi
 
       - name: Expose e2e/studio Playwright binary on PATH (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live'
+        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: echo "$GITHUB_WORKSPACE/e2e/studio/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Run shard and emit timing report
@@ -567,6 +580,9 @@ jobs:
           KB_STUDIO_ADMIN_LOCAL_JOURNEY: '1'
           KB_STUDIO_ADMIN_SECURED_JOURNEY: '1'
           KB_STUDIO_S393_JOURNEY: '1'
+          KB_CANDIDATE_ID: ${{ inputs.candidate_artifact }}
+          KB_SOURCE_RUN_ID: ${{ inputs.candidate_run_id || github.run_id }}
+          KB_SOURCE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
@@ -601,6 +617,9 @@ jobs:
               --timing-out "$phase_timing"
               --json
             )
+            if [[ "$SHARD" == "auth-secured" ]]; then
+              run_args+=(--mode secured)
+            fi
             if [[ -n "${SPEC_PATH:-}" ]]; then
               run_args+=(--spec "$SPEC_PATH")
               if [[ -n "${SCENARIO_FILTER:-}" ]]; then
@@ -744,6 +763,7 @@ jobs:
         env:
           REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-archive/kb-journey-candidate-registry-macos.tar
           REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
+          START_CORP_REGISTRY: ${{ matrix.shard == 'marketplace' && '1' || '' }}
         run: bash scripts/ci/kb-journey-candidate-registry-ctl.sh start
 
       - name: Set up pnpm (live mode only)
@@ -753,32 +773,34 @@ jobs:
           run_install: false
 
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live'
-        run: pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        run: |
+          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+          pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)
         id: playwright-version
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live'
+        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: |
           version=$(node -e "const fs=require('fs'),s=fs.readFileSync('pnpm-lock.yaml','utf8'),m=[...new Set([...s.matchAll(/^  playwright-core@([^:\s(]+):/gm)].map(x=>x[1]))].sort();if(!m.length)throw new Error('playwright-core not found in pnpm-lock.yaml');console.log(m.join('-'));")
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Restore Playwright Chromium cache (studio-live and auth-secured live mode only)
         id: playwright-cache
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live'
+        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/journey-playwright-browsers
           key: journey-playwright-chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
 
       - name: Install Playwright Chromium (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live' && steps.playwright-cache.outputs.cache-hit != 'true'
+        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live' && steps.playwright-cache.outputs.cache-hit != 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
         run: pnpm --dir e2e/studio exec playwright install chromium
 
       - name: Expose e2e/studio Playwright binary on PATH (studio-live and auth-secured live mode only)
-        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live'
+        if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: echo "$GITHUB_WORKSPACE/e2e/studio/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Run shard and emit timing report
@@ -799,6 +821,9 @@ jobs:
           KB_STUDIO_ADMIN_LOCAL_JOURNEY: '1'
           KB_STUDIO_ADMIN_SECURED_JOURNEY: '1'
           KB_STUDIO_S393_JOURNEY: '1'
+          KB_CANDIDATE_ID: ${{ inputs.candidate_artifact }}
+          KB_SOURCE_RUN_ID: ${{ inputs.candidate_run_id || github.run_id }}
+          KB_SOURCE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
@@ -833,6 +858,9 @@ jobs:
               --timing-out "$phase_timing"
               --json
             )
+            if [[ "$SHARD" == "auth-secured" ]]; then
+              run_args+=(--mode secured)
+            fi
             if [[ -n "${SPEC_PATH:-}" ]]; then
               run_args+=(--spec "$SPEC_PATH")
               if [[ -n "${SCENARIO_FILTER:-}" ]]; then
@@ -992,7 +1020,7 @@ jobs:
           "$BIN_DIR/kb-journey" snapshot inspect --dir "$SNAP_WORK/root" --json
           t1=$(now_ms)
 
-          mapfile -t suites < <("$BIN_DIR/kb-journey" list-suites --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
+          mapfile -t suites < <("$BIN_DIR/kb-journey" list-suites --exclude-harness --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
           if [[ "${#suites[@]}" -eq 0 ]]; then
             echo "::error::kb-journey list-suites returned 0 suites." >&2
             exit 1
@@ -1178,7 +1206,7 @@ jobs:
             if [[ -n "$suite_name" ]]; then
               suites+=("$suite_name")
             fi
-          done < <("$BIN_DIR/kb-journey" list-suites --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
+          done < <("$BIN_DIR/kb-journey" list-suites --exclude-harness --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
           if [[ "${#suites[@]}" -eq 0 ]]; then
             echo "::error::kb-journey list-suites returned 0 suites." >&2
             exit 1

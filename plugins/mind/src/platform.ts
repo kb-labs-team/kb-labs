@@ -7,6 +7,7 @@
  */
 
 import {
+  AdapterUnavailableError,
   useVectorStore,
   useEmbeddings,
   useStorage,
@@ -40,17 +41,23 @@ export function buildServices(): MindServices {
   if (!cache) {
     missing.push('cache');
   }
-  if (!llm) {
-    missing.push('llm');
-  }
   if (missing.length > 0) {
-    throw new Error(
+    throw new AdapterUnavailableError(
+      missing[0]!,
+      'not-configured',
       `mind: required platform adapters not configured: ${missing.join(', ')}. ` +
         `Configure them in .kb/kb.config.json under "adapters".`,
     );
   }
 
-  return { vectorStore: vectorStore!, embeddings: embeddings!, storage: storage!, cache: cache!, llm: llm!, logger };
+  return {
+    vectorStore: vectorStore!,
+    embeddings: embeddings!,
+    storage: storage!,
+    cache: cache!,
+    ...(llm ? { llm } : {}),
+    logger,
+  };
 }
 
 /** Resolve the plugin config from the `mind` config section. */

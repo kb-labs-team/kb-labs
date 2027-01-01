@@ -11,8 +11,10 @@ import type { PlatformServices } from '@kb-labs/sdk';
 
 export type MindServices = Pick<
   PlatformServices,
-  'vectorStore' | 'embeddings' | 'llm' | 'cache' | 'storage' | 'logger'
->;
+  'vectorStore' | 'embeddings' | 'cache' | 'storage' | 'logger'
+> & {
+  llm?: PlatformServices['llm'];
+};
 
 // Re-export the platform adapter interfaces so the rest of core imports them
 // from one place — still sourced from @kb-labs/sdk, never platform internals.
