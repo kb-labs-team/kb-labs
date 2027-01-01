@@ -6,6 +6,7 @@ export default defineConfig({
   tsconfig: 'tsconfig.build.json',
   entry: [
     'src/index.ts',
+    'src/preview.ts',
     'src/commands/scaffold.ts',
     'src/commands/doctor.ts',
   ],

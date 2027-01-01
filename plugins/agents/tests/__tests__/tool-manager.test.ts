@@ -246,6 +246,7 @@ describe('ToolManager', () => {
   });
 
   describe('permissions', () => {
+    // case: S-473.9
     it('blocks denied commands', async () => {
       const mgr = new ToolManager();
       mgr.register(makePack({
@@ -259,6 +260,7 @@ describe('ToolManager', () => {
 
       const result = await mgr.execute('shell_exec', { command: 'rm -rf /' });
       expect(result.success).toBe(false);
+      expect(result.metadata?.policyDenied).toBe(true);
       expect(result.errorDetails?.code).toBe('PERMISSION_DENIED');
     });
 
@@ -368,4 +370,20 @@ describe('ToolManager', () => {
       expect(dispose).toHaveBeenCalledOnce();
     });
   });
+});
+
+// case: S-473.41
+it('checks the pack network grant again after confirmation and before execution', async () => {
+  const permissions = { networkAllowed: true };
+  const execute = vi.fn(async () => ({ success: true, output: 'counted' }));
+  const manager = new ToolManager({ authorize: async () => {
+    permissions.networkAllowed = false;
+    return { allowed: true, reason: 'Confirmed' };
+  } });
+  manager.register(makePack({ id: 'example', namespace: 'example', permissions,
+    tools: [{ ...makeTool('synchronize'), requiresNetwork: true, execute }] }));
+  expect(await manager.execute('synchronize', {})).toMatchObject({
+    success: false, errorDetails: { code: 'NETWORK_DENIED' }, metadata: { policyDenied: true },
+  });
+  expect(execute).not.toHaveBeenCalled();
 });

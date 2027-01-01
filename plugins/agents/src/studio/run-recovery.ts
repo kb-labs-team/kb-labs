@@ -8,6 +8,7 @@ export interface RunRecovery {
   runId: string | null;
   status: RunStatus;
   terminalRunId?: string;
+  interruptedRunId?: string;
   stopOutcome?: StopOutcome;
 }
 
@@ -16,7 +17,7 @@ type RunEvent =
   | { type: 'starting'; sessionId: string | null }
   | { type: 'started'; sessionId: string; runId: string }
   | { type: 'start-failed'; sessionId: string | null }
-  | { type: 'snapshot'; sessionId: string; activeRunId?: string; recoveryStatus?: 'interrupted'; runStatus?: 'running' | 'stopping' }
+  | { type: 'snapshot'; sessionId: string; activeRunId?: string; recoveryStatus?: 'interrupted'; interruptedRunId?: string; runStatus?: 'running' | 'stopping' }
   | { type: 'finished'; sessionId: string; runId: string; success: boolean; stopped?: boolean }
   | { type: 'stop-result'; sessionId: string; runId: string; outcome: StopOutcome };
 
@@ -38,7 +39,10 @@ export function reduceRunRecovery(state: RunRecovery, event: RunEvent): RunRecov
       return { sessionId: state.sessionId, runId: null, status: 'failed' };
     case 'snapshot':
       if (event.recoveryStatus === 'interrupted') {
-        return { sessionId: state.sessionId, runId: null, status: 'interrupted' };
+        // Older hosts omit the marker. Only reuse a run already known in this session.
+        const interruptedRunId = event.interruptedRunId ?? state.runId ?? state.interruptedRunId;
+        if (interruptedRunId && interruptedRunId === state.terminalRunId) { return state; }
+        return { sessionId: state.sessionId, runId: null, status: 'interrupted', interruptedRunId };
       }
       if (event.activeRunId && event.activeRunId === state.terminalRunId) { return state; }
       if (!event.activeRunId && state.terminalRunId) { return state; }
@@ -46,7 +50,7 @@ export function reduceRunRecovery(state: RunRecovery, event: RunEvent): RunRecov
         ? { sessionId: state.sessionId, runId: event.activeRunId, status: event.runStatus ?? 'running' }
         : initialRunRecovery(state.sessionId);
     case 'finished':
-      if (state.runId !== event.runId && !(state.status === 'running' && !state.runId)) { return state; }
+      if (state.runId !== event.runId && state.interruptedRunId !== event.runId && !(state.status === 'running' && !state.runId)) { return state; }
       return { sessionId: state.sessionId, runId: null, status: event.stopped ? 'stopped' : event.success ? 'completed' : 'failed', terminalRunId: event.runId };
     case 'stop-result':
       if (state.runId !== event.runId) { return state; }

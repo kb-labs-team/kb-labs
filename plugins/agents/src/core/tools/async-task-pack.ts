@@ -29,21 +29,33 @@ export function createAsyncTaskToolPack(taskMw: TaskMiddleware): ToolPack {
             properties: {
               description: { type: 'string', description: 'Short description of the task (for tracking).' },
               task: { type: 'string', description: 'Detailed task description for the sub-agent.' },
-              preset: { type: 'string', enum: ['research', 'execute', 'review'], description: 'Sub-agent preset (default: "research").' },
+              preset: { type: 'string', enum: ['research', 'execute', 'review'], description: 'Select research for read-only work, execute for changes, or review for verification.' },
+              requiredArtifacts: {
+                type: 'array', items: { type: 'string' },
+                description: 'For implementation, list file paths that must be created or modified.',
+              },
               tier: { type: 'string', enum: ['small', 'medium', 'large'], description: 'Requested model tier within the run limit.' },
               reasoningEffort: { type: 'string', enum: ['low', 'medium', 'high'], description: 'Requested reasoning effort, when supported.' },
               budgetPercent: { type: 'number', description: 'Percent of remaining budget to allocate (1-100, default: 50).' },
             },
-            required: ['description', 'task'],
+            required: ['description', 'task', 'preset'],
           },
         },
       },
       readOnly: false,
       capability: 'delegation',
+      requiresNetwork: false,
       execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
         const description = input.description as string;
         const task = input.task as string;
-        const presetId = (input.preset as SubAgentPreset) ?? 'research';
+        const presetId = input.preset as SubAgentPreset | undefined;
+        if (presetId !== 'research' && presetId !== 'execute' && presetId !== 'review') {
+          return { success: false, error: 'Select a valid preset: research, execute, or review.' };
+        }
+        const artifacts = input.requiredArtifacts;
+        if (artifacts !== undefined && (!Array.isArray(artifacts) || artifacts.some(file => typeof file !== 'string' || !file.trim()))) {
+          return { success: false, error: 'Required artifacts must be nonempty file paths.' };
+        }
         const budgetPercent = (input.budgetPercent as number | undefined) ?? 50;
         const budgetFraction = Math.min(1, Math.max(0, budgetPercent / 100));
         const tier = input.tier;
@@ -59,6 +71,7 @@ export function createAsyncTaskToolPack(taskMw: TaskMiddleware): ToolPack {
           const asyncTask = await taskMw.submit(description, {
             task,
             preset: presetId,
+            requiredArtifacts: artifacts as string[] | undefined,
             maxIterations: PRESET_MAX_ITERS[presetId] ?? 15,
             budgetFraction,
             tier,
@@ -92,6 +105,7 @@ export function createAsyncTaskToolPack(taskMw: TaskMiddleware): ToolPack {
       },
       readOnly: true,
       capability: 'delegation',
+      requiresNetwork: false,
       execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
         const taskId = input.taskId as string | undefined;
         const result = taskMw.getStatus(taskId);
@@ -131,6 +145,7 @@ export function createAsyncTaskToolPack(taskMw: TaskMiddleware): ToolPack {
       },
       readOnly: true,
       capability: 'delegation',
+      requiresNetwork: false,
       execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
         const taskId = input.taskId as string;
         try {

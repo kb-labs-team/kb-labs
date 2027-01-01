@@ -132,3 +132,20 @@ describe('remote project-isolated sessionScope', () => {
     }
   });
 });
+
+// case: S-364.25
+it('publishes ordered session frames without leaving a websocket callback in the worker', async () => {
+  const { publishSession } = await import('../../src/rest/session-transport.js');
+  const publishWebSocketFrames = vi.fn(async () => {});
+  const bus = new InMemoryEventBus();
+  const ctx = {
+    cwd: '/project-a', tenantId: 'tenant-a', projectId: 'project-a', publishWebSocketFrames,
+    platform: { eventBus: bus, logger: { error: vi.fn() } },
+  } as unknown as PluginContextV3;
+  await publishSession(ctx, 'chat', { kind: 'deltas', deltas: [
+    { kind: 'turn:status', seq: 5, turnId: 'a', status: 'completed', completedAt: '2026-12-15T00:00:00Z' },
+  ] });
+  expect(publishWebSocketFrames).toHaveBeenCalledWith('/session/:sessionId', 'chat', [
+    expect.objectContaining({ type: 'turn:delta', payload: expect.objectContaining({ sessionId: 'chat' }) }),
+  ]);
+});

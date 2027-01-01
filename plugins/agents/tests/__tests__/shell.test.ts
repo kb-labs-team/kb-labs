@@ -1,14 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { execSync } from 'node:child_process';
 import { createShellExecTool } from '../../src/tools/tools/execution/shell.js';
 import type { ToolContext } from '../../src/tools/types.js';
 import type { ToolResult } from '@kb-labs/agents/contracts';
 
-vi.mock('node:child_process', () => ({
-  execSync: vi.fn(),
-}));
-
-const mockExecSync = vi.mocked(execSync);
+const mockShell = vi.hoisted(() => vi.fn());
+vi.mock('execa', () => ({ execa: mockShell }));
 
 function ctx(workingDir = '/test/project'): ToolContext {
   return { workingDir };
@@ -20,7 +16,7 @@ beforeEach(() => {
 
 describe('shell_exec', () => {
   it('returns success with output', async () => {
-    mockExecSync.mockReturnValue('hello world\n');
+    mockShell.mockResolvedValue({ stdout: 'hello world\n' });
     const tool = createShellExecTool(ctx());
 
     const result = await tool.executor({ command: 'echo hello world' }) as ToolResult;
@@ -30,7 +26,7 @@ describe('shell_exec', () => {
   });
 
   it('includes cwd in output', async () => {
-    mockExecSync.mockReturnValue('');
+    mockShell.mockResolvedValue({ stdout: '' });
     const tool = createShellExecTool(ctx('/my/project'));
 
     const result = await tool.executor({ command: 'pwd' }) as ToolResult;
@@ -39,24 +35,22 @@ describe('shell_exec', () => {
   });
 
   it('uses working directory as cwd by default', async () => {
-    mockExecSync.mockReturnValue('');
+    mockShell.mockResolvedValue({ stdout: '' });
     const tool = createShellExecTool(ctx('/root'));
 
     await tool.executor({ command: 'ls' });
 
-    // execSync options — the second argument is ExecSyncOptionsWithStringEncoding,
-    // but our mock doesn't enforce it, so we cast to access cwd
-    const opts = mockExecSync.mock.calls[0]![1] as { cwd?: string };
+    const opts = mockShell.mock.calls[0]![1] as { cwd?: string };
     expect(opts.cwd).toBe('/root');
   });
 
   it('resolves relative cwd from workingDir', async () => {
-    mockExecSync.mockReturnValue('');
+    mockShell.mockResolvedValue({ stdout: '' });
     const tool = createShellExecTool(ctx('/root'));
 
     await tool.executor({ command: 'ls', cwd: 'sub/dir' });
 
-    const opts = mockExecSync.mock.calls[0]![1] as { cwd?: string };
+    const opts = mockShell.mock.calls[0]![1] as { cwd?: string };
     expect(opts.cwd).toBe('/root/sub/dir');
   });
 
@@ -70,7 +64,7 @@ describe('shell_exec', () => {
   });
 
   it('returns placeholder text when command produces no output', async () => {
-    mockExecSync.mockReturnValue('');
+    mockShell.mockResolvedValue({ stdout: '' });
     const tool = createShellExecTool(ctx());
 
     const result = await tool.executor({ command: 'touch /tmp/x' }) as ToolResult;
@@ -81,7 +75,7 @@ describe('shell_exec', () => {
 
   it('returns SHELL_TIMEOUT on timeout', async () => {
     const err = Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' });
-    mockExecSync.mockImplementation(() => { throw err; });
+    mockShell.mockImplementation(() => { throw err; });
     const tool = createShellExecTool(ctx());
 
     const result = await tool.executor({ command: 'sleep 100' }) as ToolResult;
@@ -93,11 +87,11 @@ describe('shell_exec', () => {
 
   it('returns COMMAND_NOT_FOUND on exit code 127', async () => {
     const err = Object.assign(new Error(''), {
-      status: 127,
+      exitCode: 127,
       stderr: Buffer.from('command not found: nonexistent'),
       stdout: Buffer.from(''),
     });
-    mockExecSync.mockImplementation(() => { throw err; });
+    mockShell.mockImplementation(() => { throw err; });
     const tool = createShellExecTool(ctx());
 
     const result = await tool.executor({ command: 'nonexistent' }) as ToolResult;
@@ -109,11 +103,11 @@ describe('shell_exec', () => {
 
   it('returns PERMISSION_DENIED on exit code 126', async () => {
     const err = Object.assign(new Error(''), {
-      status: 126,
+      exitCode: 126,
       stderr: Buffer.from('permission denied'),
       stdout: Buffer.from(''),
     });
-    mockExecSync.mockImplementation(() => { throw err; });
+    mockShell.mockImplementation(() => { throw err; });
     const tool = createShellExecTool(ctx());
 
     const result = await tool.executor({ command: './script.sh' }) as ToolResult;
@@ -125,11 +119,11 @@ describe('shell_exec', () => {
 
   it('returns NON_ZERO_EXIT for generic failures', async () => {
     const err = Object.assign(new Error(''), {
-      status: 1,
+      exitCode: 1,
       stderr: Buffer.from('some error'),
       stdout: Buffer.from(''),
     });
-    mockExecSync.mockImplementation(() => { throw err; });
+    mockShell.mockImplementation(() => { throw err; });
     const tool = createShellExecTool(ctx());
 
     const result = await tool.executor({ command: 'false' }) as ToolResult;

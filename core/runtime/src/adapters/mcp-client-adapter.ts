@@ -97,10 +97,10 @@ export interface PlatformMcpClientOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly proposeHandler?: (input: McpChangeProposalInput) => Promise<McpProposalReceipt>;
   /**
-   * Host-side RPC delegate used whenever a server uses `auth.type === 'oauth'`
-   * so raw OAuth tokens never enter `project-runtime` (ADR-0069 / S-437).
+   * Host-side RPC delegate for the trusted project endpoint and OAuth servers
+   * so raw credentials never enter `project-runtime` (ADR-0069 / S-437).
    */
-  readonly oauthRpcHandler?: (input: {
+  readonly hostRpcHandler?: (input: {
     serverId: string;
     method: "tools/list" | "tools/call";
     params: Record<string, unknown>;
@@ -715,6 +715,14 @@ export class PlatformMcpClient implements IMcpClient {
     }
   }
 
+  private isProjectBuiltin(server: EffectiveMcpServerConfig): boolean {
+    return !this.options.securedMode && server.source === "project" && server.id === "kb-labs"
+      && server.transport === "http" && Boolean(this.options.trustedBuiltinUrl)
+      && server.url === this.options.trustedBuiltinUrl && !server.command && !server.args
+      && !server.envRefs && !Object.keys(server.headerRefs ?? {}).length
+      && (!server.auth || server.auth.type === "none");
+  }
+
   private async withSession<T>(
     server: EffectiveMcpServerConfig,
     fn: (rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>) => Promise<T>,
@@ -727,16 +735,16 @@ export class PlatformMcpClient implements IMcpClient {
         options?.toolName ?? this.pickDiscoveryToolName(server),
       );
     }
-    if (server.auth?.type === "oauth") {
-      if (!this.options.oauthRpcHandler) {
+    if (server.auth?.type === "oauth" || this.isProjectBuiltin(server)) {
+      if (!this.options.hostRpcHandler) {
         throw new Error(
-          `MCP server "${server.id}" requires Host-side OAuth execution, which is unavailable in this context.`,
+          `MCP server "${server.id}" requires Host-side ${server.auth?.type === "oauth" ? "OAuth" : "built-in"} execution, which is unavailable in this context.`,
         );
       }
-      const handler = this.options.oauthRpcHandler;
+      const handler = this.options.hostRpcHandler;
       return fn((method, params) => {
         if (method !== "tools/list" && method !== "tools/call") {
-          throw new Error(`Unsupported Host-side OAuth MCP method "${method}".`);
+          throw new Error(`Unsupported Host-side MCP method "${method}".`);
         }
         return handler({
           serverId: server.id,
@@ -751,7 +759,6 @@ export class PlatformMcpClient implements IMcpClient {
     });
     const policyOpts = {
       securedMode: this.options.securedMode,
-      trustedBuiltinUrl: this.options.trustedBuiltinUrl,
       ...(mcpPolicy.allowedRemoteDomains.length > 0
         ? { allowedDomains: mcpPolicy.allowedRemoteDomains }
         : {}),
@@ -797,6 +804,9 @@ export class PlatformMcpClient implements IMcpClient {
     const queryTerms = input.query?.trim().toLowerCase().split(/\s+/).filter(Boolean) ?? [];
 
     for (const server of servers) {
+      if (input.requireBuiltin && !this.isProjectBuiltin(server)) {
+        throw new Error("Expected the approved built-in project MCP endpoint.");
+      }
       if (server.allowedTools.length === 0) {
         continue;
       }
@@ -836,6 +846,8 @@ export class PlatformMcpClient implements IMcpClient {
                   name: entry.name,
                   ...(typeof entry.description === "string" ? { description: entry.description } : {}),
                   inputSchema: isRecord(entry.inputSchema) ? entry.inputSchema : {},
+                  ...(this.isProjectBuiltin(server) && isRecord(entry.annotations) && entry.annotations.readOnlyHint === true
+                    ? { readOnlyHint: true } : {}),
                 });
               }
             }
@@ -890,6 +902,9 @@ export class PlatformMcpClient implements IMcpClient {
       throw new Error(`MCP tool "${input.serverId}.${input.toolName}" is not enabled or allowed.`);
     }
 
+    if (input.requireBuiltin && !this.isProjectBuiltin(server)) {
+      throw new Error("Expected the approved built-in project MCP endpoint.");
+    }
     await this.assertNodeRoutedAuthorized(server, input.toolName);
 
     this.options.onAudit?.({
@@ -910,10 +925,34 @@ export class PlatformMcpClient implements IMcpClient {
     );
     const content = isRecord(result) && Array.isArray(result.content) ? result.content : [];
     const isError = isRecord(result) && result.isError === true ? true : undefined;
+    const bounded = (value: unknown): unknown => {
+      if (value === undefined) { return undefined; }
+      try {
+        const serialized = JSON.stringify(value);
+        if (!serialized || serialized.length > 65_536) { return undefined; }
+        const parsed: unknown = JSON.parse(serialized);
+        const withinDepth = (node: unknown, depth: number): boolean => {
+          if (depth > 8) { return false; }
+          if (Array.isArray(node)) { return node.every((item) => withinDepth(item, depth + 1)); }
+          if (node && typeof node === 'object') {
+            return Object.values(node as Record<string, unknown>).every((item) => withinDepth(item, depth + 1));
+          }
+          return true;
+        };
+        return withinDepth(parsed, 0) ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const structuredContent = isRecord(result) ? bounded(result.structuredContent) : undefined;
+    const rawMeta = isRecord(result) ? bounded(result._meta) : undefined;
+    const meta = isRecord(rawMeta) ? rawMeta : undefined;
     return {
       serverId: server.id,
       toolName: input.toolName,
       content,
+      ...(structuredContent !== undefined ? { structuredContent } : {}),
+      ...(meta ? { meta } : {}),
       ...(isError ? { isError } : {}),
     };
   }

@@ -61,7 +61,8 @@ function makeCtx(runCtx: RunContext, llmResponses: LLMCallResult[]): LoopContext
       callIndex++;
       return r ?? makeLLMResponse();
     }),
-    executeTools: vi.fn(async (): Promise<ToolOutput[]> => []),
+    executeTools: vi.fn(async (calls: ToolCallInput[]): Promise<ToolOutput[]> =>
+      calls.map(({ id }) => ({ toolCallId: id, output: '', success: true }))),
     evaluateRun: vi.fn(async () => null),
   };
 }
@@ -72,7 +73,66 @@ describe('LinearExecutionLoop', () => {
   const loop = new LinearExecutionLoop();
 
 
+  // case: S-370.102
+  it.each(['max_tokens', 'length'])('rejects every call on %s and accepts the fresh retry', async stopReason => {
+    const run = makeRunCtx();
+    const ctx = makeCtx(run, [
+      makeLLMResponse({ stopReason, toolCalls: [
+        { id: 'bad', name: 'fs_write', input: { path: 'example', content: 'partial' } },
+        { id: 'draft', name: 'report', input: { answer: 'Not verified' } },
+      ] }),
+      makeLLMResponse({ toolCalls: [{ id: 'ok', name: 'report', input: { answer: 'Fresh answer' } }] }),
+    ]);
+    const result = await loop.run(ctx);
+    expect(asComplete(result).result).toMatchObject({ success: true, answer: 'Fresh answer' });
+    expect(ctx.executeTools).toHaveBeenCalledTimes(1);
+    expect(ctx.executeTools).toHaveBeenCalledWith([expect.objectContaining({ id: 'ok' })]);
+    for (const id of ['bad', 'draft']) {
+      expect(ctx.appendMessage).toHaveBeenCalledWith(expect.objectContaining({
+        role: 'tool', toolCallId: id, metadata: { isError: true }, content: expect.stringContaining('not executed'),
+      }));
+    }
+  });
+
+  // case: S-370.102
+  it.each([1, 4])('keeps truncated text incomplete with %i iterations available', async maxIterations => {
+    const cutoff = makeLLMResponse({ stopReason: 'max_tokens', content: 'partial' });
+    const ctx = makeCtx(makeRunCtx({ maxIterations }), [cutoff, cutoff]);
+    const result = await loop.run(ctx);
+    expect(asComplete(result).result).toMatchObject({ success: false, reasonCode: 'report_incomplete' });
+    expect(ctx.callLLM).toHaveBeenCalledTimes(Math.min(2, maxIterations));
+    expect(ctx.executeTools).not.toHaveBeenCalled();
+  });
+
+  // case: S-370.102
+  it('only dispatches a complete replacement for a cut-off edit', async () => {
+    const partial = { id: 'partial', name: 'fs_write', input: { path: 'x', content: 'a' } };
+    const replacement = { ...partial, id: 'fresh', input: { path: 'x', content: 'abc' } };
+    const ctx = makeCtx(makeRunCtx(), [
+      makeLLMResponse({ stopReason: 'max_tokens', toolCalls: [partial] }),
+      makeLLMResponse({ stopReason: 'tool_use', toolCalls: [replacement] }),
+      makeLLMResponse({ content: 'Finished' }),
+    ]);
+    await loop.run(ctx);
+    expect(ctx.executeTools).toHaveBeenCalledTimes(1);
+    expect(ctx.executeTools).toHaveBeenCalledWith([expect.objectContaining({ id: 'fresh' })]);
+  });
+
   describe('report tool', () => {
+    // case: S-471.5
+    it.each(['blocked', 'failed', 'missing', 'exception'])('never turns %s into success', async outcome => {
+      const ctx = makeCtx(makeRunCtx(), [makeLLMResponse({
+        toolCalls: [{ id: 'report-1', name: 'report', input: { answer: 'Missing permission', outcome } }],
+      })]);
+      vi.mocked(ctx.executeTools).mockImplementationOnce(async () => {
+        if (outcome === 'exception') { throw new Error('validator offline'); }
+        return outcome === 'missing' ? [] : [{ toolCallId: 'report-1', success: true, output: '', metadata: { outcome } }];
+      });
+      const { result } = asComplete(await loop.run(ctx));
+      expect(result.success).toBe(false);
+      expect(result.answer).toContain(['blocked', 'failed'].includes(outcome) ? 'Missing permission' : 'Report validation failed');
+    });
+
     it('stops on report tool call', async () => {
       const run = makeRunCtx();
       const ctx = makeCtx(run, [
@@ -89,21 +149,53 @@ describe('LinearExecutionLoop', () => {
       expect(asComplete(result).result.success).toBe(true);
     });
 
-    it('report wins over other tool calls in same response', async () => {
-      const run = makeRunCtx();
-      const ctx = makeCtx(run, [
-        makeLLMResponse({
-          content: 'fallback',
-          toolCalls: [
-            { id: 'tc-1', name: 'fs_read', input: { path: '/tmp/a' } },
-            { id: 'tc-2', name: 'report', input: { answer: 'Done' } },
-          ],
-        }),
+    // case: S-473.2
+    it.each([1, 2])('rejects mixed completion without losing an action (limit %i)', async maxIterations => {
+      const ctx = makeCtx(makeRunCtx({ maxIterations }), [
+        makeLLMResponse({ toolCalls: [
+          { id: 'write', name: 'fs_write', input: { path: 'file', content: 'unsafe' } },
+          { id: 'draft', name: 'report', input: { answer: 'Done' } },
+        ] }),
+        makeLLMResponse({ toolCalls: [{ id: 'fresh', name: 'report', input: { answer: 'No action taken' } }] }),
       ]);
+      const result = asComplete(await loop.run(ctx)).result;
+      for (const id of ['write', 'draft']) {
+        expect(ctx.appendMessage).toHaveBeenCalledWith(expect.objectContaining({
+          role: 'tool', toolCallId: id, metadata: { isError: true }, content: expect.stringContaining('report'),
+        }));
+      }
+      expect(ctx.executeTools).toHaveBeenCalledTimes(maxIterations - 1);
+      expect(ctx.afterIteration).toHaveBeenCalledTimes(maxIterations);
+      expect(result).toMatchObject(maxIterations === 1
+        ? { success: false, reasonCode: 'max_iterations' }
+        : { success: true, answer: 'No action taken' });
+    });
 
-      const result = await loop.run(ctx);
-      expect(asComplete(result).result.reasonCode).toBe('report_complete');
-      expect(asComplete(result).result.answer).toBe('Done');
+    // case: S-473.6
+    it.each(['missing', 'throws', 'rejected', 'blocker', 'blank', 'empty-text'])('fails closed on %s', async mode => {
+      const ctx = makeCtx(makeRunCtx({ maxIterations: 1 }), [
+        mode === 'empty-text' ? makeLLMResponse({content: ' '}) : makeLLMResponse({toolCalls: [{
+          id: 'answer', name: 'report', input: { answer: mode === 'blank' ? ' ' : 'done', status: 'complete',
+            ...(mode === 'blocker' ? { blocker: 'missing access' } : {}) },
+        }]}),
+      ]);
+      if (mode === 'missing') { vi.mocked(ctx.executeTools).mockResolvedValueOnce([]); }
+      if (mode === 'throws') { vi.mocked(ctx.executeTools).mockRejectedValueOnce(new Error('unavailable')); }
+      if (mode === 'rejected') { vi.mocked(ctx.executeTools).mockResolvedValueOnce([{toolCallId: 'answer', success: false, output: 'blocked'}]); }
+      const result = asComplete(await loop.run(ctx)).result;
+      expect(result.success).toBe(false);
+      if (mode === 'rejected') { expect(result.reasonCode).toBe('max_iterations'); }
+      expect(result.answer).not.toContain('maxIterations = 0');
+    });
+
+    // case: S-473.3
+    it.each(['error', 'aborted', 'cancelled', 'incomplete'])('does not execute an interrupted %s response', async stopReason => {
+      const ctx = makeCtx(makeRunCtx({ maxIterations: 1 }), [makeLLMResponse({
+        stopReason, toolCalls: [{ id: 'bad', name: 'fs_write', input: { path: 'file', content: 'cutoff' } }],
+      })]);
+      const result = asComplete(await loop.run(ctx)).result;
+      expect(ctx.executeTools).not.toHaveBeenCalled();
+      expect(result.success).toBe(false);
     });
   });
 

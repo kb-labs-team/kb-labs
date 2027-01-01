@@ -1,4 +1,4 @@
-import { access, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { access, mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -18,13 +18,26 @@ if (!platformRoot || !projectRoot || !projectId || !workflowProxyUrl || !publicG
 const runtimeEntry = await installedProjectRuntimeEntry(platformRoot)
 const runtimeDir = dirname(dirname(await realpath(runtimeEntry)))
 const req = createRequire(runtimeEntry)
+const resolvers = [req]
 const extraRoots = []
-try {
-  const mcpAppPkg = req.resolve('@kb-labs/mcp-app/package.json')
-  const mcpAppDir = dirname(await realpath(mcpAppPkg))
-  extraRoots.push(join(mcpAppDir, 'node_modules'), dirname(dirname(mcpAppDir)))
-} catch {}
+for (const anchor of ['@kb-labs/core-runtime', '@kb-labs/mcp-app']) {
+  try {
+    const anchorPkg = req.resolve(`${anchor}/package.json`)
+    resolvers.push(createRequire(anchorPkg))
+    const anchorDir = dirname(await realpath(anchorPkg))
+    extraRoots.push(join(anchorDir, 'node_modules'), dirname(dirname(anchorDir)))
+  } catch {}
+}
 const dependency = async (name, entry = 'index.js') => {
+  const pkgId = `@kb-labs/${name}/package.json`
+  for (const resolver of resolvers) {
+    try {
+      const pkgPath = await realpath(resolver.resolve(pkgId))
+      const file = join(dirname(pkgPath), 'dist', entry)
+      await access(file)
+      return import(pathToFileURL(file).href)
+    } catch {}
+  }
   const roots = [
     join(runtimeDir, 'node_modules'),
     dirname(dirname(runtimeDir)),
@@ -35,6 +48,22 @@ const dependency = async (name, entry = 'index.js') => {
     const file = join(root, '@kb-labs', name, 'dist', entry)
     try { await access(file) } catch { continue }
     return import(pathToFileURL(file).href)
+  }
+  const pnpmDirs = [
+    join(platformRoot, 'node_modules', '.pnpm'),
+    join(platformRoot, 'current', 'node_modules', '.pnpm'),
+    dirname(dirname(dirname(runtimeDir))),
+  ]
+  const pnpmPrefix = `@kb-labs+${name}@`
+  for (const pnpmDir of pnpmDirs) {
+    let entries
+    try { entries = await readdir(pnpmDir) } catch { continue }
+    for (const entryName of entries) {
+      if (!entryName.startsWith(pnpmPrefix)) continue
+      const file = join(pnpmDir, entryName, 'node_modules', '@kb-labs', name, 'dist', entry)
+      try { await access(file) } catch { continue }
+      return import(pathToFileURL(file).href)
+    }
   }
   throw new Error(`Installed project runtime dependency not found: ${name}/${entry}`)
 }
@@ -83,7 +112,7 @@ const platform = {
 }
 
 const tempCatalogDir = await mkdtemp(join(tmpdir(), 'kb-journey-mcp-502-'))
-const catalog = await openCatalog({ platformRoot, projectRoot: tempCatalogDir })
+const catalog = await openCatalog({ platformRoot, projectRoot: tempCatalogDir }, {})
 let boundPort = 0
 let stop = async () => {}
 

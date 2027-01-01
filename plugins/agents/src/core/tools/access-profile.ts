@@ -273,6 +273,26 @@ export class ThreadAccessProfileStore {
     return saved;
   }
 
+  async delete(tenantId: string, projectId: string, sessionId: string): Promise<void> {
+    const key = recordKey(tenantId, projectId, sessionId);
+    if (this.docs) {
+      await this.ensureDb();
+      const existing = await this.docs.find<ThreadAccessProfileDoc>(
+        COLLECTION,
+        { sessionKey: { $eq: key } },
+        { limit: 10 },
+      );
+      for (const doc of existing) {
+        await this.docs.deleteById(COLLECTION, doc.id);
+      }
+    }
+    const store = await this.readFile();
+    if (key in store.records) {
+      delete store.records[key];
+      await this.writeFile(store);
+    }
+  }
+
   private async readFile(): Promise<FileStoreShape> {
     try {
       const raw = await fs.readFile(this.stateFilePath, 'utf8');

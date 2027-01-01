@@ -6,14 +6,17 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { BaseDocument, IDocumentDatabase, PluginContextV3 } from '@kb-labs/sdk';
+import { DEFAULT_PROJECT_KEY, projectStorageKey } from '../project-storage-key.js';
+import { sessionDirectory } from './session-directory.js';
 import type { AgentSession, AgentSessionInfo, AgentMode, AgentEvent, Turn, TurnDelta, FileChangeSummary } from '../../contracts/index.js';
+import { runMetric } from '../../tracing/run-metrics.js';
 import { SessionArtifactStore } from '../../store/index.js';
 import { TurnAssembler } from './turn-assembler.js';
 import { diffTurn } from './turn-diff.js';
 
 export const AGENT_SESSIONS_COLLECTION = 'agent_sessions';
 export const AGENT_TURNS_COLLECTION = 'agent_turns';
-export const DEFAULT_PROJECT_KEY = '_default';
+export { DEFAULT_PROJECT_KEY };
 
 export interface SessionManagerOptions {
   documentDatabase?: IDocumentDatabase;
@@ -207,6 +210,7 @@ export class SessionManager {
   private workingDir: string;
   private readonly tenantId?: string;
   private readonly projectId?: string;
+  private readonly projectKey: string;
   private readonly artifactStore: SessionArtifactStore;
   private documentDatabase?: IDocumentDatabase;
 
@@ -243,6 +247,7 @@ export class SessionManager {
     this.workingDir = workingDir;
     this.tenantId = tenantId;
     this.projectId = options?.projectId;
+    this.projectKey = projectStorageKey(workingDir, this.projectId);
     this.artifactStore = new SessionArtifactStore(workingDir);
     this.documentDatabase = options?.documentDatabase;
   }
@@ -258,12 +263,8 @@ export class SessionManager {
     return this.tenantId ?? 'local';
   }
 
-  private get projectKey(): string {
-    return this.projectId ?? DEFAULT_PROJECT_KEY;
-  }
-
   private stateKey(sessionId: string): string {
-    return `${this.tenantKey}:${this.projectKey}:${sessionId}`;
+    return JSON.stringify([this.tenantKey, this.projectKey, sessionId]);
   }
 
   private matchesScope(session: Pick<StoredSession, 'tenantId' | 'projectId'>): boolean {
@@ -529,6 +530,21 @@ export class SessionManager {
   }
 
   /**
+   * Permanently delete a session from both the document database (session + turns)
+   * and local filesystem so deleted sessions cannot resurrect on subsequent reads.
+   */
+  async deleteSession(sessionId: string): Promise<void> {
+    const db = await this.getEnsuredDb();
+    if (db) {
+      const filter = { tenantKey: this.tenantKey, projectId: this.projectKey, sessionId };
+      await db.deleteMany<SessionDocument>(AGENT_SESSIONS_COLLECTION, filter);
+      await db.deleteMany<TurnDocument>(AGENT_TURNS_COLLECTION, filter);
+    }
+    const sessionDir = sessionDirectory(this.workingDir, sessionId);
+    await fs.rm(sessionDir, { recursive: true, force: true });
+  }
+
+  /**
    * Get session with full info
    */
   async getSessionInfo(sessionId: string): Promise<AgentSessionInfo | null> {
@@ -746,7 +762,11 @@ export class SessionManager {
     const sessionSeq = await this.getNextSessionSeq(sessionId);
     const line = JSON.stringify({ ...event, sessionSeq }) + '\n';
     await fs.appendFile(this.getEventsPath(sessionId), line, 'utf-8');
-    await fs.appendFile(this.artifactStore.getArtifactPath(sessionId, 'trace.ndjson'), line, 'utf-8');
+    const metric = runMetric(event);
+    if (metric) {
+      await fs.appendFile(this.artifactStore.getArtifactPath(sessionId, 'trace.ndjson'),
+        JSON.stringify({ ...metric, sessionSeq }) + '\n', 'utf-8');
+    }
 
     // Process event and update turn snapshot
     const result = await this.processEventAndUpdateTurn(sessionId, { ...event, sessionSeq });
@@ -1115,11 +1135,12 @@ export class SessionManager {
   async attachFileChangesToTurn(
     sessionId: string,
     runId: string,
-    fileChanges: FileChangeSummary[]
+    fileChanges: FileChangeSummary[],
+    projectRootChanges = false,
   ): Promise<void> {
     const key = this.stateKey(sessionId);
     const prev = this.writeQueues.get(key) ?? Promise.resolve();
-    const next = prev.then(() => this._attachFileChangesToTurn(sessionId, runId, fileChanges));
+    const next = prev.then(() => this._attachFileChangesToTurn(sessionId, runId, fileChanges, projectRootChanges));
     this.writeQueues.set(key, next.catch(() => {}));
     return next;
   }
@@ -1127,7 +1148,8 @@ export class SessionManager {
   private async _attachFileChangesToTurn(
     sessionId: string,
     runId: string,
-    fileChanges: FileChangeSummary[]
+    fileChanges: FileChangeSummary[],
+    projectRootChanges = false,
   ): Promise<void> {
     const turnsPath = this.getTurnsPath(sessionId);
 
@@ -1148,6 +1170,7 @@ export class SessionManager {
     }
 
     turns[turnIndex]!.metadata.fileChanges = fileChanges;
+    turns[turnIndex]!.metadata.projectRootChanges = projectRootChanges;
     await publishTurns(turnsPath, turns);
     await this.persistTurnToDb(sessionId, turns[turnIndex]!);
   }
@@ -1624,24 +1647,7 @@ export class SessionManager {
    * Get session directory path
    */
   getSessionDir(sessionId: string): string {
-    if (
-      typeof sessionId !== 'string'
-      || sessionId.length === 0
-      || sessionId.length > 200
-      || sessionId === '.'
-      || sessionId === '..'
-      || /[/\\\0]/.test(sessionId)
-      || !/^[a-zA-Z0-9._-]+$/.test(sessionId)
-    ) {
-      throw new Error('Invalid session ID');
-    }
-    const sessionsRoot = path.resolve(this.workingDir, '.kb', 'agents', 'sessions');
-    const resolved = path.resolve(sessionsRoot, sessionId);
-    const rel = path.relative(sessionsRoot, resolved);
-    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) || rel.includes(path.sep)) {
-      throw new Error('Invalid session ID');
-    }
-    return resolved;
+    return sessionDirectory(this.workingDir, sessionId);
   }
 
   /**

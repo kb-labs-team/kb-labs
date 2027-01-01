@@ -128,6 +128,7 @@ export interface AgentStartEvent extends AgentEventBase {
 export interface AgentEndEvent extends AgentEventBase {
   type: 'agent:end';
   data: {
+    changeVerification?: import('./types.js').TaskResult['changeVerification'];
     success: boolean;
     summary: string;
     iterations: number;
@@ -233,7 +234,7 @@ export interface LLMEndEvent extends AgentEventBase {
     model?: string;
     cachedTokens?: number;
     costUsd?: number;
-    tokensUsed: number;
+    tokensUsed?: number;
     /** Prompt tokens for this LLM call (for debugging). */
     promptTokens?: number;
     /** Completion tokens for this LLM call (for debugging). */
@@ -402,6 +403,10 @@ export interface ToolEventMetadata extends McpToolIdentity {
   summary?: string;
   /** UI hint for how to render this event */
   uiHint?: 'code' | 'diff' | 'table' | 'json' | 'markdown' | 'plain';
+  /** Bounded structured UIOutput blocks forwarded from MCP tools (ADR-0075 §4). */
+  ui?: unknown[];
+  /** Validated opt-in Studio surfaces forwarded from MCP tools (ADR-0075 §4, S-495). */
+  surfaces?: import('@kb-labs/sdk/studio').StudioSurfaceDescriptor[];
 }
 
 export interface SubtaskStartEvent extends AgentEventBase {

@@ -33,6 +33,25 @@ describe('agents:quality:report governed analytics fallback', () => {
     vi.restoreAllMocks();
   });
 
+  // case: S-473.43
+  it('keeps unassessed execution out of quality rates and rankings', async () => {
+    const dir = resolveRuntimeStatePath(cwd, ['analytics', 'buffer']);
+    await mkdir(dir, { recursive: true });
+    const ts = new Date().toISOString();
+    const rows = [
+      { success: true }, { success: true, qualityGate: { status: 'fail', score: 0 } },
+      { success: true, qualityGate: { status: 'pass', score: 1 } },
+      { success: true, qualityGate: { status: 'partial', score: null } },
+    ].map((payload, i) => JSON.stringify({ type: 'agent.kpi.run_completed', ts, payload: { sessionId: String(i), ...payload } }));
+    const day = ts.slice(0, 10).replaceAll('-', '');
+    await writeFile(path.join(dir, 'events-' + day + '.jsonl'), rows.join('\n') + '\n');
+    const ctx = { host: 'cli', api: { shell: { exec: vi.fn() } } } as never;
+    const result = await qualityReportCommand.execute(ctx, { days: 1, json: true });
+    expect(result).toMatchObject({ report: { runs: 4, scorecard: {
+      successRate: 1, assessedRuns: 3, qualityPassRate: 1 / 3, avgQualityScore: 0.5,
+    }, worstQualityRuns: [{qualityStatus: 'fail'}, {qualityStatus: 'pass'}] } });
+  });
+
   // case: S-309.2
   it('grants sqlite3 only to the quality report command', () => {
     const qualityPermissions = getHandlerPermissions(manifest as never, 'cli', 'agent quality report show');
@@ -112,6 +131,7 @@ describe('agents:quality:report governed analytics fallback', () => {
     expect(JSON.stringify(result)).toContain('sqlite-fixture-session');
   });
 
+  // case: S-473.43
   // case: S-309.4
   it('reads SQLite events when no JSONL analytics file exists', async () => {
     const analyticsDir = path.dirname(resolveRuntimeStatePath(cwd, ['analytics', 'analytics.sqlite']));
@@ -134,7 +154,14 @@ describe('agents:quality:report governed analytics fallback', () => {
 
     expect(shellExec).toHaveBeenCalledOnce();
     expect(result).toMatchObject({ success: true, report: { runs: 1 } });
+    expect(result).toMatchObject({report: {
+      scorecard: {successRate: 1, assessedRuns: 0, qualityPassRate: null, avgQualityScore: null},
+      topTokenRuns: [{qualityStatus: 'unassessed', qualityScore: null}], worstQualityRuns: [],
+    }});
     expect(JSON.stringify(result)).toContain('sqlite-only-session');
+    const write = vi.fn();
+    await qualityReportCommand.execute({ host: 'cli', api: { shell: { exec: shellExec } }, ui: {write} } as never, { days: 1 });
+    expect(write.mock.calls.flat().join('')).toContain('Quality Pass: n/a | Assessed: 0/1 | Avg score: n/a');
   });
 
   // case: S-309.3

@@ -83,6 +83,9 @@ export interface Turn {
     runId?: string;
     /** Summary of files changed during this turn (populated on run completion) */
     fileChanges?: FileChangeSummary[];
+    /** Only true for successful edits in the registered project checkout. */
+    projectRootChanges?: boolean;
+    changeVerification?: import('./types.js').TaskResult['changeVerification'];
     /**
      * Client-generated id echoed back on user turns, so the frontend can
      * reconcile its optimistic message by id instead of fuzzy text-matching.
@@ -193,6 +196,10 @@ export interface ToolUseStep {
     uiHint?: 'code' | 'diff' | 'table' | 'json' | 'markdown' | 'plain' | 'todo';
     /** Any extra structured data */
     structured?: Record<string, unknown>;
+    /** Bounded structured UIOutput blocks forwarded from MCP tools (ADR-0075 §4). */
+    ui?: unknown[];
+    /** Validated opt-in Studio surfaces forwarded from MCP tools (ADR-0075 §4, S-495). */
+    surfaces?: import('@kb-labs/sdk/studio').StudioSurfaceDescriptor[];
   };
 }
 

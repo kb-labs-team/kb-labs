@@ -158,6 +158,9 @@ export function createPlanWriteTool(context: ToolContext): Tool {
 
       fs.writeFileSync(planPath, finalContent, 'utf-8');
 
+      if (context.planReview) {
+        context.planReview.draft = { markdown: finalContent, passed: false };
+      }
       const lineCount = finalContent.split('\n').length;
       const mode = content ? 'replaced' : 'appended to';
 

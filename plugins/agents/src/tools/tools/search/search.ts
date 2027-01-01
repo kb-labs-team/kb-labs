@@ -48,6 +48,24 @@ const SEARCH_TIMEOUT_MS = SEARCH_CONFIG.timeoutMs;
 const DEFAULT_RESULT_LIMIT = SEARCH_CONFIG.defaultResultLimit;
 const MAX_RESULT_LIMIT = SEARCH_CONFIG.maxResultLimit;
 
+// find applies -path to its entire starting path. Keep ancestors of the
+// workspace out of the expression and use the validated canonical target.
+async function findProjectFiles(workingDir: string, target: string, filters: string[]): Promise<string[]> {
+  const root = validatePath(workingDir, '.').resolved;
+  const relative = path.relative(root, target);
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+    throw new Error('Search directory is outside the project.');
+  }
+  const start = relative ? './' + relative : '.';
+  const result = await execa('find', [start, '-type', 'f', ...filters], {
+    cwd: root,
+    env: sanitizeToolEnv(),
+    reject: true,
+    timeout: SEARCH_TIMEOUT_MS,
+  });
+  return result.stdout.split('\n').filter(Boolean);
+}
+
 /**
  * Check if directory exists and return error message if not.
  * Lists available top-level directories as a hint.
@@ -109,12 +127,12 @@ export function createGlobSearchTool(context: ToolContext): Tool {
             },
             directory: {
               type: 'string',
-              description: 'Directory to search in (default: working directory root). Narrow to a subfolder when you already know the scope.',
+              description: 'Search directory (default: root).',
             },
             exclude: {
               type: 'array',
               items: { type: 'string' },
-              description: 'Extra directories to exclude on top of defaults (node_modules, dist, .git, build, .next, .kb, .pnpm, coverage are always excluded). Rarely needed.',
+              description: 'Additional excluded directories.',
             },
             offset: {
               type: 'number',
@@ -156,25 +174,10 @@ export function createGlobSearchTool(context: ToolContext): Tool {
 
         const windowSize = Math.min(2000, Math.max(500, offset + limit));
 
-        const args = [
-          fullPath,
-          '-type', 'f',
-          '-iname', pattern,
-          ...buildFindExcludes(excludes),
-        ];
-
-        const result = await execa('find', args, {
-          cwd: context.workingDir,
-          env: sanitizeToolEnv(),
-          reject: false,
-          timeout: SEARCH_TIMEOUT_MS,
-        });
-
-        const files = result.stdout
-          .split('\n')
-          .filter(Boolean)
-          .slice(0, windowSize)
-          .map(f => path.relative(context.workingDir, f));
+        const matches = await findProjectFiles(context.workingDir, fullPath, [
+          '-iname', pattern, ...buildFindExcludes(excludes),
+        ]);
+        const files = matches.slice(0, windowSize).map(file => file.replace(/^\.\//, ''));
 
         if (files.length === 0) {
           return {
@@ -248,7 +251,7 @@ export function createGrepSearchTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'grep_search',
-        description: `Search for text/regex in files. Returns file:line matches. IMPORTANT: node_modules/, dist/, build/ excluded by default. Omit directory to search the entire working directory. Add filePattern (e.g. "*.ts") to limit to specific file types. Returns up to ${DEFAULT_RESULT_LIMIT} matches.`,
+        description: `Search text or regex, returning file:line matches. Limit with filePattern and directory. Dependencies and build output are excluded. Returns up to ${DEFAULT_RESULT_LIMIT} matches.`,
         parameters: {
           type: 'object',
           properties: {
@@ -258,16 +261,16 @@ export function createGrepSearchTool(context: ToolContext): Tool {
             },
             directory: {
               type: 'string',
-              description: 'Directory to search in (default: working directory root). Narrow to a subfolder when you already know the scope.',
+              description: 'Search directory (default: root).',
             },
             filePattern: {
               type: 'string',
-              description: 'Filter by file extension (e.g., "*.ts", "*.md"). STRONGLY RECOMMENDED: always set this to avoid scanning binary/generated files.',
+              description: 'File glob, e.g. "*.ts". Set to avoid binary/generated files.',
             },
             exclude: {
               type: 'array',
               items: { type: 'string' },
-              description: 'Extra directories to exclude on top of defaults (node_modules, dist, .git, build, .next, .kb, .pnpm, coverage are always excluded). Rarely needed.',
+              description: 'Additional excluded directories.',
             },
             mode: {
               type: 'string',
@@ -314,8 +317,6 @@ export function createGrepSearchTool(context: ToolContext): Tool {
           return { success: true, output: dirError };
         }
 
-        const windowSize = Math.min(2000, Math.max(500, offset + limit));
-
         const buildArgs = (literal: boolean): string[] => {
           const args: string[] = ['-rIn', literal ? '-F' : '-E'];
           args.push(...buildGrepExcludes(excludes));
@@ -343,7 +344,7 @@ export function createGrepSearchTool(context: ToolContext): Tool {
 
         if (initial.exitCode > 1) {
           // exit code 2 = grep error (e.g. invalid regex)
-          const looksLikeInvalidRegex = /(unbalanced|parentheses|invalid regular expression|regular expression)/i.test(initial.stderr);
+          const looksLikeInvalidRegex = mode !== 'literal' && /unbalanced|parentheses|regular expression|^grep:\s+unmatched\b/im.test(initial.stderr);
           if (looksLikeInvalidRegex && mode === 'auto') {
             // auto mode: fall back to literal
             usedLiteralFallback = true;
@@ -361,9 +362,11 @@ export function createGrepSearchTool(context: ToolContext): Tool {
           } else {
             return toolError({
               code: 'SEARCH_FAILED',
-              message: `Grep search failed: ${initial.stderr}`,
+              message: looksLikeInvalidRegex ? `Invalid regular expression: ${initial.stderr}` : `Grep search failed: ${initial.stderr}`,
               retryable: true,
-              hint: 'Try mode="literal" for special characters, or narrow directory.',
+              hint: looksLikeInvalidRegex
+                ? 'Correct the pattern and retry with mode="regex", or use mode="literal" to search the exact text.'
+                : 'Try mode="literal" for special characters, or narrow directory.',
               details: { directory, pattern, filePattern, mode },
             });
           }
@@ -372,46 +375,69 @@ export function createGrepSearchTool(context: ToolContext): Tool {
           output = initial.stdout;
         }
 
-        const lines = output.split('\n').filter(Boolean).slice(0, windowSize);
+        const lines = output.split('\n').filter(Boolean);
+        const fallbackNotice = usedLiteralFallback
+          ? 'Invalid regular expression. Used literal fallback to search the exact text. Correct the pattern and retry with mode="regex".\n'
+          : '';
 
         if (lines.length === 0) {
+          const location = directory === '.' ? 'project root' : directory;
+          if (usedLiteralFallback) {
+            return {
+              success: true,
+              output: `${fallbackNotice}No literal matches found for "${pattern}" in ${location}.`,
+              metadata: { totalMatches: 0, offset, limit, hasMore: false, nextOffset: null, modeUsed: 'literal' },
+            };
+          }
           return {
             success: true,
-            output: `No matches found for "${pattern}" in ${directory === '.' ? 'project root' : directory}.${filePattern ? '' : ' Try adding filePattern (e.g. "*.ts") to narrow the search.'}`,
+            output: `No matches found for "${pattern}" in ${location}.${filePattern ? '' : ' Try adding filePattern (e.g. "*.ts") to narrow the search.'}`,
           };
         }
 
-        const page = paginate(lines, offset, limit);
-        const excludeNote = `[Excluded: ${DEFAULT_EXCLUDES.join(', ')}${extra && extra.length > 0 ? ` + ${extra.join(', ')}` : ''}]`;
-        const resultText = [
-          `Found ${lines.length} match(es) for "${pattern}" in "${directory}"${filePattern ? ` (${filePattern})` : ''}${usedLiteralFallback ? ' (literal fallback)' : ''} (showing ${page.page.length}, offset=${offset}, limit=${limit})`,
-          excludeNote,
-          '',
-          ...page.page.map(line => {
-            const match = line.match(/^(.+?):(\d+):(.+)$/);
-            if (match) {
-              const [, filePath, lineNum, content] = match;
-              const relPath = path.relative(context.workingDir, filePath!);
-              return `  ${relPath}:${lineNum}\n    ${content!.trim()}`;
-            }
-            return `  ${line}`;
-          }),
-          page.hasMore ? '' : '',
-        ].filter(s => s !== undefined).join('\n');
-
-        const continuationHint = page.hasMore
-          ? `Next page: grep_search(pattern="${pattern}", directory="${directory}", offset=${page.nextOffset}, limit=${limit})`
-          : '';
-
+        const page = lines.slice(offset, offset + limit);
+        const grouped = page.length > 10;
+        const scope = `"${pattern}" in "${directory}"${filePattern ? ` (${filePattern})` : ''}`;
+        const header = [
+          `${fallbackNotice}Found ${lines.length} match(es) for ${scope.slice(0, 400)}`,
+          `[Excluded: ${excludes.join(', ').slice(0, 400)}]`,
+        ].join('\n');
+        // Reserve space for the actual cursor. Trimming a formatted page after
+        // pagination skips every row between the cut and the nominal next page.
+        const available = MAX_OUTPUT_CHARS - header.length - 200;
+        let body = '';
+        let lastFile: string | undefined;
+        let shown = 0;
+        for (const line of page) {
+          const match = line.match(/^(.+?):(\d+):(.*)$/);
+          let row = `  ${line}\n`;
+          if (match) {
+            const file = path.relative(context.workingDir, match[1]!);
+            const content = match[3]!.trim();
+            row = grouped
+              ? `${file === lastFile ? '' : file + '\n'}  ${match[2]}: ${content}\n`
+              : `  ${file}:${match[2]}\n    ${content}\n`;
+            lastFile = file;
+          }
+          if (body.length + row.length > available) {
+            if (shown) {break;}
+            row = row.slice(0, available - 40) + '… [long match shortened]\n';
+          }
+          body += row;
+          shown++;
+        }
+        const hasMore = offset + shown < lines.length;
+        const nextOffset = hasMore ? offset + shown : null;
+        const continuation = hasMore ? `Next page: grep_search with identical filters and offset=${nextOffset}` : '';
         return {
           success: true,
-          output: trimOutput(resultText, MAX_OUTPUT_CHARS, continuationHint),
+          output: `${header}\n(showing ${shown}, offset=${offset}, limit=${limit})\n\n${body}${continuation}`,
           metadata: {
             totalMatches: lines.length,
             offset,
             limit,
-            hasMore: page.hasMore,
-            nextOffset: page.nextOffset,
+            hasMore,
+            nextOffset,
             modeUsed: usedLiteralFallback ? 'literal' : mode === 'auto' ? 'regex' : mode,
           },
         };
@@ -499,27 +525,9 @@ export function createListFilesTool(context: ToolContext): Tool {
         const fullPath = pathValidation.resolved;
 
         if (recursive) {
-          const args = [
-            fullPath,
-            '-type', 'f',
-            '!', '-path', '*/node_modules/*',
-            '!', '-path', '*/.git/*',
-            '!', '-path', '*/dist/*',
-            '!', '-path', '*/.kb/*',
-          ];
-
-          const result = await execa('find', args, {
-            cwd: context.workingDir,
-            env: sanitizeToolEnv(),
-            reject: false,
-            timeout: SEARCH_TIMEOUT_MS,
-          });
-
-          const files = result.stdout
-            .split('\n')
-            .filter(Boolean)
-            .slice(0, 100)
-            .map(f => path.relative(context.workingDir, f));
+          const matches = await findProjectFiles(context.workingDir, fullPath,
+            buildFindExcludes(['node_modules', '.git', 'dist', '.kb']));
+          const files = matches.slice(0, 100).map(file => file.replace(/^\.\//, ''));
 
           const page = paginate(files, offset, limit);
           return {
@@ -905,23 +913,9 @@ export function createCodeStatsTool(context: ToolContext): Tool {
         ];
 
         // Find matching files (used as base for all three queries)
-        const findArgs = [
-          fullPath,
-          '-type', 'f',
-          '(',
-          ...extFilterArgs,
-          ')',
-          ...commonExcludes,
-        ];
-
-        const findResult = await execa('find', findArgs, {
-          cwd: context.workingDir,
-          env: sanitizeToolEnv(),
-          reject: false,
-          timeout: SEARCH_TIMEOUT_MS,
-        });
-
-        const filePaths = findResult.stdout.split('\n').filter(Boolean);
+        const filePaths = await findProjectFiles(context.workingDir, fullPath, [
+          '(', ...extFilterArgs, ')', ...commonExcludes,
+        ]);
 
         // Count total files
         const fileCount = filePaths.length;

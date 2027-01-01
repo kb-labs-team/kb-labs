@@ -781,20 +781,20 @@ async function enrichInstalledEntryDetails<
     integrity?: string;
     link?: string;
     resolvedPath?: string;
-    permissions?: string[];
+    permissions?: unknown;
     studioRoute?: string;
   },
 >(
   marketplace: FastifyInstance['marketplace'],
   ctx: QueryScopeContext,
   entry: T,
-): Promise<T & { permissions?: string[]; studioRoute?: string }> {
-  const existingPermissions = Array.isArray(entry.permissions) ? entry.permissions : undefined;
+): Promise<Omit<T, 'permissions' | 'studioRoute'> & { permissions?: string[] | T['permissions']; studioRoute?: string }> {
+  const existingPermissions = Array.isArray(entry.permissions) ? (entry.permissions as string[]) : undefined;
   const existingStudioRoute = typeof entry.studioRoute === 'string' && entry.studioRoute.trim().length > 0
     ? entry.studioRoute.trim()
     : undefined;
   if (existingPermissions && existingStudioRoute) {
-    return entry;
+    return entry as Omit<T, 'permissions' | 'studioRoute'> & { permissions?: string[] | T['permissions']; studioRoute?: string };
   }
 
   const svc = marketplace as unknown as {

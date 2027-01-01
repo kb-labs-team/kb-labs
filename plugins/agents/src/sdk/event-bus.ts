@@ -25,7 +25,7 @@ export interface AgentEvents {
   'public:progress':  { message: string };
   'llm:start':        { iteration: number; messageCount: number; toolCount: number; systemPromptChars: number };
   'llm:stream':       { iteration: number; chunk: string };
-  'llm:end':          { model?: string; cachedTokens?: number; costUsd?: number; iteration: number; promptTokens: number; completionTokens: number;
+  'llm:end':          { model?: string; cachedTokens?: number; costUsd?: number; iteration: number; promptTokens?: number; completionTokens?: number;
                         stopReason: string; hasToolCalls: boolean; toolCallCount: number;
                         durationMs: number; content?: string };
   'tool:start':       { iteration: number; toolCallId: string; toolName: string; input: Record<string, unknown>;

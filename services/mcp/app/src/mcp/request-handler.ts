@@ -35,6 +35,19 @@ export function mcpToolSuccess(data: string, ui: UIOutput[] = []): CallToolResul
   };
 }
 
+/** Build a successful MCP tool result carrying an opt-in `_meta.kbSurface` descriptor (ADR-0075). */
+export function mcpToolSuccessWithSurface(
+  data: string,
+  kbSurface: Record<string, unknown>,
+  ui: UIOutput[] = [],
+): CallToolResult {
+  const base = mcpToolSuccess(data, ui);
+  return {
+    ...base,
+    _meta: { kbSurface },
+  };
+}
+
 /** Build a structured tool result without stringifying its machine payload. */
 export function mcpToolSuccessValue(data: unknown): CallToolResult {
   return {
@@ -436,5 +449,7 @@ export async function executeToolCall(args: ExecuteToolCallArgs): Promise<CallTo
   if (!result.success) {
     return errorResult(result.error);
   }
-  return mcpToolSuccess(result.output, result.structured);
+  return result.kbSurface
+    ? mcpToolSuccessWithSurface(result.output, result.kbSurface, result.structured)
+    : mcpToolSuccess(result.output, result.structured);
 }

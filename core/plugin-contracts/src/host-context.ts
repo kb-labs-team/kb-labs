@@ -111,6 +111,8 @@ export interface CronHostContext {
  * WebSocket host context - for real-time bidirectional communication
  */
 export interface WebSocketHostContext {
+  /** The host owns delivery of scoped frames after the connect handler exits. */
+  readonly frameRelay?: boolean;
   readonly host: 'ws';
   /** Channel path (e.g., "/live", "/chat") */
   readonly channelPath: string;

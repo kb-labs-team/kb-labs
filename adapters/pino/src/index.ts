@@ -294,6 +294,11 @@ export class PinoLoggerAdapter implements ILogger {
     message: string,
     mergedMeta: Record<string, unknown>,
   ): void {
+    // Pino filters its own destination. Apply the same effective threshold
+    // before allocating a live record or scheduling durable delivery.
+    if (!this.pino.isLevelEnabled(level)) {
+      return;
+    }
     const record: LogRecord = {
       id: generateLogId(),
       timestamp: Date.now(),

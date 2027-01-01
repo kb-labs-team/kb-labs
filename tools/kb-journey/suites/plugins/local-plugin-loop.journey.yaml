@@ -11,10 +11,12 @@ cases:
   - S-003.8
   - S-003.10
   - S-003.11
+  - S-003.12
 vars:
   kbBin: kb
   pnpmBin: pnpm
   repoPath: plugin-author-repo
+  studioPluginDir: plugin-author-repo/.kb/plugins/studio-demo
   scaffoldPluginDir: plugin-author-repo/.kb/plugins/demo
   scaffoldPluginId: "@kb-labs/demo"
   localPluginDir: plugin-author-repo/my-local-plugin
@@ -31,6 +33,7 @@ scenarios:
       - S-003.5
       - S-003.6
       - S-003.8
+      - S-003.12
     steps:
       - id: init-repo
         name: Initialize clean foreign repository for plugin authoring
@@ -81,15 +84,103 @@ scenarios:
           exitCode: 0
           noSecret: true
       - id: build-demo
-        name: Build scaffolded demo plugin
+        name: Type-check, test and build the standalone CLI plugin
+        cases: [S-003.2, S-003.12]
         cli:
-          command: "${{ vars.pnpmBin }}"
-          args:
-            - build
+          command: npm
+          args: [run, verify]
           cwd: "${{ vars.scaffoldPluginDir }}"
         expect:
           exitCode: 0
+          contains:
+            - Build success
+            - passed
           noSecret: true
+      - id: scaffold-studio-demo
+        name: Generate the standalone Studio variant
+        cases: [S-003.12]
+        cli:
+          command: "${{ vars.kbBin }}"
+          args: [scaffold, run, plugin, studio-demo, --mode, standalone, --blocks, studio, --yes]
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - npm install
+            - npm run verify
+          noSecret: true
+      - id: check-studio-package-dependencies
+        name: Check the generated Studio package can be distributed
+        cases: [S-003.12]
+        cli:
+          command: node
+          args: ["-e", "const p = require('./package.json'); const a = require('node:assert/strict'); a.ok(p.peerDependencies?.['@kb-labs/sdk']); a.ok(p.devDependencies?.['@kb-labs/sdk']); a.equal(Object.keys(p.dependencies ?? {}).filter(k => k.startsWith('@kb-labs/')).length, 0); console.log('studio-package-deps-ok')"]
+          cwd: "${{ vars.studioPluginDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - studio-package-deps-ok
+          noSecret: true
+      - id: resolve-studio-peers
+        name: Resolve public Studio dependencies with npm peer checks enabled
+        cases: [S-003.12]
+        cli:
+          command: npm
+          args: [install, --dry-run, --ignore-scripts, --no-audit, --no-fund]
+          cwd: "${{ vars.studioPluginDir }}"
+        expect:
+          exitCode: 0
+          notContains:
+            - ERESOLVE
+          noSecret: true
+      - id: install-studio-deps
+        name: Install dependencies for the Studio plugin
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args: [install]
+          cwd: "${{ vars.studioPluginDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: check-studio-test-runner
+        name: Resolve UI test dependencies without another install
+        cases: [S-003.12]
+        cli:
+          command: node
+          args: ["-e", "require.resolve('jsdom'); require.resolve('@testing-library/react'); require.resolve('@testing-library/dom'); console.log('studio-test-runner-ok')"]
+          cwd: "${{ vars.studioPluginDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - studio-test-runner-ok
+          noSecret: true
+      - id: verify-studio-demo
+        name: Verify the Studio plugin with its generated script
+        cases: [S-003.12]
+        cli:
+          command: npm
+          args: [run, verify]
+          cwd: "${{ vars.studioPluginDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - Build success
+            - passed
+          noSecret: true
+      - id: assert-studio-manifest
+        name: Confirm the public build preset emitted the Studio manifest
+        cases: [S-003.12]
+        fs:
+          action: assert-contains
+          content: "@kb-labs/studio-demo"
+          path: "${{ vars.studioPluginDir }}/dist/manifest.json"
+      - id: assert-studio-remote
+        name: Confirm the Studio build emitted a remote
+        cases: [S-003.12]
+        fs:
+          action: assert-contains
+          content: "OverviewPage"
+          path: "${{ vars.studioPluginDir }}/dist/widgets/remoteEntry.js"
       - id: assert-demo-manifest
         name: Verify built demo manifest points CLI handlers to ./cli/commands/
         cases:
@@ -97,7 +188,14 @@ scenarios:
         fs:
           action: assert-contains
           path: "${{ vars.scaffoldPluginDir }}/dist/manifest.json"
-          content: "./cli/commands/"
+          content: "./cli/commands/hello.js#default"
+      - id: assert-demo-handler
+        name: Check that the manifest-relative greeting handler was emitted
+        cases: [S-003.2]
+        fs:
+          action: assert-contains
+          path: "${{ vars.scaffoldPluginDir }}/dist/cli/commands/hello.js"
+          content: "hello"
       - id: reject-absolute-link
         name: Reject absolute path passed to --link before calling marketplace
         cases:

@@ -92,3 +92,30 @@ describe('report completion latency', () => {
     expect(executeTools).toHaveBeenCalledWith([expect.objectContaining({ name: 'report' })]);
   });
 });
+
+// case: S-472.10
+it('distinguishes guidance from workspace claims without waiving evidence requirements', async () => {
+  const advice = { answer: 'Create packages/example.ts next.', outcome: 'guidance' };
+  const report = createReportTool({ workingDir: '/tmp',
+    responseRequirementsResolver: async () => ({ requirements: ordinaryRequirements, rationale: 'General advice' }),
+  }).executor;
+  expect(await report(advice)).toMatchObject({ success: true, metadata: { outcome: 'guidance' } });
+  expect(await report({ ...advice, outcome: 'completed' })).toMatchObject({ success: false });
+  expect(await report({ answer: 'Created packages/example.ts' })).toMatchObject({ success: false });
+  const inspect = createReportTool({ workingDir: '/tmp', responseRequirementsResolver: async () => ({
+    requirements: { ...ordinaryRequirements, needsFileBackedClaims: true }, rationale: 'Inspect the existing file',
+  }) }).executor;
+  expect(await inspect(advice)).toMatchObject({ success: false, metadata: { code: 'INSUFFICIENT_EVIDENCE' } });
+});
+
+// case: S-473.30
+it('does not infer work from the vocabulary of a scoped answer', async () => {
+  const report = createReportTool({ workingDir: '/tmp', currentTask: 'Show an example',
+    responseRequirementsResolver: async () => ({ requirements: ordinaryRequirements, rationale: 'General advice' }),
+  }).executor;
+  for (const answer of ['Done', 'An example in lib/実験.rb', 'packages/a.ts']) {
+    expect(await report({ answer })).toMatchObject({ success: true });
+    expect(await report({ answer, outcome: 'completed' })).toMatchObject({ success: false });
+    expect(await report({ answer, outputFiles: ['not-written'] })).toMatchObject({ success: false });
+  }
+});

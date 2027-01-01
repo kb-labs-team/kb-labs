@@ -136,6 +136,71 @@ function parsePositional(argv: string[] | undefined): {
   return { entity: positional[0], name: positional[1] };
 }
 
+/** Render using the same defaults and block resolution in CLI and MCP. No target access. */
+export async function renderScaffold(
+  templatesRoot: string, entityArg: string, nameArg: string, input: Pick<ScaffoldFlags, 'scope' | 'mode' | 'blocks'>,
+): Promise<{ result: Awaited<ReturnType<typeof build>>; scope: string; mode: string; selectedBlocks: string[] }> {
+  const entity = await loadEntity(templatesRoot, entityArg);
+
+  const vars: Record<string, unknown> = {};
+  for (const v of entity.variables) {
+    if (v.name === 'scope' && input.scope !== undefined) {
+      vars[v.name] = input.scope;
+    } else if (v.name === 'mode' && input.mode !== undefined) {
+      vars[v.name] = input.mode;
+    } else {
+      vars[v.name] = v.default ?? '';
+    }
+  }
+
+  let selectedBlocks: string[];
+  if (input.blocks) {
+    selectedBlocks = input.blocks
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  } else {
+    selectedBlocks = entity.defaults?.blocks ?? entity.blocks.map((b) => b.id);
+  }
+
+  resolveBlocks(entity.blocks, selectedBlocks);
+
+  for (const blockId of selectedBlocks) {
+    const block = entity.blocks.find((b) => b.id === blockId);
+    for (const v of block?.variables ?? []) {
+      vars[v.name] = v.default ?? '';
+    }
+  }
+
+  const scope = (vars.scope as string) ?? input.scope ?? '';
+  const mode = (input.mode ?? (vars.mode as string) ?? 'in-workspace') as
+    | 'in-workspace'
+    | 'standalone';
+
+  const versions = await detectVersions();
+
+  const context: RenderContext = {
+    name: nameArg,
+    scope,
+    vars,
+    blocks: selectedBlocks,
+    mode,
+    versions,
+  };
+
+  const result = await build({
+    entity,
+    selectedBlockIds: selectedBlocks,
+    context,
+  });
+
+  if (entityArg === 'plugin') {
+    ensureWorkspaceBuildPolicyInFiles(result.files);
+  }
+
+  return { result, scope, mode, selectedBlocks };
+}
+
 async function runDefault(
   ctx: SystemCommandContext,
   argv: string[],
@@ -239,12 +304,6 @@ async function runDefault(
     selectedBlocks = entity.defaults?.blocks ?? entity.blocks.map((b) => b.id);
   }
 
-  try {
-    resolveBlocks(entity.blocks, selectedBlocks);
-  } catch (e) {
-    return handleError(e);
-  }
-
   for (const blockId of selectedBlocks) {
     const block = entity.blocks.find((b) => b.id === blockId);
     for (const v of block?.variables ?? []) {
@@ -266,16 +325,20 @@ async function runDefault(
     versions,
   };
 
-  const result = await build({
-    entity,
-    selectedBlockIds: selectedBlocks,
-    context,
-  });
+  let result: Awaited<ReturnType<typeof build>>;
+  try {
+    result = await build({
+      entity,
+      selectedBlockIds: selectedBlocks,
+      context,
+    });
+  } catch (error) {
+    return handleError(error);
+  }
 
   if (entityArg === 'plugin') {
     ensureWorkspaceBuildPolicyInFiles(result.files);
   }
-
   const outRoot = input.out ?? result.outRoot;
   const state = await inspectTarget(outRoot);
 
@@ -310,9 +373,12 @@ async function runDefault(
 
   const isSinglePackagePlugin = entityArg === 'plugin' && result.files.some((f) => f.path === 'package.json');
   const isSinglePackageAdapter = entityArg === 'adapter' && result.files.some((f) => f.path === 'package.json');
-  const linkPath = relative(ctx.cwd, entityArg === 'plugin' && !isSinglePackagePlugin
+  const rawLinkPath = relative(ctx.cwd, entityArg === 'plugin' && !isSinglePackagePlugin
     ? resolve(outRoot, 'packages', `${nameArg}-entry`)
     : outRoot) || '.';
+  const linkPath = /^[A-Za-z0-9_./@-]+$/.test(rawLinkPath)
+    ? rawLinkPath
+    : `'${rawLinkPath.replaceAll("'", "'\\''")}'`;
 
   const timing = Date.now() - start;
 
@@ -325,7 +391,12 @@ async function runDefault(
       },
       {
         header: 'Next steps',
-        items: entityArg === 'plugin' ? [
+        items: entityArg === 'plugin' && mode === 'standalone' ? [
+          `cd ${outRoot}`,
+          'If dependencies are missing, run npm install',
+          'npm run verify',
+          'After approval, connect in Studio or run kb marketplace link . --scope project',
+        ] : entityArg === 'plugin' ? [
           `cd ${outRoot}`,
           'pnpm install',
           isSinglePackagePlugin ? 'pnpm build' : 'pnpm -w build',

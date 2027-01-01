@@ -745,6 +745,18 @@ export function verifyPackedTarballIdentity({ expectedName, expectedVersion, pac
     err.actual = { name: actualName, version: actualVersion };
     throw err;
   }
+  for (const field of ['dependencies', 'optionalDependencies']) {
+    const dependencies = packedManifest[field];
+    if (!dependencies || typeof dependencies !== 'object' || Array.isArray(dependencies)) continue;
+    const platformDependency = Object.keys(dependencies).find(name => name.startsWith('@kb-labs/'));
+    if (platformDependency) {
+      const err = new Error(
+        `Packed Marketplace package ${actualName}@${actualVersion} declares platform runtime dependency "${platformDependency}" in ${field}; declare platform packages as peers.`,
+      );
+      err.code = 'PACKED_PLATFORM_RUNTIME_DEPENDENCY';
+      throw err;
+    }
+  }
   return { name: actualName, version: actualVersion };
 }
 

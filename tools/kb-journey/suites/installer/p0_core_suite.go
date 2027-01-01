@@ -528,6 +528,13 @@ func extractP0ProjectID(data map[string]any) string {
 
 func extractPlatformRoot(env map[string]any) string {
 	data, _ := env["data"].(map[string]any)
+	if plan, ok := data["plan"].(map[string]any); ok {
+		if req, ok := plan["request"].(map[string]any); ok {
+			if root, _ := req["platformRoot"].(string); strings.TrimSpace(root) != "" {
+				return strings.TrimSpace(root)
+			}
+		}
+	}
 	root, _ := data["platformRoot"].(string)
 	return strings.TrimSpace(root)
 }

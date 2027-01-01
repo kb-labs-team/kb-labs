@@ -25,12 +25,14 @@ export interface UITabItem {
   icon?: React.ReactNode;
   /** Optional data-testid placed on the tab label wrapper */
   testId?: string;
-  /** Tab content */
-  children: React.ReactNode;
+  /** Tab content (optional when used as a controlled header-only tab strip) */
+  children?: React.ReactNode;
   /** Disabled tab */
   disabled?: boolean;
   /** Closable tab */
   closable?: boolean;
+  /** Custom close icon for closable tabs */
+  closeIcon?: React.ReactNode;
 }
 
 export interface UITabsProps {
@@ -54,6 +56,14 @@ export interface UITabsProps {
   type?: 'line' | 'card';
   /** Tab size */
   size?: UICompatibleSize;
+  /** Hide the default add (+) button when variant="card" with onEdit */
+  hideAdd?: boolean;
+  /** Extra content rendered in the tab bar (e.g. actions) */
+  tabBarExtraContent?: React.ReactNode;
+  /** Inline style overrides for the tab bar */
+  tabBarStyle?: React.CSSProperties;
+  /** Gap between tabs in pixels */
+  tabBarGutter?: number;
   /** Change handler (called in addition to URL sync) */
   onChange?: (activeKey: string) => void;
   /** Tab edit handler (for closable tabs) */
@@ -64,55 +74,26 @@ export interface UITabsProps {
   style?: React.CSSProperties;
 }
 
-function UITabsInner({
+function UITabsBase({
   items,
-  syncUrl,
-  activeKey: controlledActiveKey,
+  activeKey,
   defaultActiveKey,
   tabPosition = 'top',
   variant,
   type,
   size = 'md',
+  hideAdd,
+  tabBarExtraContent,
+  tabBarStyle,
+  tabBarGutter,
   onChange,
   onEdit,
   className,
   style,
-}: UITabsProps) {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
-  const params = useParams<{ tab?: string }>();
-
-  const defaultKey = items[0]?.key ?? '';
-  const tabType = variant ? (variant === 'underline' ? 'line' : 'card') : (type ?? 'line');
-
-  let activeKey: string | undefined = controlledActiveKey;
-
-  const isSearch = syncUrl === true || syncUrl === 'search';
-  const isPath = syncUrl && typeof syncUrl === 'object' && syncUrl.mode === 'path';
-
-  if (isSearch) {
-    activeKey = searchParams.get('tab') ?? defaultKey;
-  } else if (isPath) {
-    activeKey = params.tab ?? defaultKey;
-  }
-
-  const handleChange = (key: string) => {
-    if (isSearch) {
-      setSearchParams((current) => {
-        const next = new URLSearchParams(current);
-        if (key === defaultKey) {
-          next.delete('tab');
-        } else {
-          next.set('tab', key);
-        }
-        return next;
-      });
-    } else if (isPath && typeof syncUrl === 'object') {
-      const path = key === defaultKey ? syncUrl.basePath : `${syncUrl.basePath}/${key}`;
-      navigate(path);
-    }
-    onChange?.(key);
-  };
+  hasSyncUrl,
+}: UITabsProps & { hasSyncUrl?: boolean }) {
+  const baseType = variant ? (variant === 'underline' ? 'line' : 'card') : (type ?? 'line');
+  const tabType = baseType === 'card' && onEdit ? 'editable-card' : baseType;
 
   const tabItems = items.map((item) => {
     const labelContent = item.icon ? (
@@ -133,6 +114,7 @@ function UITabsInner({
       children: item.children,
       disabled: item.disabled,
       closable: item.closable,
+      closeIcon: item.closeIcon,
     };
   });
 
@@ -148,11 +130,15 @@ function UITabsInner({
       <AntTabs
         items={tabItems}
         activeKey={activeKey}
-        defaultActiveKey={syncUrl ? undefined : defaultActiveKey}
+        defaultActiveKey={hasSyncUrl ? undefined : defaultActiveKey}
         tabPosition={tabPosition}
         type={tabType}
         size={toAntSize(size)}
-        onChange={handleChange}
+        hideAdd={hideAdd}
+        tabBarExtraContent={tabBarExtraContent}
+        tabBarStyle={tabBarStyle}
+        tabBarGutter={tabBarGutter}
+        onChange={onChange}
         onEdit={handleEdit}
         className={className}
         style={style}
@@ -161,6 +147,46 @@ function UITabsInner({
   );
 }
 
+function UITabsWithUrlSync(props: UITabsProps) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const params = useParams<{ tab?: string }>();
+
+  const defaultKey = props.items[0]?.key ?? '';
+  const isSearch = props.syncUrl === true || props.syncUrl === 'search';
+  const isPath = props.syncUrl && typeof props.syncUrl === 'object' && props.syncUrl.mode === 'path';
+
+  let activeKey: string | undefined = props.activeKey;
+  if (isSearch) {
+    activeKey = searchParams.get('tab') ?? defaultKey;
+  } else if (isPath) {
+    activeKey = params.tab ?? defaultKey;
+  }
+
+  const handleChange = (key: string) => {
+    if (isSearch) {
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        if (key === defaultKey) {
+          next.delete('tab');
+        } else {
+          next.set('tab', key);
+        }
+        return next;
+      });
+    } else if (isPath && typeof props.syncUrl === 'object') {
+      const path = key === defaultKey ? props.syncUrl.basePath : `${props.syncUrl.basePath}/${key}`;
+      navigate(path);
+    }
+    props.onChange?.(key);
+  };
+
+  return <UITabsBase {...props} activeKey={activeKey} onChange={handleChange} hasSyncUrl />;
+}
+
 export function UITabs(props: UITabsProps) {
-  return <UITabsInner {...props} />;
+  if (props.syncUrl) {
+    return <UITabsWithUrlSync {...props} />;
+  }
+  return <UITabsBase {...props} />;
 }

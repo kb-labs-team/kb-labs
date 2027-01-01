@@ -306,6 +306,16 @@ async function handleExecute(message: ExecuteMessage): Promise<void> {
         environment: request.env,
         adapterMiddlewares,
         ...(hasExecutionToken ? { alreadyGoverned: true } : {}),
+        onBackgroundResponse(data) {
+          const message: ResultMessage = {
+            type: 'accepted', requestId,
+            result: {
+              ok: true, data, executionTimeMs: Date.now() - startMs,
+              metadata: { backend: 'worker-pool', workerId },
+            },
+          };
+          process.send!(message);
+        },
       })));
 
     const elapsedMs = Date.now() - startMs;

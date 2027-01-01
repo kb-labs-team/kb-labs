@@ -284,7 +284,13 @@
     "apiTokens": "API-токены",
     "switchServer": "Сменить сервер…",
     "accountSessions": "Сессии",
-    "changePassword": "Сменить пароль"
+    "changePassword": "Сменить пароль",
+    "surface": {
+      "unavailable": "Виджет недоступен",
+      "accessDenied": "Нет доступа для просмотра виджета",
+      "versionMismatch": "Несовместимая версия виджета",
+      "failed": "Не удалось загрузить виджет"
+    }
   },
   "nav": {
     "home": "Главная",

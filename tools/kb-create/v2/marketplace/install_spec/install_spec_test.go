@@ -23,3 +23,10 @@ func TestValidateExactVersionedSpec(t *testing.T) {
 		t.Fatal("dist-tag accepted")
 	}
 }
+
+// case: S-409.8
+func TestCanaryMarketplaceSpec(t *testing.T) {
+	if err := Validate("@kb-labs/agents@canary"); err != nil {
+		t.Fatal(err)
+	}
+}

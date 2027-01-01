@@ -348,6 +348,22 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
     expect(restored.permissions).toContain(PERMISSIONS.WORKFLOWS_WRITE);
   });
 
+  // case: S-374.16
+  it('keeps log summary access project-scoped without yielding organization user access', async () => {
+    const allowedProjectIds = ['project-open-a'];
+    const allowedPermissions = ['projects:read', 'project-log-summary:read', 'users:read'];
+    const { record } = await apiTokens.create({ userId: 'u-owner', tenantId: TENANT, realm: 'secured',
+      purpose: 'mcp', name: 'summary', allowedProjectIds, allowedPermissions });
+    const principal: PatPrincipal = { kind: 'pat', tokenId: record.tokenId, ownerUserId: record.userId,
+      tenantId: TENANT, allowedProjectIds, allowedPermissions };
+    const scope = async (projectId?: string) =>
+      (await pdp.enumerateScopedPermissions(principal, projectId ? { projectId } : undefined)).permissions;
+    expect(await scope('project-open-a')).toEqual(expect.arrayContaining(['projects:read', 'project-log-summary:read']));
+    expect(await scope('project-open-a')).not.toContain('users:read');
+    expect(await scope('project-open-b')).toEqual([]);
+    expect(await scope()).toEqual([]);
+  });
+
   // case: S-401.6
   // case: S-401.8
   it('intersects Owner wildcard `*` cleanly on constrained PATs (`["workflows:read"] ∩ ["*"] = ["workflows:read"]`) and isolates dual PAT caches', async () => {

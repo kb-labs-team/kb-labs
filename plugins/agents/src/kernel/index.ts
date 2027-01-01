@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import type {
   AssumptionRecord,
   CorrectionRecord,
@@ -267,12 +268,23 @@ export function recordToolArtifact(
     return state;
   }
 
-  const deduped = [...state.memory.evidence, ...evidence].filter((item, index, all) => {
-    const key = `${item.toolName ?? item.source}:${item.toolInputSummary ?? ''}:${item.summary}`;
-    return all.findIndex((candidate) =>
-      `${candidate.toolName ?? candidate.source}:${candidate.toolInputSummary ?? ''}:${candidate.summary}` === key,
-    ) === index;
-  });
+  // Keep different pages of the same snapshot. A newer revision supersedes
+  // prior pages, even if the visible range or first few lines are identical.
+  const entries = new Map<string, EvidenceRecord>();
+  for (const item of [...state.memory.evidence, ...evidence]) {
+    const file = item.toolName === 'fs_read' && item.toolInputSummary;
+    if (file && item.artifact?.contentHash) {
+      for (const [key, prior] of entries) {
+        if (prior.toolName === 'fs_read' && prior.toolInputSummary &&
+            resolve(state.workingDir, file) === resolve(state.workingDir, prior.toolInputSummary) &&
+            prior.artifact?.contentHash !== item.artifact.contentHash) { entries.delete(key); }
+      }
+    }
+    const key = JSON.stringify([item.toolName ?? item.source, item.toolInputSummary, item.summary]);
+    entries.delete(key);
+    entries.set(key, item);
+  }
+  const deduped = Array.from(entries.values());
   const pinned = deduped.filter((item) => item.pinned);
   const recent = deduped.filter((item) => !item.pinned).slice(-MAX_EVIDENCE_ITEMS);
   const merged = [...pinned, ...recent].slice(-MAX_EVIDENCE_ITEMS);
@@ -499,7 +511,30 @@ export async function projectKernelPrompt(
   },
 ): Promise<string> {
   const resolvedSelection = selection ?? createDefaultPromptContextSelection(state);
-  const sections = [renderPromptSections(state, resolvedSelection)];
+  // History already carries the request at user priority. Repeating it as
+  // a system objective makes an obsolete first request outrank corrections.
+  const represented = messages.some(message =>
+    (message.role === 'user' && (message.content === state.objective || message.metadata?.contextKind === 'conversation-summary')) ||
+    (message.role === 'system' && message.content.startsWith('Conversation summary:\n')));
+  const lastAnswer = [...messages].reverse().find(message => message.role === 'assistant')?.content.trim();
+  const handoffVisible = !!lastAnswer && state.handoff?.summary.trim() === lastAnswer;
+  const rollup = state.rollup?.summary;
+  const ending = 'Latest outcome: ' + lastAnswer;
+  const redundantActivity = handoffVisible && rollup?.endsWith(ending) &&
+    /^Session activity: \d+ turns, \d+ tool calls\. Narrative summary: (?:Long session in progress with \d+ turns and \d+ tool calls\. )?$/.test(rollup.slice(0, -ending.length));
+  // Keep independent anchors and decisions but don't turn an assistant
+  // readback into a system instruction. Leave persisted state intact.
+  const projected = lastAnswer && state.rollup && rollup?.endsWith(ending)
+    ? {...state, rollup: {...state.rollup, summary: rollup.slice(0, -ending.length).trimEnd()}}
+    : state;
+  const sections = [renderPromptSections(projected, {
+    ...resolvedSelection,
+    includeObjective: resolvedSelection.includeObjective && !represented,
+    includeSessionRollup: resolvedSelection.includeSessionRollup && !redundantActivity,
+    includePreviousRunHandoff: resolvedSelection.includePreviousRunHandoff && !handoffVisible,
+    includeWorkingSummary: resolvedSelection.includeWorkingSummary &&
+      !(lastAnswer && state.memory.latestSummary?.trim() === lastAnswer),
+  })];
   for (const projector of projectors) {
     const extra = await projector.project({
       state,

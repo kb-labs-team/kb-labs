@@ -4355,6 +4355,105 @@
       "processExitClass": "operation-failure",
       "message": "The MCP OAuth vault encryption key is missing.",
       "hint": "Configure KB_MCP_VAULT_KEY (or restore the local vault key file) before accessing stored MCP OAuth grants."
+    },
+    {
+      "code": "KB_BACKEND_BINARY_MISSING",
+      "httpStatus": 422,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The selected agent backend CLI executable could not be found.",
+      "hint": "Install the backend CLI executable and make sure it is available on PATH, then verify the runner again."
+    },
+    {
+      "code": "KB_BACKEND_DISABLED",
+      "httpStatus": 403,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The selected agent backend is disabled by configuration or host policy.",
+      "hint": "Enable the backend in configuration or choose another available runner."
+    },
+    {
+      "code": "KB_BACKEND_NEEDS_LOGIN",
+      "httpStatus": 401,
+      "area": "auth",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The selected agent backend requires interactive vendor sign-in.",
+      "hint": "Sign in using the backend CLI in your terminal, then check the runner again."
+    },
+    {
+      "code": "KB_BACKEND_UNAVAILABLE",
+      "httpStatus": 503,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The selected agent backend is not available on this host.",
+      "hint": "Switch to an available runner or run in a local host environment that supports this backend."
+    },
+    {
+      "code": "KB_BACKEND_UNSUPPORTED_IN_CLI",
+      "httpStatus": 400,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The requested agent backend is not supported directly from the CLI.",
+      "hint": "Run with the default native backend or start the session from Studio."
+    },
+    {
+      "code": "KB_BACKEND_VERIFY_FAILED",
+      "httpStatus": 502,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Agent backend verification failed.",
+      "hint": "Inspect the backend CLI output and retry verification."
+    },
+    {
+      "code": "KB_BACKEND_VERIFY_TIMEOUT",
+      "httpStatus": 504,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Agent backend verification timed out.",
+      "hint": "Check that the backend CLI responds promptly and retry verification."
+    },
+    {
+      "code": "KB_RUNTIME_UNAVAILABLE",
+      "httpStatus": 503,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "The requested agent runtime capability is currently unavailable.",
+      "hint": "Verify the host runtime is running and retry the command."
+    },
+    {
+      "code": "KB_SESSION_NOT_FOUND",
+      "httpStatus": 404,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The requested agent session was not found.",
+      "hint": "List available sessions and provide a valid session ID."
     }
   ]
 }

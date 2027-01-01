@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ChangeTrackingMiddleware, getFileChangeSummaries } from '../../src/core/middleware/builtin/change-tracking-middleware.js';
+import { ObservabilityMiddleware } from '../../src/core/middleware/builtin/observability-middleware.js';
 import type { RunContext, ToolExecCtx, ToolOutput } from '@kb-labs/agents/sdk';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -89,6 +90,29 @@ describe('ChangeTrackingMiddleware', () => {
 
   afterEach(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('tracks each batched source edit while keeping contents out of events', async () => {
+    const path = '.kb/plugins/demo/src/page.ts';
+    const other = '.kb/plugins/demo/src/data.ts';
+    const ctx = makeToolCtx(runCtx, 'fs_write', {
+      path, content: 'first-private', additionalFiles: [{ path: other, content: 'second-private' }],
+    });
+    const result = makeSuccess({ changeSnapshots: [
+      { filePath: path, changeSnapshot: { operation: 'write', afterContent: 'first-private' } },
+      { filePath: other, changeSnapshot: { operation: 'write', beforeContent: 'old-private', afterContent: 'second-private' } },
+    ] });
+    const obs = new ObservabilityMiddleware('agent', undefined, runCtx.sessionId, undefined);
+    mw.onStart(runCtx);
+    obs.beforeToolExec(ctx);
+    obs.afterToolExec(ctx, result);
+    await mw.afterToolExec(ctx, result);
+    expect(getFileChangeSummaries(runCtx)).toMatchObject([
+      { filePath: path, isNew: true }, { filePath: other, isNew: false },
+    ]);
+    expect(runCtx.meta.get('files', 'created')).toEqual([path]);
+    expect(runCtx.meta.get('files', 'modified')).toEqual([other]);
+    expect(JSON.stringify(vi.mocked(runCtx.eventBus.emit).mock.calls)).not.toContain('-private');
   });
 
   it('has correct name, order, and fail-open policy', () => {
@@ -203,9 +227,10 @@ describe('ChangeTrackingMiddleware', () => {
   });
 
   describe('afterToolExec — fs_patch', () => {
-    it('captures patch with line metadata', async () => {
+    // case: S-471.3
+    it.each(['fs_patch', 'fs_replace'])('captures %s with line metadata', async tool => {
       mw.onStart(runCtx);
-      const ctx = makeToolCtx(runCtx, 'fs_patch', { path: 'src/edit.ts' });
+      const ctx = makeToolCtx(runCtx, tool, { path: 'src/edit.ts' });
 
       await mw.afterToolExec(ctx, makeSuccess({
         changeSnapshot: {

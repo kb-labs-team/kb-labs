@@ -27,6 +27,7 @@ import type {
 } from '@kb-labs/plugin-contracts';
 import type { CommandManifest } from '@kb-labs/cli-commands';
 import type { Permits } from './authz.js';
+import { workflowRunPage } from './workflow-run-projection.js';
 
 /** A single plugin command exposed as an MCP tool, with everything needed to execute it. */
 export interface McpTool {
@@ -273,16 +274,22 @@ export function buildServiceTools(manifests: readonly ServiceManifest[]): McpSer
     const invocationRequired = command.invocation
       ? command.invocation.inputs.filter((input) => input.required).map((input) => input.name)
       : [...required];
+    const serviceId = manifest.projectApi?.serviceId ?? manifest.id;
+    const compact = !command.invocation && workflowRunPage({ name: toolName, serviceId, route: command.route });
+    const evidence = compact === 'runs'
+      ? 'IDs, status, inputs, start/finish timestamps and failed steps'
+      : 'Exact output lines, step names, streams and exit codes';
+    if (compact) {properties.full = { type: 'boolean' };}
     return [{
       name: toolName,
-      description: command.description,
+      description: compact ? `${command.description}. ${evidence} by default. Use full only for omitted records or additional metadata.` : command.description,
       inputSchema: {
         type: 'object',
         properties: invocationProperties,
         required: invocationRequired,
         additionalProperties: false,
       },
-      serviceId: manifest.projectApi?.serviceId ?? manifest.id,
+      serviceId,
       servicePathPrefix: manifest.projectApi?.rewritePrefix === '/' ? '' : manifest.projectApi?.rewritePrefix ?? '',
       route: command.route,
       invocation: command.invocation,

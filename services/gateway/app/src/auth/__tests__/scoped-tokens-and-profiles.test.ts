@@ -41,7 +41,7 @@ const JWT: JwtConfig = { secret: 'scoped-pat-test-secret-at-least-32-chars!!' };
 const TENANT_ID = 'kb-cloud';
 const HOST = `${TENANT_ID}.kblabs.ru`;
 
-async function setup(options: { useUnifiedPdp?: boolean } = {}) {
+async function setup(options: { useUnifiedPdp?: boolean; withCatalog?: boolean } = {}) {
   const docs = createInMemoryDocumentDatabase();
   const kv = createInMemoryKVStore();
   const users = new UsersStore(docs);
@@ -124,6 +124,37 @@ async function setup(options: { useUnifiedPdp?: boolean } = {}) {
     roleBindings,
     projectMemberships,
     policyRevisions,
+    ...(options.withCatalog ? {
+      rbacPluginCatalog: {
+        getCatalog: async () => ({
+          tenantId: TENANT_ID,
+          catalogRevision: 1,
+          allPermissionIds: [
+            PERMISSIONS.PROJECTS_READ,
+            PERMISSIONS.WORKFLOWS_READ,
+            PERMISSIONS.IAM_ROLES_MANAGE,
+            PERMISSIONS.USERS_WRITE,
+            'plugin:@kb-labs/agents:access',
+            'plugin:@kb-labs/agents:run',
+          ],
+          platformPermissions: [
+            { id: PERMISSIONS.PROJECTS_READ, title: 'Read projects' },
+            { id: PERMISSIONS.WORKFLOWS_READ, title: 'Read workflows' },
+            { id: PERMISSIONS.IAM_ROLES_MANAGE, title: 'Manage roles' },
+            { id: PERMISSIONS.USERS_WRITE, title: 'Write users' },
+          ],
+          plugins: [
+            {
+              pluginId: '@kb-labs/agents',
+              accessPermission: { id: 'plugin:@kb-labs/agents:access', title: 'Agents' },
+              capabilities: [
+                { id: 'plugin:@kb-labs/agents:run', title: 'Start agent runs' },
+              ],
+            },
+          ],
+        }),
+      } as unknown as Parameters<typeof registerUserAuthRoutes>[1]['rbacPluginCatalog'],
+    } : {}),
   });
 
   await app.ready();
@@ -374,6 +405,70 @@ describe('S-103.9 / S-103.10 scoped PATs and server-side access profiles', () =>
     expect(body.profiles.map((p) => p.id)).toEqual(['all']);
     expect(body.roles.some((r) => r.id === `role:${customReadRole.roleId}`)).toBe(true);
     expect(body.roles.some((r) => r.id === 'role:system:owner')).toBe(false);
+    await app.close();
+  });
+
+  // case: S-103.10
+  it('attenuates roles and catalog permissions in GET /auth/token-profiles to the caller ceiling', async () => {
+    const { app, accessToken } = await setup({ withCatalog: true });
+    const res = await app.inject({
+      method: 'GET',
+      url: '/auth/token-profiles?projectId=proj-alpha',
+      headers: { host: HOST, authorization: `Bearer ${accessToken}` },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const body = res.json<{
+      roles: Array<{ id: string; permissions: string[] }>;
+      catalog?: {
+        platformPermissions: Array<{ id: string }>;
+        plugins: Array<{ pluginId: string; accessPermissionId?: string; capabilities: Array<{ id: string }> }>;
+      };
+    }>();
+    expect(body.catalog).toBeDefined();
+    const platformIds = body.catalog!.platformPermissions.map((p) => p.id);
+    expect(platformIds).toContain(PERMISSIONS.PROJECTS_READ);
+    expect(platformIds).not.toContain(PERMISSIONS.IAM_ROLES_MANAGE);
+    expect(platformIds).not.toContain(PERMISSIONS.USERS_WRITE);
+    for (const role of body.roles) {
+      expect(role.permissions).not.toContain(PERMISSIONS.IAM_ROLES_MANAGE);
+      expect(role.permissions).not.toContain(PERMISSIONS.USERS_WRITE);
+    }
+
+    const bad = await app.inject({
+      method: 'GET',
+      url: '/auth/token-profiles?projectId=bad%20project!',
+      headers: { host: HOST, authorization: `Bearer ${accessToken}` },
+    });
+    expect(bad.statusCode).toBe(400);
+
+    // Non-admin user can mint a PAT using an attenuated permission from body.catalog...
+    const minted = await app.inject({
+      method: 'POST',
+      url: '/auth/tokens',
+      headers: { host: HOST, authorization: `Bearer ${accessToken}` },
+      payload: {
+        name: 'attenuated-ok',
+        allowedProjectIds: ['proj-alpha'],
+        allowedPermissions: [PERMISSIONS.PROJECTS_READ],
+        purpose: 'mcp',
+      },
+    });
+    expect(minted.statusCode, minted.body).toBe(201);
+
+    // ...and is rejected with privilege escalation when requesting an omitted permission.
+    const escalated = await app.inject({
+      method: 'POST',
+      url: '/auth/tokens',
+      headers: { host: HOST, authorization: `Bearer ${accessToken}` },
+      payload: {
+        name: 'attenuated-deny',
+        allowedProjectIds: ['proj-alpha'],
+        allowedPermissions: [PERMISSIONS.IAM_ROLES_MANAGE],
+        purpose: 'mcp',
+      },
+    });
+    expect(escalated.statusCode).toBe(403);
+    expect(escalated.json().error.code).toBe('KB_AUTH_PRIVILEGE_ESCALATION');
     await app.close();
   });
 });

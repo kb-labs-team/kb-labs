@@ -10,7 +10,11 @@
  * LoopContextImpl is intentionally stateless between calls.
  */
 
-import * as fs from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { SessionArtifactStore } from '../../store/index.js';
+import { validatePath } from '../../tools/utils.js';
+import { toolPreview } from '../output-processors/preview.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import * as path from 'node:path';
 import type { IterationSnapshot, RunEvaluation } from '../../contracts/index.js';
 import type { LLMMessage } from '@kb-labs/sdk';
@@ -93,7 +97,18 @@ export class LoopContextImpl implements LoopContext {
     // Apply beforeLLMCall middleware patch
     const patch = await this.pipeline.beforeLLMCall(llmCtx);
 
-    const messages = patch.messages ?? llmCtx.messages;
+    let messages = patch.messages ?? llmCtx.messages;
+    const projectInstructions = this.executor.getProjectInstructions();
+    if (projectInstructions.length > 0) {
+      // Instructions are scoped by their checkout-relative path and live outside the sliding history.
+      const instructionMessages = projectInstructions.map((item): LLMMessage => ({
+        role: 'system',
+        content: `Applicable within the directory containing this file:\n--- ${item.path} ---\n${item.content}`,
+        metadata: { projectInstructionPath: item.path },
+      }));
+      const offset = messages[0]?.role === 'system' ? 1 : 0;
+      messages = [...messages.slice(0, offset), ...instructionMessages, ...messages.slice(offset)];
+    }
     const tools = patch.tools ?? llmCtx.tools;
     this.advertisedTools = new Set(tools.map(tool => tool.name));
     const temperature = patch.temperature;
@@ -121,25 +136,54 @@ export class LoopContextImpl implements LoopContext {
 
     // Call LLM
     let rawResponse: Awaited<ReturnType<NonNullable<ILLM['chatWithTools']>>>;
+    let delivered = false;
+    const generate = async () => {
+      let active = true;
+      try {
+        return await this.llm.chatWithTools!(messages, {
+          tools,
+          signal: this.run.abortSignal,
+          onTextDelta: chunk => {
+            if (active && chunk && !this.run.abortSignal.aborted && !this.run.aborted) {
+              delivered = true;
+              this.run.eventBus.emit('llm:stream', { iteration: this.run.iteration, chunk });
+            }
+          },
+          streamToolText: { toolName: 'report', field: 'answer' },
+          ...(this.usageMetadata ? { metadata: this.usageMetadata } : {}),
+          ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),
+          ...(temperature !== undefined ? { temperature } : {}),
+          ...(toolChoice !== undefined ? { toolChoice } : {}),
+        });
+      } finally {active = false;}
+    };
     try {
-      rawResponse = await this.llm.chatWithTools!(messages, {
-        tools,
-        signal: this.run.abortSignal,
-        onTextDelta: chunk => {
-          if (!this.run.abortSignal.aborted && !this.run.aborted) {
-            this.run.eventBus.emit('llm:stream', { iteration: this.run.iteration, chunk });
-          }
-        },
-        streamToolText: { toolName: 'report', field: 'answer' },
-        ...(this.usageMetadata ? { metadata: this.usageMetadata } : {}),
-        ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),
-        ...(temperature !== undefined ? { temperature } : {}),
-        ...(toolChoice !== undefined ? { toolChoice } : {}),
-      });
+      try {
+        rawResponse = await generate();
+      } catch (error) {
+        // Retry only sampling. Re-entering the loop could replay tool work,
+        // alter the assembled prompt or duplicate a streamed report.
+        const closed = error instanceof Error &&
+          /^(?:stream error: stream disconnected before completion: stream closed before response\.completed|VibeProxy stream ended before message_stop\.)$/.test(error.message);
+        const {abortSignal, deadlineMs, meta} = this.run;
+        const waitMs = 300;
+        if (!closed || delivered || abortSignal.aborted || this.run.aborted ||
+            meta.get<boolean>('provider', 'streamRetried') ||
+            (deadlineMs !== undefined && Date.now() + waitMs >= deadlineMs)) {throw error;}
+        meta.set('provider', 'streamRetried', true);
+        await delay(waitMs, undefined, {signal: abortSignal});
+        if (abortSignal.aborted || this.run.aborted ||
+            (deadlineMs !== undefined && Date.now() >= deadlineMs)) {throw error;}
+        this.run.eventBus.emit('middleware:event', {
+          name: 'provider', event: 'stream_retry', data: {iteration: this.run.iteration, waitMs},
+        });
+        rawResponse = await generate();
+      }
     } catch (err) {
       await saveSnapshot();
       throw err;
     }
+    this.executor.markProjectInstructionsDelivered(projectInstructions);
     if (snapshot && typeof rawResponse.usage?.cacheReadTokens === 'number'
       && Number.isFinite(rawResponse.usage.cacheReadTokens) && rawResponse.usage.cacheReadTokens >= 0) {
       snapshot.cache = { status: 'reported', cachedTokens: rawResponse.usage.cacheReadTokens,
@@ -185,63 +229,54 @@ export class LoopContextImpl implements LoopContext {
     this.messages.push(assistantMessage);
 
     // Run afterLLMCall middleware
-    await this.pipeline.afterLLMCall(llmCtx, result);
+    await this.pipeline.afterLLMCall({ ...llmCtx, messages, tools }, result);
 
     return result;
   }
 
   async executeTools(calls: ToolCallInput[]): Promise<ToolOutput[]> {
-    // Partition into concurrent-safe and sequential groups.
-    // Concurrent-safe tools run in parallel via Promise.all,
-    // sequential tools run one-by-one after them.
-    // Results are emitted in original call order regardless of execution order.
-    const concurrentCalls: ToolCallInput[] = [];
-    const sequentialCalls: ToolCallInput[] = [];
-
-    for (const call of calls) {
-      const resolved = this.executor.getToolManager().getTool(call.name);
-      if (resolved?.concurrencySafe && calls.length > 1) {
-        concurrentCalls.push(call);
-      } else {
-        sequentialCalls.push(call);
-      }
-    }
-
-    // Map to collect results by toolCallId for ordered emission
-    const outputMap = new Map<string, ToolOutput>();
-
-    // Execute concurrent-safe tools in parallel
-    if (concurrentCalls.length > 0) {
-      const concurrentResults = await Promise.allSettled(
-        concurrentCalls.map(call => this._executeSingleTool(call)),
-      );
-      for (const result of concurrentResults) {
-        if (result.status === 'rejected') { throw result.reason; }
-        outputMap.set(result.value.toolCallId, result.value);
-      }
-    }
-
-    // Execute sequential tools one-by-one
-    for (const call of sequentialCalls) {
-      const output = await this._executeSingleTool(call);
-      outputMap.set(output.toolCallId, output);
-    }
-
-    // Emit results in original call order
+    // Only adjacent, explicitly read-only and concurrent-safe calls may overlap.
+    // Every other call is a barrier for the groups on either side.
     const outputs: ToolOutput[] = [];
-    for (const call of calls) {
-      const output = outputMap.get(call.id);
-      if (output) {outputs.push(output);}
+    let index = 0;
+    const canOverlap = (call: ToolCallInput): boolean => {
+      const tool = this.executor.getToolManager().getTool(call.name);
+      return Boolean(tool?.readOnly && tool.concurrencySafe);
+    };
+    const execute = (call: ToolCallInput): Promise<ToolOutput> => {
+      if (this.run.abortSignal.aborted || this.run.aborted) {
+        return Promise.resolve({ toolCallId: call.id, output: '[cancelled]', success: false });
+      }
+      return this._executeSingleTool(call);
+    };
+
+    while (index < calls.length) {
+      const start = index++;
+      if (canOverlap(calls[start]!)) {
+        while (index < calls.length && canOverlap(calls[index]!)) { index++; }
+      }
+      const results = await Promise.allSettled(calls.slice(start, index).map(execute));
+      for (const result of results) {
+        if (result.status === 'rejected') { throw result.reason; }
+        outputs.push(result.value);
+      }
     }
 
-    // Append tool result messages to history.
-    // Large outputs are persisted to disk — LLM sees a preview + file path.
-    for (const out of outputs) {
+    for (let i = 0; i < calls.length; i++) {
+      const call = calls[i]!;
+      const out = outputs[i]!;
+
+      // Preserve the registered name even when the provider uses opaque IDs.
       this.messages.push({
         role: 'tool',
-        content: this._maybePersistOutput(out),
+        content: await this._maybePersistOutput(out.output, call.name),
         toolCallId: out.toolCallId,
-        ...(out.metadata?.instructionSections ? { metadata: { instructionSections: out.metadata.instructionSections } } : {}),
+        ...(!out.success || out.metadata?.instructionSections ? {
+          metadata: {
+            ...(!out.success ? { isError: true } : {}),
+            ...(out.metadata?.instructionSections ? { instructionSections: out.metadata.instructionSections } : {}),
+          },
+        } : {}),
       });
     }
 
@@ -250,7 +285,8 @@ export class LoopContextImpl implements LoopContext {
 
   /** Execute a single tool call with middleware hooks. */
   private async _executeSingleTool(call: ToolCallInput): Promise<ToolOutput> {
-    if (this.toolLoading && !this.advertisedTools.has(call.name)) {
+    const restricted = this.toolLoading?.unavailableReason(call.name);
+    if (!restricted && this.toolLoading && !this.advertisedTools.has(call.name)) {
       return { toolCallId: call.id, success: false, output: 'Tool is unavailable for this request. Use tool_search first.', error: 'Tool not advertised' };
     }
     const registered = this.executor.getToolManager().getTool(call.name);
@@ -271,6 +307,11 @@ export class LoopContextImpl implements LoopContext {
       return { toolCallId: call.id, output: '[cancelled]', success: false };
     }
     const decision = await this.pipeline.beforeToolExec(toolCtx);
+    if (restricted) {
+      const denied = {toolCallId: call.id, success: false, output: restricted, metadata: { policyDenied: true }};
+      await this.pipeline.afterToolExec(toolCtx, denied);
+      return denied;
+    }
     if (this.run.abortSignal.aborted || decision === 'skip') {
       const output: ToolOutput = {
         toolCallId: call.id,
@@ -300,7 +341,6 @@ export class LoopContextImpl implements LoopContext {
   // Inspired by Claude Code maxResultSizeChars + disk persistence.
 
   private static readonly OUTPUT_PERSIST_THRESHOLD = 30_000; // chars — only very large outputs
-  private static readonly OUTPUT_PREVIEW_LENGTH = 8_000; // chars shown to LLM
   /**
    * Tools whose output is NEVER persisted to disk — agent needs full content.
    * Inspired by Claude Code: Read tool has maxResultSizeChars=Infinity.
@@ -318,42 +358,26 @@ export class LoopContextImpl implements LoopContext {
    * If output exceeds threshold, persist to disk and return preview + path.
    * Otherwise return output as-is.
    */
-  private _maybePersistOutput(out: ToolOutput): string {
-    const output = out.output;
-    if (!output || output.length <= LoopContextImpl.OUTPUT_PERSIST_THRESHOLD) {
+  private async _maybePersistOutput(output: string, toolName: string): Promise<string> {
+    if (!output || output.length <= LoopContextImpl.OUTPUT_PERSIST_THRESHOLD ||
+        LoopContextImpl.PERSIST_EXEMPT_TOOLS.has(toolName)) {
       return output;
     }
 
-    // Some tools need full output in context — never persist them
-    const toolName = (out as { toolName?: string }).toolName
-      ?? out.toolCallId?.split('_')[0]
-      ?? '';
-    if (LoopContextImpl.PERSIST_EXEMPT_TOOLS.has(toolName)) {
-      return output;
-    }
-
-    // Persist to session directory
-    const sessionId = this.run.meta.get<string>('session', 'id') ?? this.run.requestId;
-    const workingDir = this.run.meta.get<string>('session', 'workingDir') ?? process.cwd();
-    const outputDir = path.join(workingDir, '.kb', 'agents', 'sessions', sessionId, 'tool-outputs');
-
+    const root = this.executor.workingDir ?? this.run.meta.get<string>('session', 'workingDir');
+    const sessionId = this.run.sessionId ?? this.run.requestId;
     try {
-      if (!fs.existsSync(outputDir)) {
-        fs.mkdirSync(outputDir, { recursive: true });
-      }
-
-      const filename = `${out.toolCallId || Date.now()}.txt`;
-      const filePath = path.join(outputDir, filename);
-      fs.writeFileSync(filePath, output, 'utf-8');
-
-      const preview = output.slice(0, LoopContextImpl.OUTPUT_PREVIEW_LENGTH);
-      const remaining = output.length - LoopContextImpl.OUTPUT_PREVIEW_LENGTH;
-
-      return `${preview}\n\n[OUTPUT PERSISTED: ${remaining} more chars saved to ${filePath} — use fs_read if you need the full content]`;
+      if (!root) { throw new Error('No project root'); }
+      const dir = new SessionArtifactStore(root).getArtifactPath(sessionId, 'tool-outputs');
+      const relative = path.relative(root, path.join(dir, randomUUID() + '.txt'));
+      const target = validatePath(root, relative);
+      if (!target.valid) { throw new Error('Invalid tool output path'); }
+      await mkdir(path.dirname(target.resolved), { recursive: true });
+      await writeFile(target.resolved, output, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      // Keep the reference at the front even if another filter tightens the budget.
+      return toolPreview(`[OUTPUT PERSISTED: ${relative}]\n${output}`);
     } catch {
-      // Fallback: truncate without persisting (never break execution)
-      return output.slice(0, LoopContextImpl.OUTPUT_PERSIST_THRESHOLD) +
-        `\n\n[TRUNCATED: ${output.length - LoopContextImpl.OUTPUT_PERSIST_THRESHOLD} more chars not shown]`;
+      return toolPreview(`[Full output could not be saved]\n${output}`);
     }
   }
 

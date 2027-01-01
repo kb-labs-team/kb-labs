@@ -9,27 +9,13 @@ argument-hint: "[plugin-name]"
 
 Identify the plugin's name, purpose, target project and required capabilities from the request. Ask only for information that cannot be inferred. For user-visible behavior, follow the repository's case-first workflow where applicable.
 
-The current CLI scaffold creates a plugin from composable blocks. Preview a plugin named `my-plugin` with:
+## Installed project
 
-```bash
-kb scaffold run plugin my-plugin --dry-run
-```
+1. From the project root, choose the blocks the user needs. For a Studio page use `kb scaffold run plugin <slug> --blocks studio --mode standalone --yes`. The default output is `.kb/plugins/<slug>`. For other targets or CLI versions check `kb scaffold run --help`. Inspect existing files before modifying an existing plugin.
+2. Implement the requested behavior and tests in the generated package. Studio uses `src/studio/pages/OverviewPage.tsx` and `@kb-labs/sdk/studio`. Keep generated manifest, build settings and exports unless the feature needs changes. JSON imports, Vitest, jsdom and @testing-library/react are included. When available, use `fs_write` with `additionalFiles` for related source and test files in one review.
+3. In the plugin directory run `npm install && npm run verify` (use `pnpm install` for pnpm). Check exit status, tests, types and builds. Report any missing checks or failures.
+4. Ask before connecting a verified plugin. Studio offers **Connect plugin**. From the project root the CLI alternative is `kb marketplace link .kb/plugins/<slug> --scope project`. Do not edit the registry manually. Confirm that the requested page or command actually works before claiming activation.
 
-For plugins that ship a Studio UI remote page, include the `studio` block:
+## KB Labs platform repository
 
-```bash
-kb scaffold run plugin my-plugin --blocks base,cli,studio --dry-run
-```
-
-The `studio` block generates `rspack.studio.config.mjs` and a canonical `src/studio/pages/OverviewPage.tsx` built on `@kb-labs/sdk/studio` (`UIPage`, `UIPageHeader`, `UIMetricStrip`, `UIKeyValueList`, `UIFilterBar`, `UIStatusBadge`, `UIConfirmModal`, `useAsyncAction`, `useScopedHotkey`, `UIKbd`). Follow [kb-labs-studio-visual](../kb-labs-studio-visual/SKILL.md) and verify plugin UI compliance with `kb-devkit check --only studio-standards`.
-
-Replace `my-plugin` with the requested name. Check `kb scaffold run --help` for the installed version's options and choose the output location and blocks for the user's project. The default scaffold is one package with a V3 TypeScript manifest, not a mandatory three-package workspace. Inspect the generated manifest, package exports and handlers before extending them; consult `cli/scaffold/README.md` when working in the platform repository.
-
-Build using the target workspace's documented build process. Scaffolding writes files but does not register the plugin. For the default project-local output, register it after building:
-
-```bash
-kb marketplace plugins add --link .kb/plugins/my-plugin
-kb marketplace plugins list
-```
-
-Use the actual generated project-relative path if the output differs. Verify the requested commands with their `--help` and appropriate tests. Use the supported SDK and generated handlers as references; do not assume a particular API or cache refresh is required without checking the installed version.
+Follow project cases and build instructions. Preview with `kb scaffold run plugin <slug> --blocks base,cli,studio --dry-run` and select blocks and output for the workspace. Refer to `cli/scaffold/README.md`, the generated V3 manifest and SDK handlers. For Studio follow kb-labs-studio-visual and run `kb-devkit check --only studio-standards`.

@@ -1,0 +1,17 @@
+E09 independent holdout. Apply ../independent/protocol.txt with new inputs.
+Keep all E05 gates, engine order, unit of resampling, scoring and limitations.
+Hold the evaluated product fixed before opening the new fixtures. Separate
+authors prepared them without product source or previous response traces.
+Review and run offline controls before freezing. No per-task product changes,
+replacements, score pooling with E05, or tuning on these questions.
+The E05 digest identifies the common runner. The manifest also hashes
+each actual case. freeze.json binds new inputs, wrapper and analysis.
+Run from this directory after checking out the recorded revision.
+
+python3 -B run_holdout.py controls
+python3 -B run_holdout.py run INSTALLATION RESULTS
+python3 -B run_holdout.py summary RESULTS
+
+On interruption use --resume only with the original manifest. Check freeze
+before and after. Discard drifted runs from confirmatory analysis. Keep
+incomplete evidence and technical failures for diagnosis.

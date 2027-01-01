@@ -132,3 +132,46 @@ describe('Track 8B UnixSocketPlatformTransportFactory session isolation', () => 
     }
   });
 });
+
+// case: S-364.25
+it('keeps worker frame publications within the registered project and releases subscriptions with the run', async () => {
+  const { webSocketFrameTopic } = await import('@kb-labs/plugin-contracts');
+  const { withTransientEventBus } = await import('@kb-labs/core-platform');
+  const platform = createPlatform();
+  const factory = new UnixSocketPlatformTransportFactory();
+  await factory.init(platform);
+  const scope = { pluginId: 'agent', projectId: 'a', tenantId: 'team' };
+  const topic = webSocketFrameTopic(scope, '/session/:id', 'chat');
+  const token = factory.beginExecution({
+    ...scope, hostType: 'rest', pluginVersion: '1.0.0', requestId: 'run', userId: 'user', mode: 'secured',
+    permissions: { platform: { events: { publish: ['transient.ws.agent.*'], subscribe: ['transient.ws.agent.*'] } } },
+    hostContext: { host: 'rest', method: 'POST', path: '/run', requestId: 'run', traceId: 'trace' },
+  });
+  const transport = new UnixSocketTransport({ socketPath: factory.getChildEnv().KB_PLATFORM_SOCKET_PATH, autoReconnect: false });
+  transport.setAuthToken(token);
+  const publish = (name: string) => transport.send({
+    type: 'adapter:call', requestId: 'publish', version: IPC_PROTOCOL_VERSION, adapter: 'eventBus',
+    method: 'publish', args: [serialize(name), serialize([])],
+  });
+  try {
+    expect((await publish(topic)).error).toBeUndefined();
+    expect((await publish(webSocketFrameTopic({ ...scope, projectId: 'b' }, '/session/:id', 'chat'))).error?.message).toContain('not allowed');
+    expect((await publish('transient.unrelated')).error?.message).toContain('not allowed');
+    const onPush = vi.fn();
+    transport.onPushMessage(onPush);
+    transport.sendMessage({ type: 'eventbus:subscribe', subscriptionId: 'reader', topic });
+    await vi.waitFor(async () => {
+      await publish(topic);
+      expect(onPush).toHaveBeenCalled();
+    });
+    factory.endExecution(token!);
+    onPush.mockClear();
+    await withTransientEventBus(platform.eventBus).publish(topic, []);
+    // A round trip fences any prior eventbus:push bytes on this socket.
+    await publish(topic);
+    expect(onPush).not.toHaveBeenCalled();
+  } finally {
+    await transport.close();
+    await factory.dispose();
+  }
+});

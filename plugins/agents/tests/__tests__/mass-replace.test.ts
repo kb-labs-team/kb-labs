@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as fs from 'node:fs';
 import { createMassReplaceTool } from '../../src/tools/tools/filesystem/mass-replace.js';
+import { createEventBus } from '../../src/core/execution/event-bus-impl.js';
+import { ObservabilityMiddleware } from '../../src/core/middleware/builtin/observability-middleware.js';
+import { makeRunCtx, makeToolExecCtx } from '../../src/sdk/testing.js';
 import type { ToolContext } from '../../src/tools/types.js';
 import type { ToolResult } from '@kb-labs/agents/contracts';
 
@@ -201,6 +204,34 @@ describe('mass_replace — literal mode', () => {
     expect(result.success).toBe(true);
     expect(mockWriteFile).not.toHaveBeenCalled();
     expect(result.output).toContain('DRY RUN');
+  });
+});
+
+describe('mass_replace — run file tracking', () => {
+  // case: S-473.17
+  it.each([
+    { mode: 'apply', success: true, expected: ['src/a.ts', 'src/nested/b.ts'] },
+    { mode: 'preview', success: true, expected: [] },
+    { mode: 'write failure', success: false, expected: ['src/a.ts'] },
+    { mode: 'invalid path', success: false, expected: ['src/a.ts'] },
+  ])('tracks completed writes only on $mode', async ({mode, success, expected}) => {
+    mockExists.mockReturnValue(true);
+    mockStat.mockImplementation(scopeAndFileStat);
+    mockGlob.mockResolvedValue(['a.ts', 'unchanged.ts', mode === 'invalid path' ? '../../outside.ts' : 'nested/b.ts']);
+    mockReadFile.mockReturnValueOnce('foo').mockReturnValueOnce('untouched').mockReturnValue('foo');
+    if (mode === 'write failure') {
+      mockWriteFile.mockImplementationOnce(() => undefined).mockImplementationOnce(() => { throw new Error('disk full'); });
+    }
+    const input = { pattern: 'foo', replacement: 'bar', scope: 'src', files: '**/*.ts', dryRun: mode === 'preview' };
+    const result = await createMassReplaceTool(ctx()).executor(input);
+    expect(result.success).toBe(success);
+    expect(mockWriteFile).toHaveBeenCalledTimes(expected.length + (mode === 'write failure' ? 1 : 0));
+    const run = makeRunCtx({ eventBus: createEventBus() });
+    const call = makeToolExecCtx(run, { toolName: 'mass_replace', input });
+    const observer = new ObservabilityMiddleware('agent', undefined, undefined, undefined);
+    observer.afterToolExec(call, { ...result, toolCallId: call.toolCallId, output: result.output ?? result.error ?? '' });
+    expect(run.meta.get('files', 'modified') ?? []).toEqual(expected);
+    expect(run.meta.get('files', 'created') ?? []).toEqual([]);
   });
 });
 

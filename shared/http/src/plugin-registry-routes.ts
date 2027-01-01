@@ -423,12 +423,16 @@ export function manifestToStudioRegistryEntry(
 
   const rawPages = studio.pages ?? [];
   const rawMenus = studio.menus ?? [];
+  const rawSurfaces = studio.surfaces ?? [];
   const pages = callerPermissions !== undefined
     ? rawPages.filter((page) => surfaceAllowedForCaller(manifest.id, page, callerPermissions))
     : rawPages;
   const menus = callerPermissions !== undefined
     ? filterStudioMenusForCaller(manifest.id, rawMenus, rawPages, pages, callerPermissions)
     : rawMenus;
+  const surfaces = callerPermissions !== undefined
+    ? rawSurfaces.filter((surface) => surfaceAllowedForCaller(manifest.id, surface, callerPermissions))
+    : rawSurfaces;
   const panel: StudioPanelEntry | undefined =
     studio.panel &&
     (callerPermissions === undefined || surfaceAllowedForCaller(manifest.id, studio.panel, callerPermissions))
@@ -452,6 +456,7 @@ export function manifestToStudioRegistryEntry(
     remoteEntryUrl: `${widgetsBasePath.replace(/\/$/, '')}/${manifest.id}/widgets/remoteEntry.js?v=${widgetVersion}`,
     pages,
     menus,
+    ...(surfaces.length > 0 ? { surfaces } : {}),
     ...(studio.navigation?.section
       ? { navigation: { section: normalizeStudioNavigationSection(studio.navigation.section) } }
       : {}),
@@ -633,6 +638,21 @@ const studioRegistrySchema = {
           remoteEntryUrl: { type: 'string' },
           pages: { type: 'array', items: { type: 'object', additionalProperties: true } },
           menus: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          surfaces: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                entry: { type: 'string' },
+                placement: { type: 'string' },
+                propsVersion: { type: 'number' },
+                requiredPermissions: { type: 'array', items: { type: 'string' } },
+              },
+              required: ['id', 'entry', 'placement', 'propsVersion'],
+              additionalProperties: false,
+            },
+          },
           navigation: {
             type: 'object',
             properties: { section: { type: 'string' } },

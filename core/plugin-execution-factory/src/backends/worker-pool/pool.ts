@@ -51,6 +51,7 @@ export interface PoolEvents {
  */
 export class WorkerPool extends EventEmitter<PoolEvents> {
   private readonly config: WorkerPoolConfig;
+  private readonly acknowledgements = new WeakMap<ExecutionRequest, (result: ExecutionResult) => void>();
   private readonly workers = new Map<string, Worker>();
 
   // Modular managers
@@ -94,6 +95,7 @@ export class WorkerPool extends EventEmitter<PoolEvents> {
       workerScript,
       {
         onWorkerSpawned: (worker) => {
+          worker.on('accepted', (request, result) => this.acknowledgements.get(request)?.(result));
           worker.on('treeUnverified', (w, result) => {
             if (!result.verified) {
               this.statsTracker.stats.treeUnverifiedWorkers++;
@@ -186,6 +188,25 @@ export class WorkerPool extends EventEmitter<PoolEvents> {
       onProcessStarted?: (identity: import('@kb-labs/plugin-contracts').ProcessIdentity) => Promise<void>;
       uiPromptHint?: string;
     }
+  ): Promise<ExecutionResult> {
+    if (request.descriptor.hostType !== 'rest') {
+      return this.executeToCompletion(request, options);
+    }
+    // Distinct object identity for concurrent submissions, even if a caller
+    // reuses the same request object. No callbacks cross the IPC boundary.
+    const attempt = { ...request };
+    const accepted = new Promise<ExecutionResult>(resolve => {
+      this.acknowledgements.set(attempt, resolve);
+    });
+    const finished = this.executeToCompletion(attempt, options).finally(() => {
+      this.acknowledgements.delete(attempt);
+    });
+    return Promise.race([accepted, finished]);
+  }
+
+  private async executeToCompletion(
+    request: ExecutionRequest,
+    options: Parameters<WorkerPool['execute']>[1],
   ): Promise<ExecutionResult> {
     if (this.lifecycleManager.isShuttingDownState()) {
       return {
@@ -293,6 +314,7 @@ export class WorkerPool extends EventEmitter<PoolEvents> {
       );
     } finally {
       this.statsTracker.decrementPluginConcurrency(pluginId);
+      this.queueManager.processQueue();
     }
   }
 

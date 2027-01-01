@@ -1,39 +1,8 @@
+import { CORE_CAPABILITIES } from './capabilities.js';
 import type { ToolCapability, ToolResultArtifact } from '../contracts/index.js';
 import { ToolRegistry } from './registry.js';
 import type { ToolContext, ToolExecutionEnvelope, ToolPolicy } from './types.js';
 import { createToolRegistry } from './tools/index.js';
-
-const DEFAULT_TOOL_CAPABILITIES: Record<string, ToolCapability[]> = {
-  fs_write: ['filesystem'],
-  fs_read: ['filesystem'],
-  fs_patch: ['filesystem'],
-  fs_list: ['filesystem'],
-  mass_replace: ['filesystem'],
-  glob_search: ['search'],
-  grep_search: ['search'],
-  list_files: ['search'],
-  find_definition: ['code-navigation'],
-  code_stats: ['search'],
-  shell_exec: ['shell'],
-  memory_get: ['memory'],
-  memory_preference: ['memory'],
-  memory_constraint: ['memory'],
-  session_save: ['memory'],
-  memory_correction: ['memory'],
-  memory_finding: ['memory'],
-  memory_blocker: ['memory'],
-  archive_recall: ['memory'],
-  todo_create: ['todo'],
-  todo_update: ['todo'],
-  todo_get: ['todo'],
-  ask_user: ['interaction'],
-  ask_parent: ['reporting'],
-  report: ['reporting'],
-  task_submit: ['delegation'],
-  task_status: ['delegation'],
-  task_collect: ['delegation'],
-  plan_validate: ['planning'],
-};
 
 function toArtifact(toolName: string, result: {
   success: boolean;
@@ -115,6 +84,7 @@ export class ToolGateway {
 
   private getToolCapabilities(toolName: string): ToolCapability[] {
     const mapped = this.context.toolCapabilitiesByName?.get(toolName);
-    return mapped ?? DEFAULT_TOOL_CAPABILITIES[toolName] ?? [];
+    const capability = CORE_CAPABILITIES[toolName];
+    return mapped ?? (capability ? [capability] : []);
   }
 }

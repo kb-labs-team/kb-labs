@@ -16,13 +16,8 @@ import type {
   DetailedTraceEntry,
 } from '../../contracts/index.js';
 import { loadTrace, formatTraceLoadError } from '../../tracing/index.js';
+import { traceOutcome, traceUsage } from '../../tracing/run-metrics.js';
 import { normalizeTraceEvents } from './trace-event-normalizer.js';
-
-/** Raw shape of llm:call / llm:end events */
-interface LLMCallRaw {
-  response?: { usage?: { inputTokens?: number; outputTokens?: number } };
-  cost?: { totalCost?: number };
-}
 
 /** Raw shape of tool:end / tool:execution events */
 interface ToolEndRaw {
@@ -74,8 +69,8 @@ export default defineCommand({
         taskId: taskId ?? '',
         data: stats,
         summary: {
-          message: `${stats.iterations.total} iterations, ${stats.llm.calls} LLM calls, $${stats.cost.total.toFixed(4)} cost`,
-          severity: stats.errors > 0 ? 'warning' : 'info',
+          message: `${stats.iterations.total} iterations, ${stats.llm.calls ?? 'unknown'} LLM calls, cost ${stats.cost.total === null ? 'unknown' : '$' + stats.cost.total.toFixed(4)}`,
+          severity: stats.status !== 'success' || stats.errors > 0 ? 'warning' : 'info',
           actionable: stats.errors > 5,
         },
       };
@@ -102,37 +97,16 @@ export default defineCommand({
 function calculateStats(events: DetailedTraceEntry[], taskId?: string): StatsResponse {
   const normalized = normalizeTraceEvents(events);
   const iterationSet = new Set<number>();
+  const completed = new Set<number>();
   for (const e of normalized) {
     if (e.iteration > 0) {
       iterationSet.add(e.iteration);
+      if (e.type === 'iteration:end' || e.type === 'iteration:detail') { completed.add(e.iteration); }
     }
   }
 
-  const llmStartEvents = normalized.filter((e) => e.type === 'llm:start' || e.type === 'llm:call' || e.type === 'llm_call');
-  const llmEndEvents = normalized.filter((e) => e.type === 'llm:end' || e.type === 'llm:call');
   const toolEndEvents = normalized.filter((e) => e.type === 'tool:end' || e.type === 'tool:execution' || e.type === 'tool_result');
   const errorEvents = normalized.filter((e) => e.type === 'error:captured' || e.type === 'agent:error' || e.type === 'tool:error');
-
-  // Calculate LLM stats (handle both new and legacy data structures)
-  const inputTokens = llmEndEvents.reduce((sum, e) => {
-    const tokens = (e.raw as LLMCallRaw).response?.usage?.inputTokens || 0;
-    return sum + tokens;
-  }, 0);
-
-  const outputTokens = llmEndEvents.reduce((sum, e) => {
-    const tokens = (e.raw as LLMCallRaw).response?.usage?.outputTokens || 0;
-    return sum + tokens;
-  }, 0);
-
-  const legacyTotalTokens = llmEndEvents.reduce((sum, e) => {
-    const tokens = (e.data.tokensUsed as number | undefined) || 0;
-    return sum + tokens;
-  }, 0);
-
-  const totalCost = llmEndEvents.reduce((sum, e) => {
-    const cost = (e.raw as LLMCallRaw).cost?.totalCost || 0;
-    return sum + cost;
-  }, 0);
 
   // Calculate tool stats (handle both new and legacy formats)
   const toolCounts: Record<string, number> = {};
@@ -160,20 +134,14 @@ function calculateStats(events: DetailedTraceEntry[], taskId?: string): StatsRes
 
   return {
     taskId: taskId || 'unknown',
-    status: errorEvents.length > 0 ? 'failed' : 'success',
+    status: traceOutcome(events),
 
     iterations: {
       total: iterationSet.size,
-      completed: iterationSet.size,
+      completed: completed.size,
     },
 
-    llm: {
-      calls: llmStartEvents.length,
-      inputTokens,
-      outputTokens,
-      // Use explicit tokens if available, otherwise fall back to legacy total
-      totalTokens: (inputTokens + outputTokens) || legacyTotalTokens,
-    },
+    ...traceUsage(events),
 
     tools: {
       totalCalls: toolEndEvents.length,
@@ -187,11 +155,6 @@ function calculateStats(events: DetailedTraceEntry[], taskId?: string): StatsRes
       completedAt,
       totalDurationMs,
       durationFormatted: formatDuration(totalDurationMs),
-    },
-
-    cost: {
-      total: totalCost,
-      currency: 'USD',
     },
 
     errors: errorEvents.length,
@@ -223,15 +186,16 @@ function printHumanReadable(ctx: PluginCommandContextV3, stats: StatsResponse): 
   ctx.ui.write('📊 Trace Statistics\n');
   ctx.ui.write('\n');
 
-  ctx.ui.write(`Status: ${stats.status === 'success' ? '✅ Success' : '❌ Failed'}\n`);
+  ctx.ui.write(`Status: ${stats.status === 'success' ? '✅ Success' : stats.status === 'failed' ? '❌ Failed' : 'Incomplete'}\n`);
   ctx.ui.write(`Iterations: ${stats.iterations.total}\n`);
   ctx.ui.write('\n');
 
   ctx.ui.write('🤖 LLM Usage:\n');
-  ctx.ui.write(`  Calls: ${stats.llm.calls}\n`);
-  ctx.ui.write(`  Input tokens: ${stats.llm.inputTokens.toLocaleString()}\n`);
-  ctx.ui.write(`  Output tokens: ${stats.llm.outputTokens.toLocaleString()}\n`);
-  ctx.ui.write(`  Total tokens: ${stats.llm.totalTokens.toLocaleString()}\n`);
+  ctx.ui.write(`  Calls: ${stats.llm.calls ?? 'unknown'}\n`);
+  ctx.ui.write(`  Input tokens: ${stats.llm.inputTokens?.toLocaleString() ?? 'unknown'}\n`);
+  ctx.ui.write(`  Cached tokens: ${stats.llm.cachedTokens?.toLocaleString() ?? 'unknown'}\n`);
+  ctx.ui.write(`  Output tokens: ${stats.llm.outputTokens?.toLocaleString() ?? 'unknown'}\n`);
+  ctx.ui.write(`  Total tokens: ${stats.llm.totalTokens?.toLocaleString() ?? 'unknown'}\n`);
   ctx.ui.write('\n');
 
   ctx.ui.write('🔧 Tool Usage:\n');
@@ -251,7 +215,7 @@ function printHumanReadable(ctx: PluginCommandContextV3, stats: StatsResponse): 
   ctx.ui.write('\n');
 
   ctx.ui.write('💰 Cost:\n');
-  ctx.ui.write(`  Total: $${stats.cost.total.toFixed(4)} ${stats.cost.currency}\n`);
+  ctx.ui.write(`  Total: ${stats.cost.total === null ? 'unknown' : '$' + stats.cost.total.toFixed(4) + ' ' + stats.cost.currency}\n`);
   ctx.ui.write('\n');
 
   if (stats.errors > 0) {

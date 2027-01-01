@@ -46,7 +46,7 @@ describe('ConversationView streamed transcript rendering', () => {
     finish(4, { ...alpha, status: 'done', success: true, output: 'alpha result', durationMs: 1200 });
     fireEvent.click(first.getByRole('button', { name: /Grep/ }));
     expect(first.getByText('alpha result')).toBeTruthy();
-    expect(first.getByText('1200ms')).toBeTruthy();
+    expect(first.getByText('1.2s')).toBeTruthy();
     expect(second.getByText('100ms')).toBeTruthy();
     expect(second.getByText('beta failure')).toBeTruthy();
     expect(first.queryByText('beta failure')).toBeNull();
@@ -217,11 +217,43 @@ describe('ConversationView streamed transcript rendering', () => {
     const search = screen.getByRole('button', { name: /Search tools.*KB Labs/ });
     expect(search).toBeTruthy();
     fireEvent.click(search);
-    expect(within(search.parentElement!).getByText('List workflow runs')).toBeTruthy();
+    expect(within(search.parentElement!).getAllByText('List workflow runs').length).toBeGreaterThan(0);
     expect(screen.queryByText(/inputSchema/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /List workflow runs.*KB Labs/ }));
     expect(screen.getByText('scheduled-report')).toBeTruthy();
     fireEvent.click(screen.getAllByText('Technical details')[0]!);
     expect(screen.getByText(/inputSchema/)).toBeTruthy();
+  });
+
+  it('shows inline summary and structured fields on first expand for object MCP results', () => {
+    const turn = assistantTurn([
+      {
+        id: 'logs',
+        type: 'tool_use',
+        timestamp: at,
+        toolName: 'mcp.kb-labs.logs_summary',
+        input: {},
+        status: 'done',
+        success: true,
+        durationMs: 144,
+        metadata: { mcpServerId: 'kb-labs', mcpOperation: 'direct' },
+        output: {
+          logSummary: {
+            kind: 'log_summary',
+            windowStartUtc: '2027-01-01T00:00:00Z',
+            counts: { warn: 2, error: 1, fatal: 0 },
+            topSources: ['host', 'agents'],
+          },
+        },
+      },
+    ]);
+    renderConversation([turn]);
+    fireEvent.click(screen.getByRole('button', { name: /1 action/ }));
+    const rowBtn = screen.getByRole('button', { name: /Logs summary.*KB Labs/ });
+    expect(screen.getByText('1 error · 2 warn')).toBeTruthy();
+    fireEvent.click(rowBtn);
+    const expanded = within(rowBtn.parentElement!);
+    expect(expanded.getByText('host, agents')).toBeTruthy();
+    expect(expanded.getByText('warn: 2 · error: 1 · fatal: 0')).toBeTruthy();
   });
 });

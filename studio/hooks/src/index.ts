@@ -63,6 +63,18 @@ export {
   type StudioHostPlatform,
 } from './use-host-bridge.js';
 export {
+  StudioSurfaceProvider,
+  StudioSurfaceHostProvider,
+  useStudioSurface,
+  useStudioSurfaceHost,
+  UISurfaceSlot,
+  type StudioSurfaceAttention,
+  type StudioSurfaceHostBridge,
+  type StudioSurfaceContextValue,
+  type StudioSurfaceSlotProps,
+  type StudioSurfaceHostRenderer,
+} from './surface-context.js';
+export {
   useNativeAppUpdate,
   type UseNativeAppUpdateResult,
 } from './use-native-app-update.js';

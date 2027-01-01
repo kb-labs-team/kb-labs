@@ -70,7 +70,13 @@ export class BudgetMiddleware {
 
     // Expose budget state for Status Block
     ctx.meta.set('budget', 'tokensUsed', used);
+    ctx.meta.set('budget', 'hardLimit', hardLimit);
+    if (this._iterationDeltas.length === DIMINISHING_RETURNS_WINDOW) {
+      const mean = this._iterationDeltas.reduce((sum, n) => sum + n, 0) / this._iterationDeltas.length;
+      ctx.meta.set('budget', 'recentMean', mean);
+    }
     ctx.meta.set('budget', 'maxTokens', this.policy.maxTokens);
+    ctx.meta.set('budget', 'softLimit', Math.min(hardLimit, this.policy.maxTokens * this.policy.softLimitRatio));
 
     if (used >= hardLimit) {
       ctx.meta.set('budget', 'exhausted', true);
@@ -101,6 +107,7 @@ export class BudgetMiddleware {
       this._convergenceNudgeSent = true;
       ctx.run.meta.set('budget', 'convergenceNudgeSent', true);
 
+      const remaining = Math.max(0, Math.floor(this.policy.maxTokens * this.policy.hardLimitRatio - used));
       const utilPct = Math.round((used / this.policy.maxTokens) * 100);
       ctx.run.eventBus.emit('middleware:event', {
         name: 'budget',
@@ -114,7 +121,7 @@ export class BudgetMiddleware {
             role: 'user' as const,
             content:
               `⚠️ TOKEN BUDGET: ${utilPct}% consumed (${used.toLocaleString()}/${this.policy.maxTokens.toLocaleString()} tokens). ` +
-              `You are approaching the limit. Call \`report\` NOW with whatever you have — a partial answer is better than hitting the hard limit with nothing. Do not start new research.`,
+              `${remaining} tokens remaining before the hard limit, including repeated context. Stop broad research. Finish the highest-priority outstanding edit or verification if feasible, then report promptly. Use status="incomplete" for unfinished work and identify the remaining steps.`,
           },
         ],
       };

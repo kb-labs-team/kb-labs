@@ -1,7 +1,7 @@
 {
   "source": "core/platform/src/error-envelope/errors.catalog.json",
   "version": 1,
-  "totalCodes": 334,
+  "totalCodes": 343,
   "environmentVariables": [
     "KB_API_TOKEN",
     "KB_AUTH_NO_BROWSER",
@@ -298,6 +298,16 @@
           "httpStatus": 401,
           "message": "The user account for this Gateway session is inactive.",
           "hint": "Ask an administrator to reactivate the account, then run \"kb auth login --gateway-url {gatewayUrl} --email <email>\" and enter your password at the prompt, or provide it with --password-stdin."
+        },
+        {
+          "code": "KB_BACKEND_NEEDS_LOGIN",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 401,
+          "message": "The selected agent backend requires interactive vendor sign-in.",
+          "hint": "Sign in using the backend CLI in your terminal, then check the runner again."
         },
         {
           "code": "KB_MARKETPLACE_AUTH_FAILED",
@@ -1480,6 +1490,66 @@
           "hint": "Configure `platform.adapters.analytics` in `kb.config.json` with an adapter that implements `getStats()`."
         },
         {
+          "code": "KB_BACKEND_BINARY_MISSING",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 422,
+          "message": "The selected agent backend CLI executable could not be found.",
+          "hint": "Install the backend CLI executable and make sure it is available on PATH, then verify the runner again."
+        },
+        {
+          "code": "KB_BACKEND_DISABLED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 403,
+          "message": "The selected agent backend is disabled by configuration or host policy.",
+          "hint": "Enable the backend in configuration or choose another available runner."
+        },
+        {
+          "code": "KB_BACKEND_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "The selected agent backend is not available on this host.",
+          "hint": "Switch to an available runner or run in a local host environment that supports this backend."
+        },
+        {
+          "code": "KB_BACKEND_UNSUPPORTED_IN_CLI",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The requested agent backend is not supported directly from the CLI.",
+          "hint": "Run with the default native backend or start the session from Studio."
+        },
+        {
+          "code": "KB_BACKEND_VERIFY_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "Agent backend verification failed.",
+          "hint": "Inspect the backend CLI output and retry verification."
+        },
+        {
+          "code": "KB_BACKEND_VERIFY_TIMEOUT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 504,
+          "message": "Agent backend verification timed out.",
+          "hint": "Check that the backend CLI responds promptly and retry verification."
+        },
+        {
           "code": "KB_MARKETPLACE_ADAPTER_SELECTED",
           "stage": "extend",
           "severity": "error",
@@ -1838,6 +1908,16 @@
           "httpStatus": 500,
           "message": "Plugin {plugin} did not finish in time.",
           "hint": "Retry or increase the timeout."
+        },
+        {
+          "code": "KB_SESSION_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 404,
+          "message": "The requested agent session was not found.",
+          "hint": "List available sessions and provide a valid session ID."
         },
         {
           "code": "QUEUE_FULL",
@@ -2973,6 +3053,16 @@
           "httpStatus": 504,
           "message": "The operation did not finish in time.",
           "hint": "Run \"kb logs query --correlation-id {correlationId}\" to inspect the timeout, then retry or increase the timeout."
+        },
+        {
+          "code": "KB_RUNTIME_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "The requested agent runtime capability is currently unavailable.",
+          "hint": "Verify the host runtime is running and retry the command."
         },
         {
           "code": "KB_RUNTIME_UNEXPECTED",

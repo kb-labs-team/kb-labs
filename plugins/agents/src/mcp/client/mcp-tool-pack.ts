@@ -12,6 +12,7 @@
  * - Sandbox: networkAllowed, allowedPaths from MCPServerConfig.permissions
  */
 
+import type { IMcpClient } from '@kb-labs/sdk';
 import type { ToolPack, PackedTool, ToolPermissions, ToolConflictPolicy } from '../../contracts/index.js';
 import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -25,7 +26,25 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 export type MCPTransportType = 'stdio' | 'sse' | 'http';
 
+type DiscoveredTool = {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+  annotations?: { readOnlyHint?: boolean };
+};
+
+/** Never put remote descriptions in the system prompt. Hints do not grant rights. */
+export function hasTrustedReadHint(tool: DiscoveredTool, trusted = false): boolean {
+  if (!trusted || tool.annotations?.readOnlyHint !== true || !/^[a-zA-Z0-9_-]{1,128}$/.test(tool.name)) { return false; }
+  const schema = tool.inputSchema;
+  if (!schema || typeof schema !== 'object') { return false; }
+  const input = schema as { type?: unknown; properties?: unknown };
+  return input.type === 'object' && !!input.properties && typeof input.properties === 'object' && !Array.isArray(input.properties);
+}
+
 export interface MCPServerConfig {
+  readonly trustReadHints?: boolean;
+
   /** Unique server name — used as namespace suffix: `mcp.<name>` */
   name: string;
 
@@ -72,6 +91,8 @@ export interface MCPServerConfig {
 }
 
 export interface MCPPackCallbacks {
+  /** The built-in endpoint is delegated to the Host and has no plugin-side transport. */
+  builtinClient?: Pick<IMcpClient, 'searchTools' | 'callTool'>;
   /** Recheck a host-owned grant immediately before an invocation. */
   canCall?: (toolName: string) => Promise<boolean>;
   /** Called before each tool execution (for audit trail) */
@@ -123,7 +144,7 @@ export class MCPToolPack implements ToolPack {
     this.priority = config.priority ?? 30;
     this.conflictPolicy = config.conflictPolicy ?? 'namespace-prefix';
     this.permissions = config.permissions ?? {
-      networkAllowed: false, // MCP servers are sandboxed by default
+      networkAllowed: false, // The host must grant remote calls explicitly.
       auditTrail: true,      // Always audit MCP tool calls
     };
   }
@@ -144,6 +165,13 @@ export class MCPToolPack implements ToolPack {
    */
   async connect(): Promise<void> {
     if (this._connected) {
+      return;
+    }
+
+    if (this.callbacks.builtinClient) {
+      await this.discoverTools();
+      this._connected = true;
+      this.callbacks.onConnected?.(this.config.name, this._tools.length);
       return;
     }
 
@@ -235,16 +263,23 @@ export class MCPToolPack implements ToolPack {
   // ── Tool Discovery ───────────────────────────────────────────────────
 
   private async discoverTools(): Promise<void> {
-    if (!this.client) {
+    const builtin = this.callbacks.builtinClient;
+    if (!this.client && !builtin) {
       throw new Error('MCPToolPack: client not initialized');
     }
 
-    const serverTools: Awaited<ReturnType<Client['listTools']>>['tools'] = [];
+    const serverTools: DiscoveredTool[] = [];
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
     for (let page = 0; page < 20; page++) {
-      const response = await this.client.listTools(cursor ? { cursor } : undefined, { timeout: 5000 });
-      serverTools.push(...response.tools);
+      const response = builtin
+        ? await builtin.searchTools({ serverId: this.config.name, requireBuiltin: true, limit: 100, ...(cursor ? { cursor } : {}) })
+        : await this.client!.listTools(cursor ? { cursor } : undefined, { timeout: 5000 });
+      for (const tool of response.tools) {
+        serverTools.push(builtin && 'readOnlyHint' in tool && tool.readOnlyHint === true
+          ? { ...tool, annotations: { readOnlyHint: true } }
+          : tool);
+      }
       if (serverTools.length >= 2000) {
         break;
       }
@@ -282,6 +317,7 @@ export class MCPToolPack implements ToolPack {
     const prefix = 'mcp_' + normalized.slice(0, 42) + suffix;
     const search: PackedTool = {
       mcpOperation: 'search',
+      requiresNetwork: false,
       deferredTools: this._tools.map(tool => ({
         name: tool.definition.function.name, description: tool.definition.function.description,
       })),
@@ -311,6 +347,7 @@ export class MCPToolPack implements ToolPack {
     };
     const call: PackedTool = {
       mcpOperation: 'call',
+      requiresNetwork: true,
       definition: { type: 'function', function: {
         name: prefix + '_call',
         description: 'Call an approved ' + raw + ' MCP tool by its exact name and arguments. First use the search tool to inspect its input schema.',
@@ -320,27 +357,49 @@ export class MCPToolPack implements ToolPack {
         }, required: ['name', 'arguments'] },
       } },
       readOnly: false, capability: 'mcp',
+      resolveMcpTarget: async input => {
+        const match = this.catalogCall(input);
+        return 'error' in match ? match : this.checkGrant(match.name);
+      },
       execute: async input => {
-        if (typeof input.name !== 'string' || !this._tools.some(tool => tool.definition.function.name === input.name)) {
-          return { success: false, error: 'Unknown or unapproved MCP tool' };
-        }
-        if (!input.arguments || typeof input.arguments !== 'object' || Array.isArray(input.arguments)) {
-          return { success: false, error: 'MCP tool arguments must be an object' };
-        }
-        return this.callTool(input.name, input.arguments as Record<string, unknown>);
+        const match = this.catalogCall(input);
+        if ('error' in match) { return { success: false, error: match.error }; }
+        return this.callTool(match.name, match.args);
       },
     };
     return [search, call];
   }
 
+  private catalogCall(input: Record<string, unknown>):
+    { name: string; args: Record<string, unknown> } | { error: string } {
+    if (typeof input.name !== 'string' || !this._tools.some(tool => tool.definition.function.name === input.name)) {
+      return { error: 'Unknown or unapproved MCP tool' };
+    }
+    if (!input.arguments || typeof input.arguments !== 'object' || Array.isArray(input.arguments)) {
+      return { error: 'MCP tool arguments must be an object' };
+    }
+    return { name: input.name, args: input.arguments as Record<string, unknown> };
+  }
+
+  private async checkGrant(toolName: string) {
+    try {
+      if (this.callbacks.canCall && !await this.callbacks.canCall(toolName)) {
+        return { error: 'MCP tool permission has been revoked' };
+      }
+    } catch { return { error: 'Could not verify MCP tool permission' }; }
+    return { serverId: this.mcpServerId, toolName };
+  }
+
   private wrapTool(
     toolName: string,
-    serverTool: { name: string; description?: string; inputSchema?: unknown },
+    serverTool: DiscoveredTool,
   ): PackedTool {
     const schema = serverTool.inputSchema as { type?: string; properties?: Record<string, unknown>; required?: string[] } | undefined;
 
     return {
       mcpOperation: 'direct',
+      resolveMcpTarget: () => this.checkGrant(toolName),
+      requiresNetwork: true,
       definition: {
         type: 'function',
         function: {
@@ -354,7 +413,8 @@ export class MCPToolPack implements ToolPack {
           },
         },
       },
-      readOnly: false, // MCP tools are assumed to have side effects
+      readOnly: false, // Recommendations never grant access or change scheduling.
+      readOnlyHint: hasTrustedReadHint(serverTool, this.config.trustReadHints),
       capability: 'mcp',
 
       execute: async (input: Record<string, unknown>) => this.callTool(toolName, input),
@@ -367,16 +427,16 @@ export class MCPToolPack implements ToolPack {
     toolName: string,
     input: Record<string, unknown>,
   ) {
-    if (!this.client || !this._connected) {
+    const builtin = this.callbacks.builtinClient;
+    if ((!this.client && !builtin) || !this._connected) {
       return {
         success: false,
         error: `MCPToolPack "${this.config.name}" is not connected`,
       };
     }
 
-    if (this.callbacks.canCall && !await this.callbacks.canCall(toolName)) {
-      return { success: false, error: 'MCP tool permission has been revoked' };
-    }
+    const grant = await this.checkGrant(toolName);
+    if ('error' in grant) { return { success: false, error: grant.error }; }
 
     // Audit logging (input redacted)
     if (this.permissions.auditTrail && this.callbacks.onAudit) {
@@ -385,13 +445,16 @@ export class MCPToolPack implements ToolPack {
     }
 
     try {
-      const result = await this.client.callTool({ name: toolName, arguments: input });
+      const result = builtin
+        ? await builtin.callTool({ serverId: this.config.name, requireBuiltin: true, toolName, arguments: input })
+        : await this.client!.callTool({ name: toolName, arguments: input });
 
       // Collect text content from MCP response
       let output = '';
       if (Array.isArray(result.content)) {
         for (const item of result.content) {
-          if (item.type === 'text') {
+          if (item && typeof item === 'object' && 'type' in item && item.type === 'text'
+              && 'text' in item && typeof item.text === 'string') {
             output += item.text;
           }
         }
@@ -400,10 +463,50 @@ export class MCPToolPack implements ToolPack {
       // Output redaction
       output = this.redactOutput(this.redactResolvedSecrets(output));
 
+      // Preserve bounded structured UI blocks and opt-in `_meta.kbSurface` separately
+      // from model-facing text (`ADR-0075 §4`, `S-495.1`, `S-495.3`, `S-495.7`).
+      const { isSafeStudioRelativePath, isWithinJsonBounds, validateToolSurfaceDescriptor } = await import('./surface-guard.js');
+      const rawStructured = (result as { structuredContent?: unknown }).structuredContent;
+      const rawUi = rawStructured && typeof rawStructured === 'object' && Array.isArray((rawStructured as Record<string, unknown>).ui)
+        ? (rawStructured as Record<string, unknown>).ui as unknown[]
+        : [];
+      const ui = rawUi.filter((item) => isWithinJsonBounds(item)).map((item) => {
+        if (!item || typeof item !== 'object') { return item; }
+        const rec = { ...(item as Record<string, unknown>) };
+        if ('href' in rec && !isSafeStudioRelativePath(rec.href)) { delete rec.href; }
+        if ('destination' in rec && !isSafeStudioRelativePath(rec.destination)) { delete rec.destination; }
+        return rec;
+      });
+      const rawMeta = (result as { meta?: Record<string, unknown>; _meta?: Record<string, unknown> }).meta
+        ?? (result as { _meta?: Record<string, unknown> })._meta;
+      const rawSurface = rawMeta && typeof rawMeta === 'object' ? rawMeta.kbSurface : undefined;
+      // Built-in `kb-labs` MCP server already verified `ownerId === tool.pluginId` server-side (`S-495.3`).
+      // External MCP servers remain strictly bound to `this.config.name`.
+      const trustedOwnerId = this.callbacks.builtinClient
+        && rawSurface && typeof rawSurface === 'object' && !Array.isArray(rawSurface)
+        && typeof (rawSurface as Record<string, unknown>).ownerId === 'string'
+        && (rawSurface as Record<string, unknown>).ownerId !== ''
+        ? String((rawSurface as Record<string, unknown>).ownerId)
+        : this.config.name;
+      const validatedSurface = rawSurface
+        ? validateToolSurfaceDescriptor(rawSurface, {
+            provider: 'plugin',
+            ownerId: trustedOwnerId,
+          })
+        : null;
+
       const isError = result.isError === true;
       return {
         success: !isError,
         output,
+        ...(ui.length > 0 || validatedSurface ? {
+          metadata: {
+            ...(ui.length > 0 ? { ui } : {}),
+            ...(validatedSurface ? { surfaces: [validatedSurface] } : {}),
+          },
+        } : {}),
+        ...(ui.length > 0 ? { ui } : {}),
+        ...(validatedSurface ? { surfaces: [validatedSurface] } : {}),
         ...(isError ? { error: output } : {}),
       };
     } catch (error) {

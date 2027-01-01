@@ -51,6 +51,7 @@ shards:
     description: Studio agent chat experience
     specs:
       - suites/studio/agent-chat-experience.journey.yaml
+      - suites/studio/agent-rethink-experience.journey.yaml
   - name: studio-live-ui
     tier: core
     description: Studio visuals, navigation, responsive routes, live i18n, release train UI, and parity

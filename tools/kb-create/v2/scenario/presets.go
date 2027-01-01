@@ -171,6 +171,7 @@ func CompilePreset(preset Preset, base contracts.InstallRequest, extraAnswers ma
 		if resolveErr != nil {
 			return contracts.InstallRequest{}, resolveErr
 		}
+		specs = OfficialMarketplaceSpecsForChannel(specs, base.Platform.Channel)
 		base.MarketplaceInstallSpecs = AppendUniqueMarketplaceSpecs(base.MarketplaceInstallSpecs, specs)
 	}
 	if base.Components == nil {

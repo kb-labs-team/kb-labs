@@ -674,6 +674,22 @@ test('stampManifestVersionText preserves indentation, CRLF, and trailing newline
   );
 });
 
+// case: S-268.16
+test('packed Marketplace manifests reject platform runtime dependencies and accept peers', () => {
+  const identity = { expectedName: '@kb-labs/agents', expectedVersion: '2.124.0' };
+  const manifest = { name: identity.expectedName, version: identity.expectedVersion };
+  for (const field of ['dependencies', 'optionalDependencies']) {
+    assert.throws(() => verifyPackedTarballIdentity({
+      ...identity,
+      packedManifest: { ...manifest, [field]: { '@kb-labs/sdk': '2.124.0' } },
+    }), /platform runtime dependency.*@kb-labs\/sdk/);
+  }
+  assert.deepEqual(verifyPackedTarballIdentity({
+    ...identity,
+    packedManifest: { ...manifest, peerDependencies: { '@kb-labs/sdk': '2.124.0' } },
+  }), { name: identity.expectedName, version: identity.expectedVersion });
+});
+
 test('packMarketplacePackageWithStampedVersion stamps tarball version and always restores original package.json bytes', () => {
   const tempRoot = mkdtempSync(join(tmpdir(), 'kb-mp-pack-stamp-'));
   try {

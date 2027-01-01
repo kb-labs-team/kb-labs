@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
-import { DEFAULT_FEATURE_FLAGS } from '@kb-labs/agents/contracts';
+import { DEFAULT_FEATURE_FLAGS } from '../../src/contracts/index.js';
 import { MiddlewarePipeline } from '../../src/core/middleware/pipeline.js';
-import type { AgentMiddleware, RunContext, LLMCtx, ToolExecCtx, ToolOutput, ControlAction } from '@kb-labs/agents/sdk';
+import type { AgentMiddleware, RunContext, LLMCtx, ToolExecCtx, ToolOutput, ControlAction } from '../../src/sdk/index.js';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -160,6 +160,18 @@ describe('MiddlewarePipeline', () => {
     });
   });
 
+  // case: S-472.7
+  it('releases the deadline after a completed hook', async () => {
+    vi.useFakeTimers();
+    try {
+      const pipeline = new MiddlewarePipeline([
+        makeMiddleware({ name: 'quick', order: 10, beforeLLMCall: () => ({ temperature: 0.1 }) }),
+      ], { featureFlags: defaultFlags });
+      await pipeline.beforeLLMCall(makeLLMCtx());
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   describe('timeout enforcement', () => {
     it('times out slow middleware with fail-open', async () => {
       const onError = vi.fn();
@@ -209,6 +221,25 @@ describe('MiddlewarePipeline', () => {
   });
 
   describe('beforeLLMCall — LLMCallPatch merging', () => {
+    // case: S-472.4
+    it('composes filtered messages and tools before adding a reminder', async () => {
+      const ctx = makeLLMCtx();
+      ctx.tools.push({ name: 'removed', description: 'hidden', inputSchema: {} });
+      const pipeline = new MiddlewarePipeline([
+        makeMiddleware({ name: 'filter', order: 10, beforeLLMCall: () => ({
+          messages: [{ role: 'user', content: 'filtered' }], tools: [],
+        }) }),
+        makeMiddleware({ name: 'memory', order: 20, beforeLLMCall: current => ({
+          messages: [...current.messages, { role: 'system', content: 'remember' }], tools: [...current.tools],
+        }) }),
+      ], { featureFlags: defaultFlags });
+      const patch = await pipeline.beforeLLMCall(ctx);
+      expect(patch.messages?.map(msg => msg.content)).toEqual(['filtered', 'remember']);
+      expect(patch.tools).toEqual([]);
+      expect(ctx.messages[0]?.content).toBe('hello');
+      expect(ctx.tools).toHaveLength(1);
+    });
+
     it('merges patches from multiple middlewares', async () => {
       const pipeline = new MiddlewarePipeline(
         [

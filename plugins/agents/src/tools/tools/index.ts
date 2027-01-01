@@ -12,6 +12,8 @@
  */
 
 import type { ToolContext } from '../types.js';
+import { readProjectSkill } from '../../core/prompt/project-instructions.js';
+import { toolError } from './shared/tool-error.js';
 import { ToolRegistry } from '../registry.js';
 import { createMcpAgentTools, createPluginProposeEnableTool } from '../../mcp/agent-tools.js';
 import { createThreadTools } from './threads/thread-tools.js';
@@ -70,7 +72,7 @@ import { createTaskSubmitTool, createTaskStatusTool, createTaskCollectTool } fro
 
 // ── Interaction ─────────────────────────────────────────────────────────────
 
-import { createAskUserTool } from './interaction/interaction.js';
+import { createAskUserTool, hasInteractiveTerminal } from './interaction/interaction.js';
 import { createAskParentTool, createReportTool } from './interaction/reporting.js';
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -84,6 +86,27 @@ export function createToolRegistry(context: ToolContext): ToolRegistry {
   const allowed = context.allowedTools;
   const allow = (name: string) => !allowed || allowed.has(name);
   const registry = new ToolRegistry(context);
+
+  if (allow('skill_read')) {
+    registry.register({
+      definition: {
+        type: 'function',
+        function: {
+          name: 'skill_read',
+          description: 'Read one enabled skill from the catalog by name without the $ prefix.',
+          parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+        },
+      },
+      executor: ({ name }) => {
+        const skill = typeof name === 'string'
+          ? readProjectSkill(context.workingDir, name, false, context.sessionRootDir) : null;
+        return skill ? { success: true, output: skill.content } : toolError({
+          code: 'SKILL_UNAVAILABLE', message: 'Unknown or disabled skill.', retryable: false,
+          hint: 'Use an enabled name from the skill catalog without the $ prefix.',
+        });
+      },
+    });
+  }
 
   // ── Filesystem ──
   if (allow('fs_write')) {registry.register(createFsWriteTool(context));}
@@ -127,7 +150,7 @@ export function createToolRegistry(context: ToolContext): ToolRegistry {
   if (allow('plan_write')) { registry.register(createPlanWriteTool(context)); }
 
   // ── Interaction ──
-  if (allow('ask_user')) {registry.register(createAskUserTool(context));}
+  if (allow('ask_user') && hasInteractiveTerminal()) {registry.register(createAskUserTool(context));}
   if (allow('ask_parent')) {registry.register(createAskParentTool(context));}
   if (allow('report')) {registry.register(createReportTool(context));}
 

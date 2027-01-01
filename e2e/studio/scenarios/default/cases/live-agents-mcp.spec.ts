@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type APIRequestContext } from '@playwright/test';
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js';
 import { connectToInstalledStudio, openInstalledStudio, readStudioRegistry } from '../../installed-studio';
 
@@ -132,4 +132,283 @@ test('live agents MCP test endpoint preserves allowlist contract without secret 
     };
     expect((verifyBody.data ?? verifyBody).servers ?? []).toEqual(servers);
   }
+});
+
+test('built-in MCP discovers a project log summary and returns bounded metadata @S-374.15 @S-374.11 @S-374.13', async ({ request }) => {
+  const projectId = requireActiveProjectId();
+  await connectToInstalledStudio(request);
+  const servers = await request.get(mcpServersUrl(projectId));
+  expect(servers.status()).toBe(200);
+  const body = await servers.json();
+  const { builtin } = body.data ?? body;
+  expect(builtin.url).toContain(`/api/v1/projects/${encodeURIComponent(projectId)}/mcp`);
+  const testUrl = `${GATEWAY.replace(/\/+$/, '')}/api/v1/platform/mcp/test`;
+  const result = await request.post(testUrl, { data: {
+    scope: 'project', projectId, config: { ...builtin, enabled: false, allowedTools: [] },
+  } });
+  expect(result.status()).toBe(200);
+  const discovery = await result.json();
+  const name = 'kb-labs__logs_summary';
+  expect((discovery.data ?? discovery).discovery.tools).toContainEqual(expect.objectContaining({ name }));
+
+  const now = Date.now();
+  const args = { from: new Date(now - 60_000).toISOString(), to: new Date(now).toISOString() };
+  const response = await request.post(`${GATEWAY.replace(/\/+$/, '')}/api/v1/projects/${encodeURIComponent(projectId)}/mcp`, {
+    headers: { accept: 'application/json, text/event-stream' },
+    data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+  });
+  expect(response.status()).toBe(200);
+  const raw = await response.text();
+  const message = raw.split(/\r?\n/).find(line => line.startsWith('data:'));
+  const payload = JSON.parse(message ? message.slice(5) : raw);
+  expect(payload.result.structuredContent).toMatchObject({
+    ok: true, data: { ...args, complete: expect.any(Boolean), errorSources: expect.any(Array), counts: { warn: expect.any(Number), error: expect.any(Number) } },
+  });
+  expect(payload.result.structuredContent.data.example ?? {}).not.toHaveProperty('message');
+});
+
+async function withScaffoldPreview(
+  request: APIRequestContext,
+  check: (preview: (args: Record<string, unknown>) => Promise<{
+    isError?: boolean; content: Array<{ text: string }>; structuredContent?: unknown;
+  }>) => Promise<void>,
+) {
+  await connectToInstalledStudio(request);
+  const projectId = requireActiveProjectId();
+  const base = new URL(GATEWAY);
+  const url = new URL('/api/v1/projects/' + encodeURIComponent(projectId) + '/mcp', base);
+  let grant: { token: string; tokenRecord: { tokenId: string } } | undefined;
+  if (process.env.KB_ACCESS_MODE !== 'secured') {
+    expect(['localhost', '127.0.0.1', '[::1]']).toContain(base.hostname);
+    // Keep the short-lived local grant out of Playwright traces.
+    const created = await fetch(new URL('/auth/tokens', base), {
+      method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Journey scaffold preview', purpose: 'mcp', expiresInDays: 1,
+        allowedProjectIds: [projectId], allowedPermissions: ['projects:read'] }),
+    });
+    expect(created.status).toBe(201);
+    const receipt = await created.json();
+    grant = receipt.data ?? receipt;
+  }
+  try {
+    await check(async args => {
+      const headers = { accept: 'application/json, text/event-stream', 'content-type': 'application/json' };
+      const data = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: {
+        name: 'kb-labs__scaffold_preview', arguments: { name: 'ops-board', ...args },
+      } };
+      const response = grant
+        ? await fetch(url, { method: 'POST', redirect: 'error', body: JSON.stringify(data),
+          headers: { ...headers, authorization: 'Bearer ' + grant.token } })
+        : await request.post(url.href, { headers, data });
+      expect(typeof response.status === 'number' ? response.status : response.status()).toBe(200);
+      const raw = await response.text();
+      const message = raw.split(/\r?\n/).find(line => line.startsWith('data:'));
+      return JSON.parse(message ? message.slice(5) : raw).result;
+    });
+  } finally {
+    if (grant) {
+      const revoked = await fetch(new URL('/auth/tokens/' + encodeURIComponent(grant.tokenRecord.tokenId) + '/revoke', base),
+        { method: 'POST', redirect: 'error' });
+      expect(revoked.ok).toBe(true);
+    }
+  }
+}
+
+test('scaffold preview returns a dry run and actual Studio wiring @S-003.13', async ({ request }) => {
+  await withScaffoldPreview(request, async preview => {
+    const result = await preview({ name: 'approvals', blocks: ['base', 'cli', 'studio'] });
+    expect(result.structuredContent).toMatchObject({
+      ok: true, data: {
+        command: expect.stringContaining('--dry-run'),
+        files: expect.arrayContaining(['src/studio/pages/OverviewPage.tsx']),
+        cliCommands: expect.arrayContaining(['approvals ping']),
+        studioPages: [expect.objectContaining({ route: '/p/approvals', entry: './OverviewPage' })],
+      },
+    });
+  });
+});
+
+async function workflowDefinition(request: APIRequestContext, id: string) {
+  await connectToInstalledStudio(request);
+  const response = await request.post(`${GATEWAY.replace(/\/+$/, '')}/api/v1/projects/${encodeURIComponent(requireActiveProjectId())}/mcp`, {
+    headers: { accept: 'application/json, text/event-stream' },
+    data: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: {
+      name: 'workflow__workflow_defs_view', arguments: { id, json: true },
+    } },
+  });
+  expect(response.status()).toBe(200);
+  const raw = await response.text();
+  const message = raw.split(/\r?\n/).find(line => line.startsWith('data:'));
+  const envelope = JSON.parse(message ? message.slice(5) : raw).result.structuredContent;
+  expect(envelope.ok).toBe(true);
+  const definition = JSON.parse(envelope.data);
+  return definition;
+}
+
+test('dependent workflow hides commands and stops on workspace patch failure @S-045.14', async ({ request }) => {
+  const id = process.env.KB_STUDIO_PATCH_WORKFLOW_ID;
+  test.skip(!id, 'Requires the check → test fixture with optional lint and a workspace patch requesting continuation');
+  const definition = await workflowDefinition(request, id!);
+  expect(definition).toMatchObject({ ok: true, data: { id, execution: {
+    implementation: {
+      worker: 'services/workflow/daemon/src/worker.ts',
+      coordinator: 'services/workflow/engine/src/run-coordinator.ts',
+    },
+    truncated: false,
+  } } });
+  expect(definition.data.execution.jobs).toEqual([
+    { id: 'check', runsOn: 'local', needs: [], steps: [
+      { name: 'lint', uses: 'builtin:shell', continueOnError: true },
+      { name: 'patch', uses: 'builtin:workspace-patch', continueOnError: false },
+    ] },
+    { id: 'test', runsOn: 'local', needs: ['check'], steps: [
+      { name: 'test', uses: 'builtin:shell', continueOnError: false },
+    ] },
+  ]);
+});
+
+test('healthcheck exposes the effective failure policy through project MCP @S-045.15', async ({ request }) => {
+  test.skip(process.env.KB_STUDIO_WORKFLOW_ID !== 'healthcheck', 'Requires the standard healthcheck fixture');
+  const definition = await workflowDefinition(request, 'healthcheck');
+  expect(definition).toMatchObject({ ok: true, data: { id: 'healthcheck', execution: {
+    implementation: {
+      worker: 'services/workflow/daemon/src/worker.ts',
+      coordinator: 'services/workflow/engine/src/run-coordinator.ts',
+    },
+    truncated: false,
+  } } });
+  expect(definition.data.execution.jobs).toEqual([{
+    id: 'check', runsOn: 'local', needs: [],
+    steps: ['Install dependencies', 'Build', 'Lint', 'Test'].map(name => ({
+      name, uses: 'builtin:shell', continueOnError: name === 'Lint',
+    })),
+  }]);
+});
+
+test('project log summaries respect scoped grants and revocation @S-374.16', async ({ request }) => {
+  const projectId = requireActiveProjectId();
+  await connectToInstalledStudio(request);
+  test.skip(process.env.KB_ACCESS_MODE === 'secured', 'S-374.16 exercises local MCP tokens');
+  const base = new URL(GATEWAY);
+  expect(['localhost', '127.0.0.1', '[::1]']).toContain(base.hostname);
+  const endpoint = new URL('/api/v1/projects/' + encodeURIComponent(projectId) + '/mcp', base);
+  const name = 'kb-labs__logs_summary';
+  const now = Date.now();
+  const args = { from: new Date(now - 60000).toISOString(), to: new Date(now).toISOString() };
+  // Keep the ephemeral local token outside Playwright trace attachments.
+  for (const granted of [false, true]) {
+    const created = await fetch(new URL('/auth/tokens', base), {
+      method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Journey log summary', purpose: 'mcp', expiresInDays: 1,
+        allowedProjectIds: [projectId], allowedPermissions: granted
+          ? ['projects:read', 'project-log-summary:read'] : ['projects:read'] }),
+    });
+    expect(created.status).toBe(201);
+    const receipt = await created.json();
+    const { token, tokenRecord } = receipt.data ?? receipt;
+    const rpc = (method: string) => fetch(endpoint, {
+      method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json',
+        accept: 'application/json, text/event-stream', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method,
+        ...(method === 'tools/call' ? { params: { name, arguments: args } } : {}) }),
+    });
+    const read = async (method: string) => {
+      const response = await rpc(method);
+      expect(response.status).toBe(200);
+      const raw = await response.text();
+      return JSON.parse(raw.split(/\r?\n/).find(line => line.startsWith('data:'))?.slice(5) ?? raw).result;
+    };
+    try {
+      const list = await read('tools/list');
+      expect(list.tools.some((tool: { name: string }) => tool.name === name)).toBe(granted);
+      const result = await read('tools/call');
+      if (granted) {
+        expect(result.structuredContent).toMatchObject({ ok: true, data: { ...args, counts: { error: expect.any(Number) } } });
+        expect(result.structuredContent.data.example ?? {}).not.toHaveProperty('message');
+      } else {
+        expect(result.structuredContent).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
+      }
+    } finally {
+      const revoked = await fetch(new URL('/auth/tokens/' + encodeURIComponent(tokenRecord.tokenId) + '/revoke', base),
+        { method: 'POST', redirect: 'error' });
+      expect(revoked.ok).toBe(true);
+    }
+    const after = await rpc('tools/call');
+    await after.body?.cancel();
+    expect(after.status).toBe(401);
+  }
+});
+
+test('workflow MCP returns compact evidence and the full page on demand @S-374.20', async () => {
+  const workflow = process.env.KB_TEST_FAILED_WORKFLOW;
+  test.skip(!workflow || process.env.KB_ACCESS_MODE !== 'local', 'Requires an isolated local project with a failed workflow run');
+  const projectId = requireActiveProjectId();
+  const base = new URL(GATEWAY);
+  expect(['localhost', '127.0.0.1', '[::1]']).toContain(base.hostname);
+  const endpoint = new URL('/api/v1/projects/' + encodeURIComponent(projectId) + '/mcp', base);
+  const created = await fetch(new URL('/auth/tokens', base), {
+    method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Journey workflow evidence', purpose: 'mcp', expiresInDays: 1,
+      allowedProjectIds: [projectId], allowedPermissions: ['projects:read', 'workflows:read'] }),
+  });
+  expect(created.status).toBe(201);
+  const receipt = await created.json();
+  const { token, tokenRecord } = receipt.data ?? receipt;
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const response = await fetch(endpoint, {
+      method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json',
+        accept: 'application/json, text/event-stream', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    const result = JSON.parse(raw.split(/\r?\n/).find(line => line.startsWith('data:'))?.slice(5) ?? raw).result;
+    expect(result.structuredContent.ok).toBe(true);
+    const page = JSON.parse(result.structuredContent.data);
+    expect(page.ok).toBe(true);
+    return page.data;
+  };
+  try {
+    const name = 'workflow__workflow_runs_list';
+    const args = { workflow, status: 'failed', limit: 1 };
+    const compact = await call(name, args);
+    const original = await call(name, { ...args, full: true });
+    const run = original.runs[0];
+    expect(compact.runs[0]).toMatchObject({ id: run.id, status: 'failed', startedAt: run.startedAt });
+    expect(compact.runs[0]).not.toHaveProperty('metadata');
+    expect(compact.runs[0]).not.toHaveProperty('trigger');
+    expect(JSON.stringify(compact).length).toBeLessThan(JSON.stringify(original).length);
+    const logsName = 'workflow__workflow_runs_logs';
+    const logs = await call(logsName, { 'run-id': run.id });
+    const full = await call(logsName, { 'run-id': run.id, full: true });
+    expect(full.logs.length).toBeGreaterThan(0);
+    expect(logs.logs.length + logs.omitted).toBe(full.logs.length);
+    if (logs.omitted) expect(logs.partial).toBe(true);
+    for (const log of logs.logs) {
+      expect(full.logs.some((entry: { message: string }) => entry.message === log.message)).toBe(true);
+      expect(log).not.toHaveProperty('context');
+    }
+  } finally {
+    const revoked = await fetch(new URL('/auth/tokens/' + encodeURIComponent(tokenRecord.tokenId) + '/revoke', base),
+      { method: 'POST', redirect: 'error' });
+    expect(revoked.ok).toBe(true);
+  }
+});
+
+test('scaffold preview explains invalid generator arguments and accepts valid layouts @S-003.14', async ({ request }) => {
+  await withScaffoldPreview(request, async preview => {
+    const scope = await preview({ scope: 'plugin' });
+    expect(scope.isError).toBe(true);
+    expect(scope.content[0].text).toContain('@acme');
+    const blocks = await preview({ blocks: ['cli', 'studio-page'] });
+    expect(blocks.isError).toBe(true);
+    expect(blocks.content[0].text).toMatch(/\bstudio\b/);
+    expect(blocks.content[0].text).not.toContain('KB_RUNTIME_UNEXPECTED');
+    for (const mode of ['standalone', 'in-workspace']) {
+      const valid = await preview({ mode, scope: '@plugin', blocks: ['cli', 'studio'] });
+      expect(valid.structuredContent).toMatchObject({
+        ok: true, data: { command: expect.stringContaining('--dry-run'), files: expect.arrayContaining(['src/manifest.ts']) },
+      });
+    }
+  });
 });

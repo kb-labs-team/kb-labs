@@ -15,7 +15,8 @@
 
 import { promises as fs, mkdirSync, statSync, readFileSync, appendFileSync } from 'fs';
 import path from 'path';
-import type { Tracer, TraceEntry } from '../contracts/index.js';
+import { runMetric, traceOutcome, traceUsage } from './run-metrics.js';
+import type { AgentEvent, Tracer, TraceEntry } from '../contracts/index.js';
 import type { DetailedTraceEntry } from '../contracts/index.js';
 import { redactTraceEvent } from './privacy-redactor.js';
 import { resolveTraceDir } from './trace-loader.js';
@@ -81,7 +82,7 @@ export interface TraceIndex {
   };
 
   cost: {
-    totalCost: number;
+    totalCost: number | null;
     currency: 'USD';
   };
 
@@ -165,6 +166,21 @@ export class IncrementalTraceWriter implements Tracer {
   private config: TraceConfig;
   private taskId: string;
   private startTime: string;
+  private readonly iterations = new Map<string, number>();
+
+  record(event: AgentEvent): void {
+    const metric = runMetric(event);
+    if (!metric || !this.config.enabled) { return; }
+    const actor = event.agentId ?? '';
+    if (event.type === 'iteration:start') { this.iterations.set(actor, event.data.iteration); }
+    try {
+      appendFileSync(this.filepath, JSON.stringify({
+        iteration: this.iterations.get(actor), ...metric, runId: this.taskId, seq: ++this.seq,
+      }) + '\n', { encoding: 'utf-8', mode: 0o600 });
+    } catch {
+      console.warn('[IncrementalTraceWriter] Unable to append run metric');
+    }
+  }
 
   constructor(
     taskId: string,
@@ -281,7 +297,7 @@ export class IncrementalTraceWriter implements Tracer {
         summary: {
           totalEvents: entries.length,
           iterations: stats.iterations.size,
-          status: stats.errors > 0 ? 'failed' : 'success',
+          status: traceOutcome(entries),
           eventCounts: stats.eventCounts,
         },
 
@@ -292,7 +308,7 @@ export class IncrementalTraceWriter implements Tracer {
         },
 
         cost: {
-          totalCost: stats.totalCost,
+          totalCost: traceUsage(entries).cost.total,
           currency: 'USD',
         },
 
@@ -407,7 +423,6 @@ export class IncrementalTraceWriter implements Tracer {
   private calculateIndexStatistics(entries: Record<string, unknown>[]): {
     eventCounts: Record<string, number>;
     iterations: Map<number, { eventCount: number; llmCalls: number; toolCalls: number }>;
-    totalCost: number;
     errors: number;
     memory?: {
       totalFactsAdded: number;
@@ -423,7 +438,6 @@ export class IncrementalTraceWriter implements Tracer {
   } {
     const eventCounts: Record<string, number> = {};
     const iterations = new Map<number, { eventCount: number; llmCalls: number; toolCalls: number }>();
-    let totalCost = 0;
     let errors = 0;
 
     // Memory stats accumulators
@@ -455,10 +469,6 @@ export class IncrementalTraceWriter implements Tracer {
 
         if (entryType === 'llm:end') {
           iter.llmCalls++;
-          const cost = entry['cost'];
-          if (cost !== null && typeof cost === 'object') {
-            totalCost += Number((cost as Record<string, unknown>)['totalCost']) || 0;
-          }
         }
 
         if (entryType === 'tool:end') {
@@ -467,7 +477,7 @@ export class IncrementalTraceWriter implements Tracer {
       }
 
       // Count errors
-      if (entryType === 'error:captured') {
+      if (entryType === 'error:captured' || entryType === 'agent:error' || entryType === 'tool:error') {
         errors++;
       }
 
@@ -508,7 +518,6 @@ export class IncrementalTraceWriter implements Tracer {
     return {
       eventCounts,
       iterations,
-      totalCost,
       errors,
       memory: hasMemoryEvents
         ? {

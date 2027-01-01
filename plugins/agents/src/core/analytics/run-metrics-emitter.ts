@@ -34,7 +34,7 @@ export interface RegressionMetrics {
   iterationsUsed: number;
   iterationBudget: number;
   iterationUtilization: number;
-  qualityScore: number;
+  qualityScore: number | null;
   qualityGateStatus: string;
 }
 
@@ -67,7 +67,7 @@ export interface RunKpiPayload {
   phaseTransitionCount: number;
   phaseTransitions: unknown[];
   ledger: { failedSteps: number; pendingSteps: number };
-  qualityGate: { status: string; score: number; reasons: string[] } | null;
+  qualityGate: { status: 'pass' | 'partial' | 'fail'; score: number | null; reasons: string[] } | null;
   /** Fraction of iterations that repeated intent without new evidence. */
   repeatNoEvidenceRate?: number;
 }
@@ -195,10 +195,6 @@ export class RunMetricsEmitter {
     if (!ctx.analytics) {
       return;
     }
-    const qualityGateStatus = payload.qualityGate?.status ?? (payload.success ? 'pass' : 'partial');
-    const qualityScore = payload.qualityGate?.score ?? (payload.success ? 1 : 0);
-    const qualityReasons = payload.qualityGate?.reasons ?? [];
-
     const toolCallsTotal = payload.toolCallsTotal;
     const driftRate =
       toolCallsTotal > 0
@@ -219,11 +215,6 @@ export class RunMetricsEmitter {
 
     const fullPayload = {
       ...payload,
-      qualityGate: {
-        status: qualityGateStatus,
-        score: qualityScore,
-        reasons: qualityReasons,
-      },
       escalated: this.tierEscalations.length > 0,
       escalationCount: this.tierEscalations.length,
       escalationReasons: this.tierEscalations.map((e) => e.reason),
@@ -243,8 +234,8 @@ export class RunMetricsEmitter {
       iterationsUsed: payload.iterationsUsed,
       iterationBudget: payload.iterationBudget,
       iterationUtilization,
-      qualityScore,
-      qualityGateStatus,
+      qualityScore: payload.qualityGate?.score ?? null,
+      qualityGateStatus: payload.qualityGate?.status ?? 'unassessed',
     };
 
     await this.emitQualityRegressionEvent(regressionMetrics, ctx);
@@ -395,9 +386,9 @@ export function updateKpiBaseline(
       ...baseline.iterationUtilizationHistory,
       metrics.iterationUtilization,
     ].slice(-50),
-    qualityScoreHistory: [...baseline.qualityScoreHistory, metrics.qualityScore].slice(
-      -50,
-    ),
+    qualityScoreHistory: metrics.qualityScore === null
+      ? baseline.qualityScoreHistory
+      : [...baseline.qualityScoreHistory, metrics.qualityScore].slice(-50),
   };
 }
 

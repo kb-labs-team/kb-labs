@@ -231,3 +231,30 @@ func TestRequestScenarioMarketplacePluginsPrecedenceBlankAndErrors(t *testing.T)
 		t.Fatalf("expected unknown official plugin error, got %v", err)
 	}
 }
+
+// case: S-409.8
+func TestWizardCanaryUsesOfficialPluginChannel(t *testing.T) {
+	source := officialPluginTestCatalog(t)
+	source.Channels[contracts.ChannelCanary] = "2.0.0"
+	source, err := catalog.Seal(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, selection := range []*[]string{nil, {"agents", "mind"}} {
+		req, err := RequestScenario(source, "/platform", "explore", t.TempDir(), IO{
+			In: bytes.NewBufferString(""), Out: &bytes.Buffer{}, PlatformChannel: "canary", MarketplacePlugins: selection,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"@kb-labs/agents@canary", "@kb-labs/mind@canary"}
+		if selection == nil {
+			want = []string{"@kb-labs/commit@canary", "@kb-labs/workflow-studio@canary"}
+		} else {
+			want = append(want, "@kb-labs/commit@canary", "@kb-labs/workflow-studio@canary")
+		}
+		if !reflect.DeepEqual(req.MarketplaceInstallSpecs, want) {
+			t.Fatalf("specs = %v, want %v", req.MarketplaceInstallSpecs, want)
+		}
+	}
+}

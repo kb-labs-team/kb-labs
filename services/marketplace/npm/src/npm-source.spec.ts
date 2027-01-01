@@ -14,6 +14,19 @@ import { assertSealedPlatformOverrides, mergeMinimumReleaseAgeExclude, NpmPackag
 import { RegistryPackageSource } from './registry-source.js';
 import type { PackageMetadataError, PlatformArtifactPinsError } from './npm-source.js';
 
+// case: S-409.8
+it('resolves canary from the npm dist tag instead of latest', async () => {
+  const metadata = { 'dist-tags': { latest: '1.0.0', canary: '2.0.0-canary.1' }, versions: {
+    '1.0.0': { kb: { manifest: './dist/manifest.js' }, dist: { integrity: `sha512-${Buffer.alloc(64, 1).toString('base64')}`, tarball: 'https://npm.test/old.tgz' } },
+    '2.0.0-canary.1': { kb: { manifest: './dist/manifest.js' }, dist: { integrity: `sha512-${Buffer.alloc(64, 2).toString('base64')}`, tarball: 'https://npm.test/new.tgz' } },
+  } };
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(metadata))));
+  try {
+    const result = await new NpmPackageSource({ registryUrl: 'https://npm.test' }).resolve('@kb-labs/agents@canary');
+    expect(result.version).toBe('2.0.0-canary.1');
+  } finally { vi.unstubAllGlobals(); }
+});
+
 async function makePackageArchive(content: string): Promise<{ root: string; archive: Buffer }> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-rehydrate-fixture-'));
   const packageDir = path.join(root, 'package');

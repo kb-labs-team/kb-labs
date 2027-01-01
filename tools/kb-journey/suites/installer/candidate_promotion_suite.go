@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"strings"
 	"time"
 
 	"github.com/kb-labs/kb-journey/internal/cases"
@@ -99,9 +100,31 @@ func NewCandidatePromotionSuite() *cases.Suite {
 }
 
 func findCandidateRepoRoot() string {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		return "."
+	for _, key := range []string{"KB_JOURNEY_REPO_ROOT", "GITHUB_WORKSPACE"} {
+		if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
+			cand := filepath.Clean(raw)
+			if _, err := os.Stat(filepath.Join(cand, "pnpm-workspace.yaml")); err == nil {
+				return cand
+			}
+		}
 	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", ".."))
+	if wd, err := os.Getwd(); err == nil {
+		dir := filepath.Clean(wd)
+		for {
+			if _, statErr := os.Stat(filepath.Join(dir, "pnpm-workspace.yaml")); statErr == nil {
+				return dir
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	if out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output(); err == nil {
+		if top := strings.TrimSpace(string(out)); top != "" {
+			return filepath.Clean(top)
+		}
+	}
+	return "."
 }

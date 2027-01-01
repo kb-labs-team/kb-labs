@@ -181,3 +181,30 @@ export function canMountPluginPanel(
   const panelRequired = collectSurfaceRequiredPermissions(plugin.panel);
   return panelRequired.every((perm) => hasPluginSurfacePermission(plugin.pluginId, perm, permissions));
 }
+
+/**
+ * Checks whether the current user can mount an opt-in plugin surface (`ADR-0075`, `S-495.2`, `S-495.4`).
+ * Fails closed when the surface is missing, lacks Tier-1 plugin access, or misses any required permission.
+ */
+export function canOpenPluginSurface(
+  plugin: StudioPluginEntryV2,
+  surfaceId: string,
+  permissions: ReadonlySet<string>,
+  options?: PluginAccessOptions,
+): boolean {
+  const surface = plugin.surfaces?.find((item) => item.id === surfaceId);
+  if (!surface) {
+    return false;
+  }
+
+  // New opt-in surface API fails closed: require Tier-1 plugin access unless explicitly opted out.
+  if (
+    options?.enforcePluginAccess !== false &&
+    !hasPluginTier1Access(plugin.pluginId, permissions)
+  ) {
+    return false;
+  }
+
+  const required = collectSurfaceRequiredPermissions(surface);
+  return required.every((perm) => hasPluginSurfacePermission(plugin.pluginId, perm, permissions));
+}

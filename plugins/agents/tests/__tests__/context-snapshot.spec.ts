@@ -186,3 +186,34 @@ describe('loaded tool definition accounting', () => {
     expect(estimate.totalTokens).toBe(estimate.sources.reduce((sum, source) => sum + source.tokens, 0));
   });
 });
+
+// case: S-367.9
+it('keeps parent requirements in force when adding directory instructions', async () => {
+  const prompt = await new SystemPromptBuilder().build({
+    workingDir: '.', responseMode: 'auto', isSubAgent: false, currentTask: 'Update the nested record',
+  });
+  expect(prompt).toContain('compatible parent rules');
+  expect(prompt).toContain('verify the result against all applicable instructions');
+});
+
+// case: S-370.58
+it('uses the session manager directory for dotted CLI session history and snapshots', async () => {
+  const {SessionManager} = await import('../../src/core/planning/session-manager.js');
+  const root = await fs.mkdtemp(join(tmpdir(), 'agent-dotted-'));
+  try {
+    const manager = new SessionManager(root);
+    const id = 'release.2';
+    const dir = manager.getSessionDir(id);
+    await ContextHistory.settings(root, id, {autoCompaction: true, threshold: 2000});
+    await saveContextSnapshot(root, id, {id: 'one', runId: 'run', modelWindowTokens: null,
+      summaryThroughSequence: 0, cache: {status: 'unknown'}, timestamp: '2026-12-15T00:00:00Z',
+      iteration: 1, totalTokens: 71, sources: []});
+    expect(await fs.readdir(dir)).toEqual(expect.arrayContaining(['context.json', 'context-snapshots.json']));
+    expect((await readContextReport(root, id)).totalTokens).toBe(71);
+    for (const bad of ['.', '..', 'a/b', 'a\\b', '', 'x'.repeat(201)]) {
+      expect(() => manager.getSessionDir(bad)).toThrow('Invalid session ID');
+      await expect(ContextHistory.read(root, bad)).rejects.toThrow('Invalid session ID');
+      await expect(readContextReport(root, bad)).rejects.toThrow('Invalid session ID');
+    }
+  } finally {await fs.rm(root, {recursive: true, force: true});}
+});

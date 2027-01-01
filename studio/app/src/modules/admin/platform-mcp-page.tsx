@@ -14,7 +14,7 @@
  */
 
 import * as React from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   UIAlert,
   UIButton,
@@ -65,11 +65,12 @@ import { useProjectContext } from '@/providers/project-context-provider';
 import {
   EXTERNAL_MCP_CLIENTS,
   buildBuiltinMcpClipboardJson,
-  generateExternalMcpConfig,
   type ExternalMcpClient,
 } from './external-mcp-config';
+import { ExternalMcpConnectPanel } from './external-mcp-connect-panel';
 import {
   McpPermissionPicker,
+  filterGrantablePermissions,
   normalizeCatalogPermissions,
   type NormalizedPermissionOption,
   type RawRbacCatalog,
@@ -80,20 +81,9 @@ const TOOLS_PAGE_SIZE = 20;
 const OFFICIAL_MCP_REGISTRY_FEED_URL = 'https://registry.modelcontextprotocol.io/v0/servers';
 
 type McpTabKey = 'servers' | 'connect';
-type TokenScopeMode = 'role' | 'permissions' | 'all';
-
-interface TokenRoleOption {
-  id: string;
-  roleId: string;
-  slug: string;
-  title: string;
-  scope: string;
-  permissions: string[];
-}
 
 interface TokenProfilesPayload {
-  profiles?: Array<{ id: string; label: string; description?: string }>;
-  roles?: TokenRoleOption[];
+  catalog?: RawRbacCatalog;
 }
 
 function pluralRule(count: number, locale: string): 'one' | 'few' | 'many' | 'other' {
@@ -106,21 +96,6 @@ function pluralRule(count: number, locale: string): 'one' | 'few' | 'many' | 'ot
   } catch {
     return count === 1 ? 'one' : 'other';
   }
-}
-
-function formatPermissionCount(
-  count: number,
-  locale: string,
-  t: ReturnType<typeof useLocale>['t'],
-): string {
-  const rule = pluralRule(count, locale);
-  if (rule === 'one') {
-    return t('admin.mcp.permCountOne', { count }, `${count} permission`);
-  }
-  if (rule === 'few') {
-    return t('admin.mcp.permCountFew', { count }, `${count} permissions`);
-  }
-  return t('admin.mcp.permCountMany', { count }, `${count} permissions`);
 }
 
 function formatAllowedToolsCount(
@@ -225,7 +200,6 @@ export function PlatformMcpPage() {
   const [connectProjectId, setConnectProjectId] = React.useState<string | null>(null);
   const effectiveConnectProjectId = connectProjectId ?? projectId ?? projects[0]?.id ?? null;
   const currentProject = projects.find((project) => project.id === projectId);
-  const connectProject = projects.find((project) => project.id === effectiveConnectProjectId);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const canManagePlatform = access.canViewPlatform;
@@ -359,6 +333,21 @@ export function PlatformMcpPage() {
 
   // Built-in activation confirmation modal (S-374.9)
   const [builtinModalOpen, setBuiltinModalOpen] = React.useState(false);
+  const [builtinAuthorizationOpen, setBuiltinAuthorizationOpen] = React.useState(false);
+  const [builtinPermissions, setBuiltinPermissions] = React.useState<string[]>([]);
+  const [builtinAuthorizationPending, setBuiltinAuthorizationPending] = React.useState(false);
+  const [builtinAuthorizationError, setBuiltinAuthorizationError] = React.useState<string | null>(null);
+  const [builtinAuthorized, setBuiltinAuthorized] = React.useState(false);
+  const builtinAuthorizationGeneration = React.useRef(0);
+
+  React.useEffect(() => {
+    builtinAuthorizationGeneration.current += 1;
+    setBuiltinAuthorizationOpen(false);
+    setBuiltinPermissions([]);
+    setBuiltinAuthorizationPending(false);
+    setBuiltinAuthorizationError(null);
+    setBuiltinAuthorized(false);
+  }, [projectId, queryScope]);
 
   // Editor drawer state
   const [drawerOpen, setDrawerOpen] = React.useState(false);
@@ -383,67 +372,75 @@ export function PlatformMcpPage() {
     isRestore: boolean;
   } | null>(null);
 
-  // External Connect tab state (S-413.2)
-  const [selectedClient, setSelectedClient] = React.useState<ExternalMcpClient>('claude');
-  const [tokenName, setTokenName] = React.useState('');
-  const [tokenScopeMode, setTokenScopeMode] = React.useState<TokenScopeMode>('role');
-  const [selectedRoleId, setSelectedRoleId] = React.useState('');
-  const [selectedPermissions, setSelectedPermissions] = React.useState<string[]>([]);
-  const [tokenRoles, setTokenRoles] = React.useState<TokenRoleOption[]>([]);
+  // External Connect tab initial client (S-413.2)
+  const rawClientParam = searchParams.get('client');
+  const initialClient: ExternalMcpClient = EXTERNAL_MCP_CLIENTS.some((c) => c.id === rawClientParam)
+    ? (rawClientParam as ExternalMcpClient)
+    : 'claude';
   const [rawCatalog, setRawCatalog] = React.useState<RawRbacCatalog | null>(null);
+  const [catalogFromFallback, setCatalogFromFallback] = React.useState(false);
   const [catalogUnavailable, setCatalogUnavailable] = React.useState(false);
-  const [mintingToken, setMintingToken] = React.useState(false);
-  const [mintError, setMintError] = React.useState<string | null>(null);
-  const [revealedToken, setRevealedToken] = React.useState<string | null>(null);
-  const mintGenerationRef = React.useRef(0);
 
-  const catalogPermissions: NormalizedPermissionOption[] = React.useMemo(
-    () => (rawCatalog ? normalizeCatalogPermissions(rawCatalog, locale) : []),
-    [rawCatalog, locale],
-  );
+  const catalogPermissions: NormalizedPermissionOption[] = React.useMemo(() => {
+    if (!rawCatalog) {
+      return [];
+    }
+    const normalized = normalizeCatalogPermissions(rawCatalog, locale);
+    if (catalogFromFallback && auth.status === 'authenticated') {
+      return filterGrantablePermissions(normalized, auth.permissions);
+    }
+    return normalized;
+  }, [rawCatalog, locale, catalogFromFallback, auth]);
 
-  // Clear revealed secrets & clipboard fallbacks whenever project or tab changes.
+  // Clear clipboard fallbacks whenever project or tab changes.
   React.useEffect(() => {
-    mintGenerationRef.current += 1;
-    setRevealedToken(null);
     setFallbackCopy(null);
-    setMintError(null);
   }, [effectiveConnectProjectId, activeTab]);
 
-  // Load role profiles and RBAC catalog through Studio's own authClient when on Connect tab.
+  // Load attenuated RBAC catalog when authorizing built-in MCP.
   React.useEffect(() => {
-    if (activeTab !== 'connect' || !canMintTokens) {
+    if (!builtinAuthorizationOpen || !canMintTokens) {
       return;
     }
     let cancelled = false;
+    const query = effectiveConnectProjectId
+      ? `?projectId=${encodeURIComponent(effectiveConnectProjectId)}`
+      : '';
     void (async () => {
+      let receivedCatalog = false;
       try {
-        const profiles = await authClient.fetch<TokenProfilesPayload>('/auth/token-profiles');
-        if (!cancelled && Array.isArray(profiles.roles)) {
-          setTokenRoles(profiles.roles);
-          if (!selectedRoleId && profiles.roles.length > 0) {
-            setSelectedRoleId(profiles.roles[0]!.roleId || profiles.roles[0]!.id);
-          }
+        const profiles = await authClient.fetch<TokenProfilesPayload>(`/auth/token-profiles${query}`);
+        if (cancelled) {
+          return;
+        }
+        if (profiles.catalog) {
+          receivedCatalog = true;
+          setRawCatalog(profiles.catalog);
+          setCatalogFromFallback(false);
+          setCatalogUnavailable(false);
         }
       } catch {
         // Optional in local setups lacking profiles endpoint.
       }
-      try {
-        const catalog = await authClient.fetch<RawRbacCatalog>('/v1/admin/rbac/catalog');
-        if (!cancelled) {
-          setRawCatalog(catalog);
-          setCatalogUnavailable(false);
-        }
-      } catch {
-        if (!cancelled) {
-          setCatalogUnavailable(true);
+      if (!receivedCatalog && !cancelled) {
+        try {
+          const catalog = await authClient.fetch<RawRbacCatalog>('/v1/admin/rbac/catalog');
+          if (!cancelled) {
+            setRawCatalog(catalog);
+            setCatalogFromFallback(true);
+            setCatalogUnavailable(false);
+          }
+        } catch {
+          if (!cancelled) {
+            setCatalogUnavailable(true);
+          }
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeTab, canMintTokens, selectedRoleId]);
+  }, [canMintTokens, builtinAuthorizationOpen, effectiveConnectProjectId]);
 
   const handleTabChange = (key: string) => {
     const next = new URLSearchParams(searchParams);
@@ -689,6 +686,43 @@ export function PlatformMcpPage() {
     }
   };
 
+  const handleAuthorizeBuiltin = async () => {
+    if (!projectId || queryScope !== 'project' || securedMode || !builtinEnabled || !canMintTokens ||
+        !builtinPermissions.length || builtinPermissions.some(permission => permission.includes('*'))) {
+      return;
+    }
+    const generation = ++builtinAuthorizationGeneration.current;
+    setBuiltinAuthorizationPending(true);
+    setBuiltinAuthorizationError(null);
+    try {
+      const receipt = await authClient.fetch<{ bound: boolean }>('/auth/tokens', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'KB Labs built-in MCP',
+          purpose: 'mcp',
+          allowedProjectIds: [projectId],
+          allowedPermissions: builtinPermissions,
+          expiresInDays: 30,
+          delivery: 'builtin-mcp',
+        }),
+      });
+      if (!receipt.bound) { throw new Error(t('admin.mcp.builtinAuthorizationFailed', undefined, 'Could not authorize built-in MCP.')); }
+      if (builtinAuthorizationGeneration.current === generation) {
+        setBuiltinAuthorized(true);
+        setBuiltinAuthorizationOpen(false);
+        setBuiltinPermissions([]);
+        UIMessage.success(t('admin.mcp.builtinAuthorized', undefined, 'Authorized for 30 days. Test the connection, then select allowed tools. Revoke the token in API Tokens.'));
+      }
+    } catch (error) {
+      if (builtinAuthorizationGeneration.current === generation) {
+        setBuiltinAuthorizationError(error instanceof Error ? error.message :
+          t('admin.mcp.builtinAuthorizationFailed', undefined, 'Could not authorize built-in MCP.'));
+      }
+    } finally {
+      if (builtinAuthorizationGeneration.current === generation) { setBuiltinAuthorizationPending(false); }
+    }
+  };
+
   const handleConfirmRemove = async () => {
     if (!removeTarget) {
       return;
@@ -708,54 +742,6 @@ export function PlatformMcpPage() {
       );
     } catch (err) {
       UIMessage.error(err instanceof Error ? err.message : t('admin.mcp.removeFailed', undefined, 'Failed to remove server.'));
-    }
-  };
-
-  const canSubmitMint =
-    Boolean(effectiveConnectProjectId)
-    && (
-      tokenScopeMode === 'all'
-      || (tokenScopeMode === 'role' && Boolean(selectedRoleId))
-      || (tokenScopeMode === 'permissions' && selectedPermissions.length > 0)
-    );
-
-  const handleMintToken = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!effectiveConnectProjectId || !canSubmitMint) {
-      return;
-    }
-    const gen = ++mintGenerationRef.current;
-    setMintingToken(true);
-    setMintError(null);
-    setRevealedToken(null);
-    try {
-      const body: Record<string, unknown> = {
-        name: tokenName.trim() || t('admin.mcp.defaultTokenName', undefined, 'MCP token'),
-        allowedProjectIds: [effectiveConnectProjectId],
-        purpose: 'mcp',
-      };
-      if (tokenScopeMode === 'role') {
-        body.profile = `role:${selectedRoleId}`;
-      } else if (tokenScopeMode === 'permissions') {
-        body.allowedPermissions = selectedPermissions;
-      } else {
-        body.profile = 'all';
-      }
-      const created = await authClient.fetch<{ token: string }>('/auth/tokens', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-      if (mintGenerationRef.current === gen) {
-        setRevealedToken(created.token);
-      }
-    } catch (err) {
-      if (mintGenerationRef.current === gen) {
-        setMintError(err instanceof Error ? err.message : t('admin.mcp.mintFailed', undefined, 'Failed to create token.'));
-      }
-    } finally {
-      if (mintGenerationRef.current === gen) {
-        setMintingToken(false);
-      }
     }
   };
 
@@ -799,10 +785,6 @@ export function PlatformMcpPage() {
       return { ...prev, allowedTools };
     });
   };
-
-  const generated = builtin
-    ? generateExternalMcpConfig(selectedClient, builtin.url, { authRequired: mcpAuthRequired })
-    : null;
 
   const provenanceLabel = (kind: 'platform' | 'project' | 'inherited' | 'override'): string => {
     if (kind === 'platform') {
@@ -1183,6 +1165,30 @@ export function PlatformMcpPage() {
             </section>
           )}
 
+          {queryScope === 'project' && snapshot && builtin && mcpAuthRequired && !securedMode && builtinEnabled && canMintTokens && (
+            <section className={styles.panel}>
+              <div className={styles.panelBody}>
+                <div className={styles.panelTitleBlock}>
+                  <h2 className={styles.panelTitle}>{t('admin.mcp.builtinTitle', undefined, 'Built-in KB Labs MCP')}</h2>
+                  <p className={styles.panelDesc}>
+                    {builtinAuthorized
+                      ? t('admin.mcp.builtinAuthorized', undefined, 'Authorized for 30 days. Test the connection, then select allowed tools. Revoke the token in API Tokens.')
+                      : t('admin.mcp.builtinAuthorizationDescription', undefined, 'Authorize this project with a scoped token valid for 30 days. Revoke it in API Tokens.')}
+                  </p>
+                </div>
+                <div className={styles.builtinActions}>
+                  <UIButton variant="default" onClick={() => {
+                    setBuiltinPermissions([]);
+                    setBuiltinAuthorizationError(null);
+                    setBuiltinAuthorizationOpen(true);
+                  }}>
+                    {t('admin.mcp.authorizeBuiltin', undefined, 'Authorize built-in MCP')}
+                  </UIButton>
+                </div>
+              </div>
+            </section>
+          )}
+
           {queryScope === 'project' && builtin && !builtinEnabled && (
             <section className={styles.panel}>
               <div className={styles.panelBody}>
@@ -1491,293 +1497,19 @@ export function PlatformMcpPage() {
           )}
         </div>
       ) : (
-        <div className={styles.tabBody}>
-          {(projects.length > 1 || builtin) && (
-            <div className={styles.connectTopBar}>
-              {projects.length > 1 && (
-                <div className={styles.connectProjectSelect}>
-                  <UISelect
-                    id="mcp-connect-project"
-                    fullWidth
-                    aria-label={t('admin.mcp.connectProjectLabel', undefined, 'Project')}
-                    value={effectiveConnectProjectId ?? undefined}
-                    onChange={(value) => setConnectProjectId(String(value))}
-                    options={projects.map((p) => ({ value: p.id, label: p.name }))}
-                  />
-                </div>
-              )}
-              {builtin && (
-                <div className={styles.endpointChip}>
-                  <span className={styles.endpointChipLabel}>
-                    {t('admin.mcp.endpointLabel', undefined, 'Endpoint')}
-                  </span>
-                  <code className={styles.endpointChipUrl}>{builtin.url}</code>
-                  <UICopyButton
-                    value={builtin.url}
-                    size="small"
-                    aria-label={t('admin.mcp.copyEndpointAria', undefined, 'Copy MCP endpoint URL')}
-                    onCopyError={() =>
-                      setFallbackCopy({
-                        label: t('admin.mcp.endpointLabel', undefined, 'MCP endpoint'),
-                        text: builtin.url,
-                      })
-                    }
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {!effectiveConnectProjectId ? (
-            <section className={styles.panel}>
-              {projectsQuery.isLoading ? (
-                <div className={styles.panelBody}>
-                  <UISkeletonList
-                    rows={3}
-                    trailing="action"
-                    bordered={false}
-                    label={t('admin.mcp.loadingProposals', undefined, 'Loading requests…')}
-                  />
-                </div>
-              ) : (
-                <div className={styles.emptyState}>
-                  <UIEmptyState
-                    title={t('admin.mcp.selectProjectTitle', undefined, 'No projects available')}
-                    description={t(
-                      'admin.mcp.selectProjectDescription',
-                      undefined,
-                      'Register a project to generate its external MCP endpoint and scoped access token.',
-                    )}
-                  />
-                </div>
-              )}
-            </section>
-          ) : !builtin ? (
-            <section className={styles.panel}>
-              <div className={styles.panelBody}>
-                {projectBuiltinQuery.isLoading || mcpQuery.isLoading ? (
-                  <UISkeletonList
-                    rows={3}
-                    trailing="action"
-                    bordered={false}
-                    label={t('admin.mcp.loadingProposals', undefined, 'Loading requests…')}
-                  />
-                ) : (
-                  <UIAlert
-                    variant="error"
-                    message={t('admin.mcp.connectEndpointUnavailableTitle', undefined, 'Could not load MCP endpoint')}
-                    description={
-                      projectBuiltinQuery.error instanceof Error
-                        ? projectBuiltinQuery.error.message
-                        : t(
-                            'admin.mcp.connectEndpointUnavailableDesc',
-                            undefined,
-                            'Check that Gateway and Host are running, then retry.',
-                          )
-                    }
-                  />
-                )}
-              </div>
-            </section>
-          ) : (
-            <>
-              <section className={styles.panel}>
-                <div className={styles.panelHeader}>
-                  <div className={styles.panelTitleBlock}>
-                    <h2 className={styles.panelTitle}>
-                      {t('admin.mcp.connectClientTitle', undefined, 'External coding agent setup')}
-                    </h2>
-                    <p className={styles.panelDesc}>
-                      {t(
-                        'admin.mcp.connectClientDesc',
-                        { project: connectProject?.name ?? effectiveConnectProjectId },
-                        `Connect an external client to ${connectProject?.name ?? effectiveConnectProjectId} using environment variable references instead of plaintext secrets.`,
-                      )}
-                    </p>
-                  </div>
-                </div>
-                <div className={styles.panelBodyStack}>
-                  <div className={styles.segmentedScroll}>
-                    <UISegmented
-                      aria-label={t('admin.mcp.clientAriaLabel', undefined, 'External MCP client')}
-                      value={selectedClient}
-                      onChange={(val) => setSelectedClient(val as ExternalMcpClient)}
-                      options={EXTERNAL_MCP_CLIENTS.map((client) => ({
-                        value: client.id,
-                        label: client.label,
-                      }))}
-                    />
-                  </div>
-
-                  {generated && (
-                    <>
-                      {generated.command && (
-                        <UICodeBlock
-                          title={t('admin.mcp.cliCommandLabel', undefined, 'CLI command')}
-                          language="bash"
-                          code={generated.command}
-                          defaultWrap
-                          wrappable={false}
-                          copyable
-                        />
-                      )}
-
-                      <UICodeBlock
-                        title={generated.configPathHint}
-                        language={generated.format}
-                        code={generated.config}
-                        defaultWrap
-                        maxHeight={220}
-                        wrappable={false}
-                        copyable
-                      />
-                    </>
-                  )}
-                </div>
-              </section>
-
-              <section className={styles.panel}>
-                <div className={styles.panelHeader}>
-                  <div className={styles.panelTitleBlock}>
-                    <h2 className={styles.panelTitle}>
-                      {t('admin.mcp.mintTokenTitle', undefined, 'Project-scoped MCP token')}
-                    </h2>
-                    <p className={styles.panelDesc}>
-                      {t(
-                        'admin.mcp.mintTokenDesc',
-                        undefined,
-                        'Create a personal access token scoped to this project. Export it as KB_MCP_TOKEN in your shell — secrets are shown once and never stored.',
-                      )}{' '}
-                      <Link to="/account/tokens" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>
-                        {t('admin.mcp.manageTokensLink', undefined, 'Manage API tokens')}
-                      </Link>
-                    </p>
-                  </div>
-                </div>
-                <div className={styles.panelBody}>
-                  {!canMintTokens ? (
-                    <UIAlert
-                      variant="info"
-                      message={t(
-                        'admin.mcp.mintUnavailable',
-                        undefined,
-                        'Sign in with a human account (not a delegated token) to mint a new MCP token.',
-                      )}
-                    />
-                  ) : (
-                    <form className={styles.tokenForm} onSubmit={(e) => void handleMintToken(e)}>
-                      <div className={styles.tokenTopGrid}>
-                        <UIField label={t('admin.mcp.tokenNameLabel', undefined, 'Token name')} htmlFor="mcp-token-name">
-                          <UIInput
-                            id="mcp-token-name"
-                            value={tokenName}
-                            onChange={setTokenName}
-                            placeholder={t('admin.mcp.tokenNamePlaceholder', undefined, 'e.g. Claude Code')}
-                          />
-                        </UIField>
-                        <UIField label={t('admin.mcp.tokenScopeLabel', undefined, 'Permissions scope')}>
-                          <div className={styles.segmentedScroll}>
-                            <UISegmented
-                              value={tokenScopeMode}
-                              onChange={(value) => setTokenScopeMode(value as TokenScopeMode)}
-                              options={[
-                                { value: 'role', label: t('admin.mcp.scopeRole', undefined, 'By role') },
-                                { value: 'permissions', label: t('admin.mcp.scopePermissions', undefined, 'Custom') },
-                                { value: 'all', label: t('admin.mcp.scopeAll', undefined, 'Full access') },
-                              ]}
-                            />
-                          </div>
-                        </UIField>
-                      </div>
-
-                      {tokenScopeMode === 'role' && tokenRoles.length > 0 && (
-                        <UIField label={t('admin.mcp.selectRoleLabel', undefined, 'Role')} htmlFor="mcp-token-role">
-                          <UISelect
-                            id="mcp-token-role"
-                            fullWidth
-                            value={selectedRoleId}
-                            onChange={(value) => setSelectedRoleId(String(value))}
-                            options={tokenRoles.map((role) => ({
-                              value: role.roleId || role.id,
-                              label: `${role.title || role.slug} · ${formatPermissionCount(role.permissions.length, locale, t)}`,
-                            }))}
-                          />
-                        </UIField>
-                      )}
-
-                      {tokenScopeMode === 'permissions' && (
-                        <UIField label={t('admin.mcp.selectPermissionsLabel', undefined, 'Allowed permissions')}>
-                          {catalogUnavailable ? (
-                            <UIAlert
-                              variant="info"
-                              message={t(
-                                'admin.mcp.catalogUnavailable',
-                                undefined,
-                                'Individual permission selection is unavailable for this account. Choose a role instead.',
-                              )}
-                            />
-                          ) : (
-                            <McpPermissionPicker
-                              options={catalogPermissions}
-                              selected={selectedPermissions}
-                              onChange={setSelectedPermissions}
-                            />
-                          )}
-                        </UIField>
-                      )}
-
-                      {mintError && <UIAlert variant="error" message={mintError} />}
-
-                      <div className={styles.tokenFooter}>
-                        <span className={styles.tokenFooterHint}>
-                          {tokenScopeMode === 'all'
-                            ? t('admin.mcp.scopeAllHint', undefined, 'Token inherits all of your permissions in this project.')
-                            : tokenScopeMode === 'permissions' && selectedPermissions.length === 0
-                              ? t('admin.mcp.selectAtLeastOnePerm', undefined, 'Select at least one permission to continue.')
-                              : ''}
-                        </span>
-                        <UIButton variant="primary" htmlType="submit" loading={mintingToken} disabled={!canSubmitMint}>
-                          {t('admin.mcp.createToken', undefined, 'Create MCP token')}
-                        </UIButton>
-                      </div>
-
-                      {revealedToken && (
-                        <div className={styles.tokenRevealed}>
-                          <UIAlert
-                            variant="warning"
-                            message={t('admin.mcp.tokenRevealedTitle', undefined, 'Copy this token now — it is shown only once')}
-                          />
-                          <UICodeBlock
-                            title="KB_MCP_TOKEN"
-                            language="bash"
-                            code={`export KB_MCP_TOKEN=${revealedToken}`}
-                            defaultWrap
-                            wrappable={false}
-                            copyable
-                          />
-                          <div>
-                            <UICopyButton
-                              variant="default"
-                              size="small"
-                              value={revealedToken}
-                              label={t('admin.mcp.copyToken', undefined, 'Copy token')}
-                              onCopyError={() =>
-                                setFallbackCopy({
-                                  label: 'KB_MCP_TOKEN',
-                                  text: revealedToken,
-                                })
-                              }
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </form>
-                  )}
-                </div>
-              </section>
-            </>
-          )}
-        </div>
+        <ExternalMcpConnectPanel
+          projects={projects.map((p) => ({ id: p.id, name: p.name }))}
+          projectsLoading={projectsQuery.isLoading}
+          projectId={effectiveConnectProjectId}
+          onProjectChange={(nextId) => setConnectProjectId(nextId)}
+          builtinUrl={builtin?.url ?? null}
+          builtinLoading={projectBuiltinQuery.isLoading || mcpQuery.isLoading}
+          builtinError={projectBuiltinQuery.error instanceof Error ? projectBuiltinQuery.error.message : null}
+          mcpAuthRequired={mcpAuthRequired}
+          canMintTokens={canMintTokens}
+          initialClient={initialClient}
+          onFallbackCopy={setFallbackCopy}
+        />
       )}
 
       <UIDrawer
@@ -2131,6 +1863,36 @@ export function PlatformMcpPage() {
         onConfirm={() => void handleConfirmTest()}
         onCancel={() => setConfirmTestOpen(false)}
       />
+
+      <UIDrawer
+        open={builtinAuthorizationOpen}
+        onClose={() => { if (!builtinAuthorizationPending) { setBuiltinAuthorizationOpen(false); } }}
+        title={t('admin.mcp.authorizeBuiltin', undefined, 'Authorize built-in MCP')}
+        width={620}
+        footer={
+          <div className={styles.drawerFooterGroup}>
+            <UIButton variant="default" disabled={builtinAuthorizationPending} onClick={() => setBuiltinAuthorizationOpen(false)}>
+              {t('admin.platform.cancel', undefined, 'Cancel')}
+            </UIButton>
+            <UIButton variant="primary" loading={builtinAuthorizationPending}
+              disabled={!builtinPermissions.length || builtinPermissions.some(permission => permission.includes('*'))}
+              onClick={() => void handleAuthorizeBuiltin()}>
+              {t('admin.mcp.authorizeAction', undefined, 'Authorize')}
+            </UIButton>
+          </div>
+        }
+      >
+        <p>{t('admin.mcp.builtinAuthorizationDescription', undefined, 'Authorize this project with a scoped token valid for 30 days. Revoke it in API Tokens.')}</p>
+        <UIField label={t('admin.mcp.selectPermissionsLabel', undefined, 'Allowed permissions')}>
+          {catalogUnavailable ? (
+            <UIAlert variant="info" message={t('admin.mcp.builtinCatalogUnavailable', undefined, 'Permission catalog unavailable.')} />
+          ) : (
+            <McpPermissionPicker options={catalogPermissions.filter(option => !option.value.includes('*'))}
+              selected={builtinPermissions} onChange={setBuiltinPermissions} />
+          )}
+        </UIField>
+        {builtinAuthorizationError && <UIAlert variant="error" message={builtinAuthorizationError} />}
+      </UIDrawer>
 
       <UIConfirmModal
         open={builtinModalOpen}

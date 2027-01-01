@@ -1168,8 +1168,16 @@ func newRunCommand() *cobra.Command {
 				if suiteName == "workflows-resilience" {
 					if pDir := lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_DIR"); pDir != "" {
 						pID := lookupSuiteEnv(hostEnv, "KB_PROJECT_ID")
-						if err := seedLegacyQueuedWorkflowRun(managed, hostEnv, pID); err != nil {
-							writeJourneyWarn(cmd.ErrOrStderr(), "seed legacy-queued-run failed: %v", err)
+						if pID == "" {
+							resolvedID, rErr := resolveRegisteredProjectID(cmd.Context(), managed, hostEnv, pDir)
+							if rErr != nil {
+								return diag.Wrap(rErr, "KB_RUNTIME_UNEXPECTED", "Failed to resolve registered project ID for workflows-resilience (S-198.20).", diag.WithCause(rErr.Error()))
+							}
+							pID = resolvedID
+							hostEnv["KB_PROJECT_ID"] = pID
+						}
+						if err := seedLegacyQueuedWorkflowRun(cmd.Context(), managed, hostEnv, pDir, pID); err != nil {
+							return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to seed legacy-queued-run for workflows-resilience (S-198.20).", diag.WithCause(err.Error()))
 						}
 						if _, err := runManagedCLI(cmd.Context(), managed, hostEnv, pDir, "workflow", "run", "--workflow-id=journey-hello", "--json"); err != nil {
 							writeJourneyWarn(cmd.ErrOrStderr(), "seed workflow run for workflows-resilience failed: %v", err)
@@ -1636,11 +1644,15 @@ func runShardSpecIsolated(
 			defer func() { _ = stageFx.Close() }()
 			extraFixtureEnv["KB_STAGE_URL"] = stageFx.URL
 		}
-		if missingFx, err := host.StartMissingRegistryFixture(); err == nil {
+		upstreamReg := lookupSuiteEnv(provisionEnv, "KB_TEST_REGISTRY_URL")
+		if upstreamReg == "" {
+			upstreamReg = strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL"))
+		}
+		if missingFx, err := host.StartMissingRegistryFixture(upstreamReg); err == nil {
 			defer func() { _ = missingFx.Close() }()
 			extraFixtureEnv["KB_MISSING_DEFAULT_REGISTRY"] = missingFx.URL
 		}
-		if tamperedFx, err := host.StartTamperedRegistryFixture(); err == nil {
+		if tamperedFx, err := host.StartTamperedRegistryFixture(upstreamReg); err == nil {
 			defer func() { _ = tamperedFx.Close() }()
 			extraFixtureEnv["KB_TAMPERED_DEFAULT_REGISTRY"] = tamperedFx.URL
 		}
@@ -1684,6 +1696,39 @@ func runShardSpecIsolated(
 	if isAgentChatSpec && llmFx != nil {
 		_ = configureSnapshotLLMBaseURL(specManaged.PlatformRoot, llmFx.URL)
 		extraFixtureEnv["KB_TEST_LIVE_AGENT"] = "1"
+	}
+
+	if loadedSpec.Name == "installer-lifecycle-and-boundaries" || specReferencesEnv(loadedSpec, loadedSteps, "KB_CREATE_DOWNLOAD_BASE_URL") {
+		if strings.TrimSpace(os.Getenv("KB_CREATE_DOWNLOAD_BASE_URL")) == "" {
+			binDirs := make([]string, 0, 8)
+			if binDir := strings.TrimSpace(os.Getenv("BIN_DIR")); binDir != "" {
+				binDirs = append(binDirs, binDir)
+			}
+			if runnerTemp := strings.TrimSpace(os.Getenv("RUNNER_TEMP")); runnerTemp != "" {
+				binDirs = append(binDirs,
+					filepath.Join(runnerTemp, "kb-journey-bins"),
+					filepath.Join(runnerTemp, "kb-journey-candidate-registry"),
+				)
+			}
+			if kbCreatePath, lookErr := exec.LookPath("kb-create"); lookErr == nil && kbCreatePath != "" {
+				binDirs = append(binDirs, filepath.Dir(kbCreatePath))
+			}
+			if opts.WorkspaceRoot != "" {
+				binDirs = append(binDirs, filepath.Join(opts.WorkspaceRoot, "dist"))
+			}
+			if specManaged.PlatformRoot != "" {
+				binDirs = append(binDirs,
+					filepath.Join(specManaged.PlatformRoot, "current", ".kb", "v2", "bin"),
+					filepath.Join(specManaged.PlatformRoot, "bin"),
+				)
+			}
+			if binFx, bErr := host.StartStagedBinaryFixture(binDirs...); bErr == nil {
+				defer func() { _ = binFx.Close() }()
+				extraFixtureEnv["KB_CREATE_DOWNLOAD_BASE_URL"] = binFx.URL
+			} else {
+				writeJourneyWarn(opts.ErrOut, "start staged binary fixture for %s failed: %v", loadedSpec.Name, bErr)
+			}
+		}
 	}
 
 	timing.PlatformRoot = specManaged.PlatformRoot
@@ -1856,8 +1901,11 @@ func runShardSpecIsolated(
 			specEnv["KB_SIBLING_DIR"] = siblingDir
 		}
 		specEnv["KB_SECONDARY_PLATFORM_ROOT"] = filepath.Join(specManaged.WorkDir, "secondary-platform")
-		if secPorts, pErr := host.AllocatePorts(1); pErr == nil && len(secPorts) == 1 {
+		if secPorts, pErr := host.AllocatePorts(4); pErr == nil && len(secPorts) == 4 {
 			specEnv["KB_SECONDARY_GATEWAY_URL"] = fmt.Sprintf("http://127.0.0.1:%d", secPorts[0])
+			specEnv["KB_SECONDARY_CONFIG_GATEWAY_URL"] = fmt.Sprintf("http://127.0.0.1:%d", secPorts[1])
+			specEnv["KB_SECONDARY_TAMPERED_GATEWAY_URL"] = fmt.Sprintf("http://127.0.0.1:%d", secPorts[2])
+			specEnv["KB_SECONDARY_MISSING_DEFAULT_GATEWAY_URL"] = fmt.Sprintf("http://127.0.0.1:%d", secPorts[3])
 		}
 		activeVersionRoot := specManaged.PlatformRoot
 		if cur, evalErr := filepath.EvalSymlinks(filepath.Join(specManaged.PlatformRoot, "current")); evalErr == nil {
@@ -1929,14 +1977,14 @@ func runShardSpecIsolated(
 			case "marketplace-unified-cli":
 				for _, pkg := range []string{"@kb-labs/agents", "@kb-labs/release"} {
 					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "install", pkg, "--scope", "platform", "--json"); iErr != nil {
-						return nil, diag.Wrap(iErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install %s for spec %q.", pkg, loadedSpec.Name))
+						return nil, diag.Wrap(iErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install %s for spec %q: %v", pkg, loadedSpec.Name, iErr), diag.WithCause(iErr.Error()))
 					}
 					if _, tErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "trust", "grant", pkg, "--scope", "platform", "--json"); tErr != nil {
-						return nil, diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to trust grant %s for spec %q.", pkg, loadedSpec.Name))
+						return nil, diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to trust grant %s for spec %q: %v", pkg, loadedSpec.Name, tErr), diag.WithCause(tErr.Error()))
 					}
 				}
 				if err := installMarketplaceRegistryPlugin(ctx, specManaged, specEnv, opts.WorkspaceRoot); err != nil {
-					return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install @kb-labs/marketplace-registry for spec %q (S-435.5).", loadedSpec.Name))
+					return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install @kb-labs/marketplace-registry for spec %q (S-435.5): %v", loadedSpec.Name, err), diag.WithCause(err.Error()))
 				}
 			case "studio-admin-and-settings-local",
 				"studio-visual-and-navigation",
@@ -1948,10 +1996,10 @@ func runShardSpecIsolated(
 				"installer-lifecycle-and-boundaries":
 				for _, pkg := range []string{"@kb-labs/agents", "@kb-labs/release"} {
 					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "install", pkg, "--scope", "platform", "--json"); iErr != nil {
-						return nil, diag.Wrap(iErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install %s for spec %q.", pkg, loadedSpec.Name))
+						return nil, diag.Wrap(iErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install %s for spec %q: %v", pkg, loadedSpec.Name, iErr), diag.WithCause(iErr.Error()))
 					}
 					if _, tErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "trust", "grant", pkg, "--scope", "platform", "--json"); tErr != nil {
-						return nil, diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to trust grant %s for spec %q.", pkg, loadedSpec.Name))
+						return nil, diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to trust grant %s for spec %q: %v", pkg, loadedSpec.Name, tErr), diag.WithCause(tErr.Error()))
 					}
 				}
 			case "adapter-binding":
@@ -1964,12 +2012,23 @@ func runShardSpecIsolated(
 				}
 			case "auth-audit-and-actor-logs":
 				if err := installAuditDemoFixture(ctx, specManaged, specEnv, projADir); err != nil {
-					return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install @acme/audit-demo fixture for spec %q (S-479.4..6).", loadedSpec.Name))
+					return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install @acme/audit-demo fixture for spec %q (S-479.4..6): %v", loadedSpec.Name, err), diag.WithCause(err.Error()))
 				}
 				if vasyaUID := specEnv["KB_JOURNEY_VASYA_USER_ID"]; vasyaUID != "" && specBaseURL != "" {
-					if gErr := host.GrantProjectRole(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, projAID, vasyaUID, "developer"); gErr != nil {
-						writeJourneyWarn(opts.ErrOut, "grant vasya developer role on %s failed: %v", projAID, gErr)
+					if gErr := host.GrantProjectPluginAccessRole(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, projAID, vasyaUID, "audit-demo-access", "@acme/audit-demo"); gErr != nil {
+						return nil, diag.Wrap(gErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to grant vasya @acme/audit-demo access role on %s: %v", projAID, gErr), diag.WithCause(gErr.Error()))
 					}
+				}
+				if specBaseURL != "" {
+					activeVersionRoot := specManaged.PlatformRoot
+					if cur, evalErr := filepath.EvalSymlinks(filepath.Join(specManaged.PlatformRoot, "current")); evalErr == nil {
+						activeVersionRoot = cur
+					}
+					stopAgent, agentErr := host.StartProjectHostAgent(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, specManaged.PlatformRoot, activeVersionRoot, specManaged.WorkDir, projAID, projADir)
+					if agentErr != nil {
+						return nil, diag.Wrap(agentErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to start kb-host-agent for spec %q (S-479.4): %v", loadedSpec.Name, agentErr), diag.WithCause(agentErr.Error()))
+					}
+					defer stopAgent()
 				}
 			}
 		}
@@ -2011,6 +2070,11 @@ func runShardSpecIsolated(
 				specEnv["KB_JOURNEY_PROJECT_BETA_DIR"] = projBDir
 				specEnv["KB_STUDIO_PROJECT_B_ID"] = projBID
 				specEnv["KB_STUDIO_PROJECT_B_NAME"] = filepath.Base(projBDir)
+				if loadedSpec.Name == "auth-audit-and-actor-logs" && specBaseURL != "" {
+					if visErr := host.SetProjectVisibility(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, projBID, "private"); visErr != nil {
+						return nil, diag.Wrap(visErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to mark project-beta %s private for spec %q (S-479.4): %v", projBID, loadedSpec.Name, visErr), diag.WithCause(visErr.Error()))
+					}
+				}
 
 				runBCheck := make(map[string]struct{}, 1)
 				runBCheck["KB_JOURNEY_RUN_B_ID"] = struct{}{}
@@ -2696,15 +2760,23 @@ func installJourneyWorkflowCommandFixture(ctx context.Context, managed *host.Man
 	return nil
 }
 
-func installAuditDemoFixture(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, _ string) error {
-	pluginDir, pluginID, err := host.CreateAuditDemoPlugin(managed.WorkDir)
+func installAuditDemoFixture(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, projectDir string) error {
+	baseDir := projectDir
+	if strings.TrimSpace(baseDir) == "" {
+		baseDir = managed.WorkDir
+	}
+	pluginDir, pluginID, err := host.CreateAuditDemoPlugin(baseDir)
 	if err != nil {
 		return err
 	}
-	if _, err := runManagedCLI(ctx, managed, hostEnv, managed.PlatformRoot, "marketplace", "install", pluginDir, "--scope", "platform", "--json"); err != nil {
+	activeRoot := filepath.Join(managed.PlatformRoot, "current")
+	if info, statErr := os.Stat(activeRoot); statErr != nil || !info.IsDir() {
+		activeRoot = managed.PlatformRoot
+	}
+	if _, err := runManagedCLI(ctx, managed, hostEnv, activeRoot, "marketplace", "install", pluginDir, "--scope", "platform", "--json"); err != nil {
 		return err
 	}
-	if _, err := runManagedCLI(ctx, managed, hostEnv, managed.PlatformRoot, "marketplace", "trust", "grant", pluginID, "--scope", "platform", "--json"); err != nil {
+	if _, err := runManagedCLI(ctx, managed, hostEnv, activeRoot, "marketplace", "trust", "grant", pluginID, "--scope", "platform", "--json"); err != nil {
 		return err
 	}
 	return nil
@@ -2743,7 +2815,7 @@ func stageDeterministicLLMFixture(ctx context.Context, managed *host.ManagedHost
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("build @kb-labs/e2e-llm-deterministic failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	dstDir := filepath.Join(managed.PlatformRoot, "fixtures", "llm-deterministic")
+	dstDir := filepath.Join(managed.PlatformRoot, "current", "fixtures", "llm-deterministic")
 	if err := copyFixtureTree(srcDir, dstDir); err != nil {
 		return fmt.Errorf("stage llm-deterministic fixture: %w", err)
 	}
@@ -2954,7 +3026,89 @@ func loginCLIBearerToken(ctx context.Context, baseURL, email, password string) (
 	return "", fmt.Errorf("POST /auth/login/cli returned no accessToken")
 }
 
-func seedLegacyQueuedWorkflowRun(managed *host.ManagedHost, hostEnv map[string]string, projectID string) error {
+func resolveRegisteredProjectID(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, projectDir string) (string, error) {
+	if managed == nil || strings.TrimSpace(projectDir) == "" {
+		return "", fmt.Errorf("managed host and projectDir are required")
+	}
+	if out, err := runManagedCLI(ctx, managed, hostEnv, projectDir, "project", "show", "--json"); err == nil {
+		if id := extractProjectIDFromJSON(out); id != "" {
+			return id, nil
+		}
+	}
+	out, err := runManagedCLI(ctx, managed, hostEnv, projectDir, "project", "list", "--json")
+	if err != nil {
+		return "", err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		return "", fmt.Errorf("decode project list JSON: %w", err)
+	}
+	normDir, err := filepath.EvalSymlinks(projectDir)
+	if err != nil {
+		normDir = filepath.Clean(projectDir)
+	}
+	var items []any
+	if data, ok := doc["data"].(map[string]any); ok {
+		if arr, ok := data["projects"].([]any); ok {
+			items = arr
+		}
+	} else if arr, ok := doc["data"].([]any); ok {
+		items = arr
+	}
+	for _, raw := range items {
+		item, _ := raw.(map[string]any)
+		p, _ := item["path"].(string)
+		id, _ := item["id"].(string)
+		if p == "" || id == "" {
+			continue
+		}
+		np, evalErr := filepath.EvalSymlinks(p)
+		if evalErr != nil {
+			np = filepath.Clean(p)
+		}
+		if np == normDir {
+			return strings.TrimSpace(id), nil
+		}
+	}
+	return "", fmt.Errorf("project %q not found in project list", projectDir)
+}
+
+func resolveActiveStorageBaseDir(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, projectDir string) string {
+	if out, err := runManagedCLI(ctx, managed, hostEnv, projectDir, "config", "get", "--scope", "platform", "platform.adapterOptions.storage", "--json"); err == nil {
+		var doc map[string]any
+		if json.Unmarshal([]byte(out), &doc) == nil {
+			if data, ok := doc["data"].(map[string]any); ok {
+				if val, ok := data["value"].(map[string]any); ok {
+					if baseDir, ok := val["baseDir"].(string); ok && strings.TrimSpace(baseDir) != "" {
+						return strings.TrimSpace(baseDir)
+					}
+				}
+			}
+		}
+	}
+	for _, cfgPath := range []string{
+		filepath.Join(managed.PlatformRoot, "current", "state", "kb.config.json"),
+		filepath.Join(managed.PlatformRoot, "state", "kb.config.json"),
+	} {
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil {
+			continue
+		}
+		var doc map[string]any
+		if json.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		plat, _ := doc["platform"].(map[string]any)
+		opts, _ := plat["adapterOptions"].(map[string]any)
+		storage, _ := opts["storage"].(map[string]any)
+		if baseDir, ok := storage["baseDir"].(string); ok && strings.TrimSpace(baseDir) != "" {
+			return strings.TrimSpace(baseDir)
+		}
+	}
+	return ""
+}
+
+func seedLegacyQueuedWorkflowRun(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, projectDir, projectID string) error {
 	if managed == nil || strings.TrimSpace(projectID) == "" {
 		return fmt.Errorf("managed host and projectId are required")
 	}
@@ -2965,8 +3119,13 @@ func seedLegacyQueuedWorkflowRun(managed *host.ManagedHost, hostEnv map[string]s
 	projHex := hex.EncodeToString([]byte(projectID))
 	relRunPath := filepath.Join("workflow", "projects", "project-"+projHex, "runs", "legacy-queued-run.json")
 	payload := map[string]any{
-		"id":            "legacy-queued-run",
-		"tenantId":      "default",
+		"id":               "legacy-queued-run",
+		"tenantId":         "local",
+		"activityTenantId": "local",
+		"metadata": map[string]any{
+			"workflowId": "legacy",
+			"tenantId":   "local",
+		},
 		"name":          "legacy",
 		"version":       "1.0.0",
 		"status":        "queued",
@@ -2991,8 +3150,22 @@ func seedLegacyQueuedWorkflowRun(managed *host.ManagedHost, hostEnv map[string]s
 		filepath.Join(managed.PlatformRoot, "state", "home", "state", projectID, relRunPath),
 		filepath.Join(managed.PlatformRoot, "state", "home", "state", projectID, "storage", relRunPath),
 	}
+	if baseDir := resolveActiveStorageBaseDir(ctx, managed, hostEnv, projectDir); baseDir != "" {
+		if filepath.IsAbs(baseDir) {
+			targets = append(targets, filepath.Join(baseDir, relRunPath))
+		} else {
+			targets = append(targets,
+				filepath.Join(managed.PlatformRoot, "state", "data", baseDir, relRunPath),
+				filepath.Join(kbHome, "state", projectID, baseDir, relRunPath),
+				filepath.Join(managed.PlatformRoot, "state", "home", "state", projectID, baseDir, relRunPath),
+			)
+		}
+	}
 	if home := lookupSuiteEnv(hostEnv, "HOME"); home != "" {
-		targets = append(targets, filepath.Join(home, "state", projectID, relRunPath))
+		targets = append(targets,
+			filepath.Join(home, "state", projectID, relRunPath),
+			filepath.Join(home, ".kb", "state", projectID, "storage", relRunPath),
+		)
 	}
 	for _, runPath := range targets {
 		if err := os.MkdirAll(filepath.Dir(runPath), 0o750); err != nil {
