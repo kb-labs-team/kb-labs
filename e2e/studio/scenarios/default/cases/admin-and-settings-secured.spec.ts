@@ -321,7 +321,6 @@ test('secured Russian locale, single-line member actions, tooltip, tablet, narro
     await page.goto(`${gateway}/admin/platform/apps`);
     await settle(page);
     await page.getByRole('button', { name: /Зарегистрировать приложение|Register app/i }).click();
-    await page.waitForTimeout(300);
     await expect(page.getByRole('dialog')).toBeVisible();
     await expectNoHorizontalOverflow(page, 'mobile /admin/platform/apps Register app modal');
     await page.keyboard.press('Escape');
@@ -329,7 +328,6 @@ test('secured Russian locale, single-line member actions, tooltip, tablet, narro
     await page.goto(`${gateway}/admin/users?tab=invites`);
     await settle(page);
     await page.getByRole('button', { name: /Пригласить участника|Invite member/i }).click();
-    await page.waitForTimeout(300);
     await expect(page.getByRole('dialog')).toBeVisible();
     await expectNoHorizontalOverflow(page, 'mobile /admin/users Invite member modal');
     await page.keyboard.press('Escape');

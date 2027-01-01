@@ -42,6 +42,7 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => ({
 vi.mock('../../src/tracing/index.js', () => ({
   IncrementalTraceWriter: class {
     trace() {}
+    record() {}
     getEntries() { return []; }
     async finalize() {}
   },

@@ -52,7 +52,25 @@ function failureParts(payload: unknown, statusCode: number, limitBytes?: number)
     return { code, cataloguedPayload: false, error: createFallbackError(code, limitBytes) };
   }
   const code = fallbackCodeForStatus(statusCode);
-  return { code, cataloguedPayload: false, error: createFallbackError(code, limitBytes, validationDetails(payload)) };
+  return {
+    code,
+    cataloguedPayload: false,
+    error: createFallbackError(code, limitBytes, validationDetails(payload), extractRetryAfter(payload)),
+  };
+}
+
+function extractRetryAfter(payload: unknown): string {
+  if (typeof payload === 'object' && payload !== null) {
+    const raw = (payload as Record<string, unknown>).retryAfter;
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      return `${Math.ceil(raw)}s`;
+    }
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      const trimmed = raw.trim();
+      return /^\d+(\.\d+)?$/.test(trimmed) ? `${trimmed}s` : trimmed;
+    }
+  }
+  return '60s';
 }
 
 function validationDetails(payload: unknown): Record<string, string> | undefined {
@@ -81,6 +99,7 @@ function createFallbackError(
   code: FallbackErrorCode,
   limitBytes?: number,
   details?: FallbackErrorDetails,
+  retryAfter = '60s',
 ): ErrorEnvelope {
   if (code === 'KB_RUNTIME_INPUT_INVALID') {
     return createErrorEnvelope(code, details ? { details } : {});
@@ -97,6 +116,11 @@ function createFallbackError(
       message: 'Permission denied.',
       hint: 'Ask your administrator for permission to perform the requested operation.',
       details: { permission: 'the requested operation' },
+    });
+  }
+  if (code === 'KB_RUNTIME_RATE_LIMITED') {
+    return createErrorEnvelope(code, {
+      details: { retryAfter },
     });
   }
   if (code !== 'KB_RUNTIME_PAYLOAD_TOO_LARGE') {return createErrorEnvelope(code);}
@@ -122,7 +146,8 @@ function fallbackCodeForStatus(statusCode: number) {
     : statusCode === 403 ? 'KB_AUTH_FORBIDDEN'
       : statusCode === 400 ? 'KB_RUNTIME_INPUT_INVALID'
         : statusCode === 413 ? 'KB_RUNTIME_PAYLOAD_TOO_LARGE'
-          : 'KB_RUNTIME_UNEXPECTED';
+          : statusCode === 429 ? 'KB_RUNTIME_RATE_LIMITED'
+            : 'KB_RUNTIME_UNEXPECTED';
 }
 
 function hasCode(value: unknown): value is Record<string, unknown> & { code: string } {

@@ -89,9 +89,14 @@ scenarios:
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
           contains:
-            - "{"
-            - '"ok":'
+            - '"overall"'
+            - '"baseCurrency"'
+            - '"monthlyBurn"'
+            - '"anomalies"'
           noSecret: true
       - id: finops-due-json
         name: Invoke kb finops due list --json and confirm configured renewal item appears
@@ -106,10 +111,12 @@ scenarios:
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
           contains:
-            - "{"
-            - '"ok":'
             - journey-vps
+            - '"items"'
           noSecret: true
       - id: finops-paid-record
         name: Record payment for configured renewal item and confirm receipt
@@ -174,6 +181,9 @@ scenarios:
         expect:
           contains:
             - FINOPS_ITEM_NOT_FOUND
+          jsonPath:
+            ok: false
+            error.code: FINOPS_ITEM_NOT_FOUND
           noSecret: true
       - id: finops-anomalies-json
         name: Invoke kb finops anomalies list --json and confirm structured output without leaking secrets
@@ -188,9 +198,12 @@ scenarios:
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
           contains:
-            - "{"
-            - '"ok":'
+            - '"overall"'
+            - '"anomalies"'
           noSecret: true
       - id: uninstall-finops
         name: Uninstall @kb-labs/finops cleanly from the project

@@ -107,6 +107,9 @@ scenarios:
             GATEWAY_PORT: "${{ vars.gatewayPort }}"
         expect:
           exitCode: 0
+          contains:
+            - "@kb-labs/demo-plain"
+            - "dist/hello.js"
           jsonPath:
             ok: true
           noSecret: true
@@ -208,6 +211,9 @@ scenarios:
           useAuth: false
         expect:
           status: 401
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_REQUIRED
           noSecret: true
       - id: deny-unauth-widget-head
         name: Reject unauthenticated HEAD request for plugin widget asset
@@ -302,6 +308,9 @@ scenarios:
             GATEWAY_PORT: "${{ vars.gatewayPort }}"
         expect:
           exitCode: 0
+          contains:
+            - "@acme/release-pro"
+            - "dist/plan.js"
           jsonPath:
             ok: true
           noSecret: true

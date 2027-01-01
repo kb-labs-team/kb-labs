@@ -35,12 +35,12 @@ describe('mind — incremental sync', () => {
   });
 
   it('sync delete removes a document and its chunks', async () => {
-    const before = await services.vectorStore.count('code');
+    const before = await services.vectorStore.count('mind:code');
     expect(before).toBeGreaterThan(0);
 
     const res = await mind.syncDelete(['src/auth.ts'], 'code');
     expect(res.deleted).toBeGreaterThan(0);
-    expect(await services.vectorStore.count('code')).toBe(0);
+    expect(await services.vectorStore.count('mind:code')).toBe(0);
 
     const list = await mind.syncList('code');
     expect(list.documents).toEqual([]);

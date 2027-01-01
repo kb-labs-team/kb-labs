@@ -30,3 +30,11 @@ export type {
 
 // Vector value types live under the public `@kb-labs/sdk/adapters` subpath.
 export type { VectorRecord, VectorSearchResult, VectorFilter } from '@kb-labs/sdk/adapters';
+
+/**
+ * Normalize a Mind index id into the plugin's permitted vectorStore collection
+ * namespace (`mind:<indexId>`). Keeps every call within `vectorStore: { collections: ['mind:'] }`.
+ */
+export function toMindCollection(indexId: string): string {
+  return indexId.startsWith('mind:') ? indexId : `mind:${indexId}`;
+}

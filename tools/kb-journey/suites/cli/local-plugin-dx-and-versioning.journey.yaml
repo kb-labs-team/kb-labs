@@ -146,6 +146,7 @@ scenarios:
             - /path/outside/scope/plugin
         expect:
           contains:
+            - KB_RUNTIME_INPUT_INVALID
             - relative to the selected scope directory
           noSecret: true
       - id: list-plugins-human-unified

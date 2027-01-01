@@ -92,6 +92,9 @@ scenarios:
           cwd: "${{ vars.scaffoldPluginDir }}"
         expect:
           exitCode: 0
+          contains:
+            - Build success
+            - passed
           noSecret: true
       - id: scaffold-studio-demo
         name: Generate the standalone Studio variant
@@ -111,10 +114,12 @@ scenarios:
         cases: [S-003.12]
         cli:
           command: node
-          args: ["-e", "const p = require('./package.json'); const a = require('node:assert/strict'); a.ok(p.peerDependencies?.['@kb-labs/sdk']); a.ok(p.devDependencies?.['@kb-labs/sdk']); a.equal(Object.keys(p.dependencies ?? {}).filter(k => k.startsWith('@kb-labs/')).length, 0)"]
+          args: ["-e", "const p = require('./package.json'); const a = require('node:assert/strict'); a.ok(p.peerDependencies?.['@kb-labs/sdk']); a.ok(p.devDependencies?.['@kb-labs/sdk']); a.equal(Object.keys(p.dependencies ?? {}).filter(k => k.startsWith('@kb-labs/')).length, 0); console.log('studio-package-deps-ok')"]
           cwd: "${{ vars.studioPluginDir }}"
         expect:
           exitCode: 0
+          contains:
+            - studio-package-deps-ok
           noSecret: true
       - id: resolve-studio-peers
         name: Resolve public Studio dependencies with npm peer checks enabled
@@ -125,10 +130,11 @@ scenarios:
           cwd: "${{ vars.studioPluginDir }}"
         expect:
           exitCode: 0
+          notContains:
+            - ERESOLVE
           noSecret: true
       - id: install-studio-deps
         name: Install dependencies for the Studio plugin
-        cases: [S-003.12]
         cli:
           command: "${{ vars.pnpmBin }}"
           args: [install]
@@ -141,10 +147,12 @@ scenarios:
         cases: [S-003.12]
         cli:
           command: node
-          args: ["-e", "require.resolve('jsdom'); require.resolve('@testing-library/react'); require.resolve('@testing-library/dom')"]
+          args: ["-e", "require.resolve('jsdom'); require.resolve('@testing-library/react'); require.resolve('@testing-library/dom'); console.log('studio-test-runner-ok')"]
           cwd: "${{ vars.studioPluginDir }}"
         expect:
           exitCode: 0
+          contains:
+            - studio-test-runner-ok
           noSecret: true
       - id: verify-studio-demo
         name: Verify the Studio plugin with its generated script
@@ -155,6 +163,9 @@ scenarios:
           cwd: "${{ vars.studioPluginDir }}"
         expect:
           exitCode: 0
+          contains:
+            - Build success
+            - passed
           noSecret: true
       - id: assert-studio-manifest
         name: Confirm the public build preset emitted the Studio manifest
@@ -200,6 +211,7 @@ scenarios:
           cwd: "${{ vars.repoPath }}"
         expect:
           contains:
+            - KB_RUNTIME_INPUT_INVALID
             - relative to the selected scope directory
           noSecret: true
       - id: link-demo
@@ -363,6 +375,10 @@ scenarios:
           cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 0
+          contains:
+            - '"project"'
+            - '"id"'
+            - plugin-author-repo
           jsonPath:
             ok: true
           noSecret: true

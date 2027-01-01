@@ -545,7 +545,7 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
   });
 
   // case: S-198.7
-  it("returns KB_PROJECT_UNKNOWN for an unresolved plugin command inside an unregistered or bare git repository", async () => {
+  it("returns KB_PROJECT_UNKNOWN for a registered plugin command inside an unregistered or bare git repository", async () => {
     const { execFile } = await import("node:child_process");
     const { promisify } = await import("node:util");
     const run = promisify(execFile);
@@ -561,9 +561,35 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     await run("git", ["init", plainRepo]);
 
     const platformConfig = await mockConfig(neutralDir, 'platform', undefined, false);
-    const isolatedPlatformConfig = { ...platformConfig, platformRoot };
+    const installedRawConfig = {
+      ...platformConfig.rawConfig,
+      platform: { deployment: { topology: "local" }, mode: "production" },
+    };
+    const isolatedPlatformConfig = {
+      ...platformConfig,
+      platformRoot,
+      rawConfig: installedRawConfig,
+      rawPlatformConfig: installedRawConfig,
+    };
     mocks.loadPlatformConfiguration.mockResolvedValue(isolatedPlatformConfig);
     mockInitialization();
+
+    const registerCommitCommand = () => {
+      registry.registerManifest({
+        manifest: {
+          manifestVersion: "1.0",
+          segments: ["commit", "commit"],
+          id: "commit",
+          group: "commit",
+          describe: "Generate and apply a commit",
+          loader: async () => ({ run: async () => 0 }),
+        },
+        packageName: "@kb-labs/commit",
+        available: true,
+        source: "workspace",
+        shadowed: false,
+      });
+    };
 
     for (const repoDir of [bareRepo, plainRepo]) {
       const output: unknown[] = [];
@@ -571,7 +597,7 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
         cwd: repoDir,
         createJsonPresenter: () => createJsonPresenter((value) => output.push(value)),
         resultWriter: (value) => { output.push(value); },
-        registerBuiltinCommands: () => {},
+        registerBuiltinCommands: registerCommitCommand,
       });
       expect(exitCode, repoDir).toBe(1);
       const text = JSON.stringify(output);
@@ -579,26 +605,86 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
       expect(text, repoDir).toContain("kb project add");
     }
 
-    // Neutral non-git directory keeps KB_RUNTIME_UNKNOWN_COMMAND (exit 2).
+    // Neutral non-git directory also requires a registered project for a registered plugin command.
     const neutralOutput: unknown[] = [];
     const neutralExit = await executeCli(["commit", "commit", "--dry-run", "--json"], {
       cwd: neutralDir,
       createJsonPresenter: () => createJsonPresenter((value) => neutralOutput.push(value)),
       resultWriter: (value) => { neutralOutput.push(value); },
-      registerBuiltinCommands: () => {},
+      registerBuiltinCommands: registerCommitCommand,
     });
-    expect(neutralExit).toBe(2);
-    expect(JSON.stringify(neutralOutput)).toContain("KB_RUNTIME_UNKNOWN_COMMAND");
+    expect(neutralExit).toBe(1);
+    expect(JSON.stringify(neutralOutput)).toContain("KB_PROJECT_UNKNOWN");
+  });
 
-    // Explicit --scope platform inside an unregistered repo keeps KB_RUNTIME_UNKNOWN_COMMAND.
-    const platformScopeOutput: unknown[] = [];
-    const platformScopeExit = await executeCli(["commit", "commit", "--scope", "platform", "--json"], {
+  // case: S-258.1
+  it("returns KB_RUNTIME_UNKNOWN_COMMAND for an unknown command even inside an unregistered git repository", async () => {
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const run = promisify(execFile);
+    const home = await isolateEnvironment();
+    const platformRoot = path.join(home, "platform");
+    const plainRepo = path.join(home, "unregistered-repo");
+    await mkdir(platformRoot, { recursive: true });
+    await mkdir(plainRepo, { recursive: true });
+    await run("git", ["init", plainRepo]);
+
+    const platformConfig = await mockConfig(plainRepo, 'platform', undefined, false);
+    const isolatedPlatformConfig = { ...platformConfig, platformRoot };
+    mocks.loadPlatformConfiguration.mockResolvedValue(isolatedPlatformConfig);
+    mockInitialization();
+
+    const output: unknown[] = [];
+    const exitCode = await executeCli(["__kb_journey_unknown_command__", "--json"], {
       cwd: plainRepo,
-      createJsonPresenter: () => createJsonPresenter((value) => platformScopeOutput.push(value)),
-      resultWriter: (value) => { platformScopeOutput.push(value); },
+      createJsonPresenter: () => createJsonPresenter((value) => output.push(value)),
+      resultWriter: (value) => { output.push(value); },
       registerBuiltinCommands: () => {},
     });
-    expect(platformScopeExit).toBe(2);
-    expect(JSON.stringify(platformScopeOutput)).toContain("KB_RUNTIME_UNKNOWN_COMMAND");
+    expect(exitCode).toBe(2);
+    expect(JSON.stringify(output)).toContain("KB_RUNTIME_UNKNOWN_COMMAND");
+  });
+
+  // case: S-284.16
+  it("skips the installed project-owner gate in workspace development mode", async () => {
+    const home = await isolateEnvironment();
+    const workspaceRoot = path.join(home, "workspace");
+    await mkdir(workspaceRoot, { recursive: true });
+    const devConfig = await mockConfig(workspaceRoot, 'platform', {
+      gateway: { access: { mode: 'local' } },
+      platform: { deployment: { topology: 'local' }, mode: 'development' },
+    }, false);
+    mocks.loadPlatformConfiguration.mockResolvedValue({
+      ...devConfig,
+      platformRoot: workspaceRoot,
+      sameLocation: true,
+    });
+    mockInitialization();
+
+    const output: unknown[] = [];
+    const exitCode = await executeCli(["release", "artifact", "publish", "--dry-run", "--json"], {
+      cwd: workspaceRoot,
+      createJsonPresenter: () => createJsonPresenter((value) => output.push(value)),
+      resultWriter: (value) => { output.push(value); },
+      registerBuiltinCommands: () => {
+        registry.registerManifest({
+          manifest: {
+            manifestVersion: "1.0",
+            segments: ["release", "artifact", "publish"],
+            id: "release-artifact-publish",
+            group: "release",
+            describe: "Publish candidate artifacts",
+            loader: async () => ({ run: async () => 0 }),
+          },
+          packageName: "@kb-labs/release",
+          available: true,
+          source: "workspace",
+          shadowed: false,
+        });
+      },
+    });
+    expect(JSON.stringify(output)).not.toContain("KB_PROJECT_UNKNOWN");
+    expect(JSON.stringify(output)).toContain("KB_PLUGIN_CONTRACT_VIOLATION");
+    expect(exitCode).toBe(1);
   });
 });

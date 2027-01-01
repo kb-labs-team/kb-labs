@@ -71,3 +71,84 @@ func TestApplyDossierKeepsPackageManagerFailureDetails(t *testing.T) {
 		t.Fatalf("dossier dropped or leaked package-manager details: %#v", dossier.Error.Meta)
 	}
 }
+
+func TestAttachDossierMetaRespectsDiagnosticContract(t *testing.T) {
+	attachDossierMeta(nil, "/tmp/apply.log", "/tmp/dossier.json")
+
+	root := t.TempDir()
+	logPath := root + "/installer/logs/apply-invalid.log"
+
+	t.Run("undeclared fields are omitted for KB_RUNTIME_INPUT_INVALID", func(t *testing.T) {
+		inputErr := contracts.NewDiag("KB_RUNTIME_INPUT_INVALID", "invalid input", "fix the input", errors.New("bad value"))
+		result := applyDossier(root, "invalid-input-dossier", logPath, contracts.ResolvedInstallPlan{}, nil, inputErr)
+		if result.Code != "KB_RUNTIME_INPUT_INVALID" {
+			t.Fatalf("applyDossier code = %q, want KB_RUNTIME_INPUT_INVALID", result.Code)
+		}
+		if result.Meta != nil {
+			t.Fatalf("expected nil Meta when no dossier fields are declared, got %#v", result.Meta)
+		}
+		envelope, err := diag.ToEnvelope(result)
+		if err != nil {
+			t.Fatalf("diag.ToEnvelope failed: %v", err)
+		}
+		if envelope.Code != "KB_RUNTIME_INPUT_INVALID" {
+			t.Fatalf("envelope.Code = %q, want KB_RUNTIME_INPUT_INVALID", envelope.Code)
+		}
+		if _, exists := envelope.Details["logPath"]; exists {
+			t.Fatalf("envelope unexpectedly included logPath: %#v", envelope.Details)
+		}
+		if _, exists := envelope.Details["diagnosticPath"]; exists {
+			t.Fatalf("envelope unexpectedly included diagnosticPath: %#v", envelope.Details)
+		}
+
+		opErr := contracts.NewDiag("KB_RUNTIME_INPUT_INVALID", "invalid input", "fix the input", errors.New("bad value"))
+		opResult := operationDiagnostic(root, "invalid-input-op", logPath, opErr, nil)
+		if opResult.Meta != nil {
+			t.Fatalf("operationDiagnostic expected nil Meta for KB_RUNTIME_INPUT_INVALID, got %#v", opResult.Meta)
+		}
+		if _, err := diag.ToEnvelope(opResult); err != nil {
+			t.Fatalf("operationDiagnostic diag.ToEnvelope failed: %v", err)
+		}
+	})
+
+	t.Run("declared fields are attached for KB_INSTALL_APPLY_FAILED", func(t *testing.T) {
+		applyErr := contracts.NewDiag(contracts.CodeApplyFailed, "apply failed", "inspect the log", errors.New("boom"))
+		result := applyDossier(root, "apply-failed-dossier", logPath, contracts.ResolvedInstallPlan{}, nil, applyErr)
+		if result.Meta["logPath"] != logPath {
+			t.Fatalf("logPath = %#v, want %q", result.Meta["logPath"], logPath)
+		}
+		diagnosticPath, ok := result.Meta["diagnosticPath"].(string)
+		if !ok || diagnosticPath == "" {
+			t.Fatalf("diagnosticPath = %#v, want non-empty string", result.Meta["diagnosticPath"])
+		}
+		envelope, err := diag.ToEnvelope(result)
+		if err != nil {
+			t.Fatalf("diag.ToEnvelope failed: %v", err)
+		}
+		if envelope.Code != contracts.CodeApplyFailed {
+			t.Fatalf("envelope.Code = %q, want %q", envelope.Code, contracts.CodeApplyFailed)
+		}
+		if envelope.Details["logPath"] != logPath || envelope.Details["diagnosticPath"] != diagnosticPath {
+			t.Fatalf("envelope.Details = %#v, want logPath and diagnosticPath", envelope.Details)
+		}
+	})
+
+	t.Run("empty paths leave Meta nil", func(t *testing.T) {
+		applyErr := contracts.NewDiag(contracts.CodeApplyFailed, "apply failed", "inspect the log", errors.New("boom"))
+		attachDossierMeta(applyErr, "", "")
+		if applyErr.Meta != nil {
+			t.Fatalf("expected nil Meta for empty paths, got %#v", applyErr.Meta)
+		}
+	})
+
+	t.Run("partial declaration attaches only declared field", func(t *testing.T) {
+		hostErr := contracts.NewDiag(contracts.CodeUpdateHostNotHealthy, "host unhealthy", "run doctor", errors.New("boom"))
+		attachDossierMeta(hostErr, logPath, root+"/dossier.json")
+		if hostErr.Meta["logPath"] != logPath {
+			t.Fatalf("logPath = %#v, want %q", hostErr.Meta["logPath"], logPath)
+		}
+		if _, exists := hostErr.Meta["diagnosticPath"]; exists {
+			t.Fatalf("diagnosticPath should not be attached for %s: %#v", contracts.CodeUpdateHostNotHealthy, hostErr.Meta)
+		}
+	})
+}

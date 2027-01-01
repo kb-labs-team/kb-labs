@@ -141,8 +141,13 @@ func TestRealStudioPlatformUpdateLiveLiveness(t *testing.T) {
 	if st, body := httpGetBody(t, ctx, httpClient, baseURL+regPath); st != http.StatusOK {
 		t.Fatalf("V1 GET %s returned HTTP %d: %s", regPath, st, string(body))
 	}
-	if st, body := httpGetBody(t, ctx, httpClient, baseURL+"/"); st != http.StatusOK || !strings.Contains(strings.ToLower(string(body)), "<html") {
+	if st, body := httpGetBody(t, ctx, httpClient, baseURL+"/"); st != http.StatusOK {
 		t.Fatalf("V1 GET / did not return Studio HTML (HTTP %d)", st)
+	} else {
+		html := string(body)
+		if !strings.Contains(html, `<div id="root"></div>`) || !strings.Contains(html, `<title>KB Labs Studio</title>`) || !strings.Contains(html, `<script`) {
+			t.Fatalf("V1 GET / did not return real Studio app shell (missing root mount, title, or bundle script tag): %s", html[:min(len(html), 400)])
+		}
 	}
 
 	// 2. Update V1 -> V2 and verify symlink & receipt advanced.
@@ -228,8 +233,13 @@ func TestRealStudioPlatformUpdateLiveLiveness(t *testing.T) {
 	if st, body := httpGetBody(t, ctx, httpClient, baseURL+regPath); st != http.StatusOK {
 		t.Fatalf("V2 GET %s (project runtime liveness) returned HTTP %d: %s", regPath, st, string(body))
 	}
-	if st, body := httpGetBody(t, ctx, httpClient, baseURL+"/"); st != http.StatusOK || !strings.Contains(strings.ToLower(string(body)), "<html") {
+	if st, body := httpGetBody(t, ctx, httpClient, baseURL+"/"); st != http.StatusOK {
 		t.Fatalf("V2 GET / did not return Studio HTML (HTTP %d)", st)
+	} else {
+		html := string(body)
+		if !strings.Contains(html, `<div id="root"></div>`) || !strings.Contains(html, `<title>KB Labs Studio</title>`) || !strings.Contains(html, `<script`) {
+			t.Fatalf("V2 GET / did not return real Studio app shell (missing root mount, title, or bundle script tag): %s", html[:min(len(html), 400)])
+		}
 	}
 
 	hostLogPath := filepath.Join(iso.platformRoot, "installer", "host", "host.jsonl")

@@ -4,8 +4,30 @@
  */
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import type { ICache, ILogger } from '@kb-labs/core-platform';
-import { TenantRateLimiter, getDefaultTenantTier } from '@kb-labs/core-tenant';
+import {
+  createErrorEnvelope,
+  type ICache,
+  type ILogger,
+} from '@kb-labs/core-platform';
+import { createUxFailureResult } from '@kb-labs/core-platform/ux-result';
+import { TenantRateLimiter, getDefaultTenantTier, type TenantTier } from '@kb-labs/core-tenant';
+
+const RATE_LIMIT_ALLOWLIST = new Set([
+  '/health',
+  '/api/v1/health',
+  '/api/v1/ready',
+  '/api/v1/observability/health',
+  '/api/v1/studio/registry',
+  '/api/v1/logs/stream',
+]);
+
+function resolveDefaultTenantTier(): TenantTier {
+  if (process.env.KB_TENANT_DEFAULT_TIER) {
+    return getDefaultTenantTier();
+  }
+  const isSecured = process.env.KB_SECURED_MODE === 'true' || process.env.KB_TOPOLOGY === 'secured';
+  return isSecured ? getDefaultTenantTier() : 'enterprise';
+}
 
 interface TenantRateLimiterLike {
   checkLimit(tenantId: string, resource: string): Promise<{
@@ -32,6 +54,11 @@ export function createRateLimitMiddleware(
     request: FastifyRequest,
     reply: FastifyReply,
   ) {
+    const pathname = (request.url ?? '').split('?')[0] ?? '';
+    if (RATE_LIMIT_ALLOWLIST.has(pathname)) {
+      return;
+    }
+
     const tenantId = extractTenantId(request);
     request.tenantId = tenantId;
 
@@ -53,15 +80,16 @@ export function createRateLimitMiddleware(
     reply.header('X-RateLimit-Reset', result.resetAt);
 
     if (!result.allowed) {
-      const retryAfter = Math.ceil((result.resetAt - Date.now()) / 1000);
+      const retryAfter = Math.max(1, Math.ceil((result.resetAt - Date.now()) / 1000));
       reply.header('Retry-After', retryAfter);
-      return reply.code(429).send({
-        error: 'RATE_LIMIT_EXCEEDED',
-        message: 'Too many requests. Please try again later.',
-        retryAfter,
-        limit: result.limit,
-        resetAt: new Date(result.resetAt).toISOString(),
-      });
+      return reply.code(429).send(
+        createUxFailureResult(
+          createErrorEnvelope('KB_RUNTIME_RATE_LIMITED', {
+            details: { retryAfter: `${retryAfter}s` },
+            correlationId: String(request.id || ''),
+          }),
+        ),
+      );
     }
   };
 }
@@ -72,20 +100,19 @@ export function createRateLimitMiddleware(
  * Uses platform.cache as the backing store — same adapter that all other
  * platform components use (memory in dev, Redis in prod, etc.).
  *
- * The 'default' tenant (used when no X-Tenant-ID header is present) gets the
- * tier from KB_TENANT_DEFAULT_TIER env var (defaults to 'free' if unset).
- * In E2E / self-hosted environments set KB_TENANT_DEFAULT_TIER=enterprise to
- * avoid hitting the 10 req/min free-tier rate limit.
+ * When KB_TENANT_DEFAULT_TIER is set, it controls the default tier for all
+ * unconfigured tenants. Otherwise local single-user deployments default to
+ * 'enterprise' so interactive Studio polling never trips a 100 req/min limit,
+ * while secured/multi-tenant deployments keep the 'free' default.
  */
 export function registerTenantRateLimitMiddleware(
   server: FastifyInstance,
   cache: ICache,
   logger?: Pick<ILogger, 'warn'>,
 ): void {
-  const limiter = new TenantRateLimiter(cache);
-  // Apply the environment-configured tier to the 'default' tenant so that
-  // unauthenticated / single-tenant deployments respect KB_TENANT_DEFAULT_TIER.
-  limiter.setTier('default', getDefaultTenantTier());
+  const defaultTier = resolveDefaultTenantTier();
+  const limiter = new TenantRateLimiter(cache, undefined, defaultTier);
+  limiter.setTier('default', defaultTier);
   const handler = createRateLimitMiddleware(limiter, logger);
   server.addHook('preHandler', handler);
 }

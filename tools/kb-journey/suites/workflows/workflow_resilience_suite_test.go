@@ -100,3 +100,22 @@ exec "` + cliScript + `" "$@"
 		t.Fatalf("expected suite to pass, steps=%+v", res.Report.Steps)
 	}
 }
+
+func TestAssertNoIdentityMismatchStackTrace(t *testing.T) {
+	// Unrelated Fastify/host error stack trace must not trip the identity mismatch check.
+	unrelated := []any{
+		map[string]any{"code": "KB_RUNTIME_UNEXPECTED", "correlationId": "corr-other", "msg": "Error: boom at Object.handler (/app/server.js:12:3)"},
+		map[string]any{"code": "KB_PROJECT_RUNTIME_IDENTITY_MISMATCH", "correlationId": "corr-mm", "msg": "identity mismatch"},
+	}
+	if err := assertNoIdentityMismatchStackTrace(unrelated); err != nil {
+		t.Fatalf("unexpected failure for unrelated stack trace: %v", err)
+	}
+	// Stack trace sharing the identity-mismatch correlation ID must fail.
+	correlated := []any{
+		map[string]any{"code": "KB_PROJECT_RUNTIME_IDENTITY_MISMATCH", "correlationId": "corr-mm", "msg": "identity mismatch"},
+		map[string]any{"code": "KB_RUNTIME_UNEXPECTED", "correlationId": "corr-mm", "msg": "at Object.verify (/app/auth.js:5:1)"},
+	}
+	if err := assertNoIdentityMismatchStackTrace(correlated); err == nil {
+		t.Fatal("expected correlated stack trace to fail")
+	}
+}

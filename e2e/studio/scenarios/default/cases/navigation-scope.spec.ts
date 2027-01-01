@@ -147,7 +147,7 @@ test('API routes can be filtered and viewed without executing them @S-362.5', as
   expect(route, 'The installation must expose a documented GET route').toBeTruthy()
   const path = page.getByPlaceholder('Filter by path')
   await path.fill(route!.url)
-  await page.getByText('All methods', { exact: true }).click()
+  await page.getByRole('combobox', { name: 'HTTP method' }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('GET', { exact: true }).click()
   await page.getByText('List', { exact: true }).click()
   await expect(page.getByText(route!.url, { exact: true }).first()).toBeVisible()

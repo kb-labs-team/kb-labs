@@ -42,7 +42,11 @@ vars:
   projectId: "${{ env.KB_PROJECT_ID }}"
   baseUrl: "http://127.0.0.1:4700"
   secondaryBaseUrl: "${{ env.KB_SECONDARY_GATEWAY_URL }}"
+  secondaryConfigBaseUrl: "${{ env.KB_SECONDARY_CONFIG_GATEWAY_URL }}"
+  secondaryTamperedBaseUrl: "${{ env.KB_SECONDARY_TAMPERED_GATEWAY_URL }}"
+  secondaryMissingDefaultBaseUrl: "${{ env.KB_SECONDARY_MISSING_DEFAULT_GATEWAY_URL }}"
   registryUrl: "${{ env.KB_TEST_REGISTRY_URL }}"
+  binarySourceUrl: "${{ env.KB_CREATE_DOWNLOAD_BASE_URL }}"
   releaseIndexPath: release-index.json
   targetPluginPkg: "@kb-labs/ops"
   targetPluginCmd: ops
@@ -53,7 +57,6 @@ vars:
   rcVersion: "${{ env.KB_RC_VERSION }}"
   rcNumber: "1"
   sourceCommit: "${{ env.KB_SOURCE_COMMIT }}"
-  stageUrl: "${{ env.KB_STAGE_URL }}"
   missingDefaultRegistry: "${{ env.KB_MISSING_DEFAULT_REGISTRY }}"
   tamperedDefaultRegistry: "${{ env.KB_TAMPERED_DEFAULT_REGISTRY }}"
   unavailableVersion: "99.0.0-unavailable"
@@ -88,6 +91,12 @@ scenarios:
             - "${{ vars.secondaryPlatformRoot }}"
             - --gateway-url
             - "${{ vars.secondaryBaseUrl }}"
+            - --registry
+            - "${{ vars.registryUrl }}"
+            - --marketplace-npm-url
+            - "${{ vars.registryUrl }}"
+            - --binary-source
+            - "${{ vars.binarySourceUrl }}"
         expect:
           noSecret: true
       - id: wizard-expect-banner
@@ -312,6 +321,20 @@ scenarios:
             data.installed: true
             data.platform.ok: true
           noSecret: true
+      - id: stop-secondary-after-wizard
+        name: Stop secondary platform host installed by interactive wizard before later scenarios
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - stop
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
 
   - id: marketplace-plugin-uninstall
     name: S-047 Uninstall one marketplace plugin while preserving sibling plugin and lock integrity
@@ -410,6 +433,9 @@ scenarios:
           cwd: "${{ vars.projectRoot }}"
         expect:
           exitCode: 0
+          contains:
+            - '"hasPlan"'
+            - '"stale"'
           jsonPath:
             ok: true
           noSecret: true
@@ -435,7 +461,7 @@ scenarios:
             projectRoot: "${{ vars.projectRoot }}"
             platform:
               channel: canary
-            gatewayUrl: "${{ vars.secondaryBaseUrl }}"
+            gatewayUrl: "${{ vars.secondaryConfigBaseUrl }}"
             components: []
             access:
               mode: local
@@ -452,6 +478,28 @@ scenarios:
             - "${{ vars.installConfigYaml }}"
             - --index
             - "${{ vars.releaseIndexPath }}"
+            - --registry
+            - "${{ vars.registryUrl }}"
+            - --marketplace-npm-url
+            - "${{ vars.registryUrl }}"
+            - --binary-source
+            - "${{ vars.binarySourceUrl }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            data.operation: apply
+            data.receipt.schema: kb.create.receipt/v3
+          noSecret: true
+      - id: stop-secondary-after-config
+        name: Stop secondary config platform host before input parity install
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - stop
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}-config"
             - --json
         expect:
           exitCode: 0
@@ -470,6 +518,28 @@ scenarios:
             - "${{ vars.installRequestJson }}"
             - --index
             - "${{ vars.releaseIndexPath }}"
+            - --registry
+            - "${{ vars.registryUrl }}"
+            - --marketplace-npm-url
+            - "${{ vars.registryUrl }}"
+            - --binary-source
+            - "${{ vars.binarySourceUrl }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            data.operation: apply
+            data.receipt.schema: kb.create.receipt/v3
+          noSecret: true
+      - id: stop-secondary-after-input
+        name: Stop secondary platform host after input parity install
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - stop
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}"
             - --json
         expect:
           exitCode: 0
@@ -538,7 +608,15 @@ scenarios:
           args:
             - install
             - --platform-root
-            - "${{ vars.secondaryPlatformRoot }}"
+            - "${{ vars.secondaryPlatformRoot }}-tampered"
+            - --index
+            - "${{ vars.releaseIndexPath }}"
+            - --platform-channel
+            - canary
+            - --gateway-url
+            - "${{ vars.secondaryTamperedBaseUrl }}"
+            - --binary-source
+            - "${{ vars.binarySourceUrl }}"
             - --registry
             - "${{ vars.tamperedDefaultRegistry }}"
             - --json
@@ -687,8 +765,15 @@ scenarios:
             - --flow
             - platform
             - --json
+          cwd: "${{ vars.projectRoot }}"
         expect:
           exitCode: 0
+          contains:
+            - '"packages"'
+            - '"strategy"'
+            - '"semver"'
+            - '"flow"'
+            - platform
           jsonPath:
             ok: true
           noSecret: true
@@ -740,6 +825,9 @@ scenarios:
           cwd: "${{ vars.projectRoot }}"
         expect:
           exitCode: 0
+          contains:
+            - '"runId"'
+            - '"status"'
           jsonPath:
             ok: true
           noSecret: true
@@ -753,13 +841,15 @@ scenarios:
           args:
             - install
             - --platform-root
-            - "${{ vars.secondaryPlatformRoot }}"
+            - "${{ vars.secondaryPlatformRoot }}-missing-default"
             - --index
             - "${{ vars.releaseIndexPath }}"
             - --platform-channel
             - canary
             - --gateway-url
-            - "${{ vars.secondaryBaseUrl }}"
+            - "${{ vars.secondaryMissingDefaultBaseUrl }}"
+            - --binary-source
+            - "${{ vars.binarySourceUrl }}"
             - --registry
             - "${{ vars.missingDefaultRegistry }}"
             - --json
@@ -792,6 +882,7 @@ scenarios:
         expect:
           jsonPath:
             ok: false
+            error.code: KB_MARKETPLACE_INSTALL_FAILED
           noSecret: true
       - id: verify-stable-promotion-tags
         name: Verify promoted Marketplace candidate publishes exact roots under isolated test registry

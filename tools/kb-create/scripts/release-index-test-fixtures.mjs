@@ -31,7 +31,7 @@ function addMissingMarketplaceFixturePackages(platformReleaseConfig, root, packa
   slotForPackage.set('@kb-labs/adapters-openai', ['llm', 'embeddings']);
   const implementation = {
     storage: 'IStorage', cache: 'ICache', eventBus: 'IEventBus', documentDatabase: 'IDocumentDatabase',
-    kvStore: 'IKVStore', logger: 'ILogger', logRingBuffer: 'ILogRingBuffer', logPersistence: 'ILogPersistence',
+    kvStore: 'IKVStore', vectorStore: 'IVectorStore', logger: 'ILogger', logRingBuffer: 'ILogRingBuffer', logPersistence: 'ILogPersistence',
     analytics: 'IAnalytics', serviceTransport: 'IServiceTransport', llm: 'ILLM', embeddings: 'IEmbeddings',
   };
   for (const packageName of platformReleaseConfig.marketplacePackages) {

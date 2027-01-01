@@ -9,7 +9,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { MindServices } from '../services';
+import { toMindCollection, type MindServices } from '../services';
 import type { Chunk, FileEntry, IndexManifest } from '../types';
 import { hashContent } from '../types';
 import { discover, type DiscoverScope } from './discover';
@@ -135,7 +135,7 @@ export async function ingest(input: IngestInput, services: MindServices): Promis
   const stalePaths = new Set(input.full ? Object.keys(prev.files) : [...toIndex, ...removedPaths]);
   const staleIds = (input.full ? prev.chunks : prev.chunks.filter((c) => stalePaths.has(c.path))).map((c) => c.id);
   if (staleIds.length > 0) {
-    await vectorStore.delete(staleIds, input.indexId);
+    await vectorStore.delete(staleIds, toMindCollection(input.indexId));
   }
 
   // Keep unchanged files' chunks + bookkeeping as-is.
@@ -163,7 +163,7 @@ export async function ingest(input: IngestInput, services: MindServices): Promis
   );
   if (records.length > 0) {
     emit({ stage: 'upsert', count: records.length });
-    await vectorStore.upsert(records, input.indexId);
+    await vectorStore.upsert(records, toMindCollection(input.indexId));
   }
   emit({ stage: 'save' });
 

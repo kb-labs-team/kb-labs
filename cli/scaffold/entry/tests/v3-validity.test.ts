@@ -43,7 +43,7 @@ describe('generated plugin manifest passes V3 validation', () => {
         context: { ...baseCtx, mode: 'standalone', vars: { ...baseCtx.vars, mode: 'standalone' }, blocks } });
       const config = files.find(f => f.path === 'tsup.config.ts')?.contents;
       expect(config).toContain('@kb-labs/devkit/tsup/node');
-      expect(config).toContain('...nodeConfig');
+      expect(config).toContain('...nodePreset');
       expect(config).not.toContain('devkit/tsup/plugin');
     }
     const local = await buildFor(['base', 'cli']);

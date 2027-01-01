@@ -378,9 +378,19 @@ export class NpmPackageSource implements MarketplaceSource {
     this.sourceUrl = sanitizeSourceUrl(this.registryUrl);
   }
 
+  private async canonicalizePath(target: string): Promise<string> {
+    const resolved = path.resolve(target);
+    return fs.realpath(resolved).catch(() => resolved);
+  }
+
   private async platformPnpmStoreDir(root: string): Promise<string | undefined> {
-    if (!this.platformRoot || path.resolve(root) !== this.platformRoot) { return undefined; }
-    const installRoot = await findVersionedPlatformRoot(this.platformRoot);
+    if (!this.platformRoot) { return undefined; }
+    const [canonicalRoot, canonicalPlatformRoot] = await Promise.all([
+      this.canonicalizePath(root),
+      this.canonicalizePath(this.platformRoot),
+    ]);
+    if (canonicalRoot !== canonicalPlatformRoot) { return undefined; }
+    const installRoot = await findVersionedPlatformRoot(canonicalPlatformRoot);
     if (!installRoot) { return undefined; }
     return resolvePlatformPnpmStoreDir(installRoot);
   }
@@ -576,7 +586,7 @@ export class NpmPackageSource implements MarketplaceSource {
       ? bootstrapExpectedArtifacts(opts.bootstrap.sealedArtifacts, opts.bootstrap.runtimeDependencies, opts.bootstrap.platformRuntimeArtifacts)
       : undefined;
     if (opts?.bootstrap) { validateBootstrapPeerPins(opts.bootstrap.runtimeDependencies ?? [], expectedArtifacts ?? []); }
-    const managedPlatformStoreDir = !opts?.bootstrap && pkg.primaryKind === 'adapter'
+    const managedPlatformStoreDir = !opts?.bootstrap
       ? await this.platformPnpmStoreDir(root)
       : undefined;
     const storeDir = opts?.bootstrap?.pnpm.storeDir ?? managedPlatformStoreDir;
@@ -630,7 +640,12 @@ export class NpmPackageSource implements MarketplaceSource {
             cwd: root, timeout: 5 * 60 * 1000, extendEnv: false, env: bootstrapPnpmEnv(opts.bootstrap.pnpm),
           });
         } else {
-          await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000, ...(storeDir ? { env: pnpmStoreEnvironment(storeDir) } : {}) });
+          await runPnpmWithFallback(args, {
+            cwd: root,
+            timeout: 5 * 60 * 1000,
+            platformRoot: this.platformRoot,
+            ...(storeDir ? { env: pnpmStoreEnvironment(storeDir) } : {}),
+          });
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -2445,6 +2460,100 @@ async function reconcilePackageManagerState(
     await execa(pnpm.node, [pnpm.script, ...args], { cwd: root, timeout: 5 * 60 * 1000, extendEnv: false, env: bootstrapPnpmEnv(pnpm) });
   } else {
     await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000, ...(resolvedStoreDir ? { extendEnv: false, env: pnpmStoreEnvironment(resolvedStoreDir) } : {}) });
+  }
+}
+
+function isSpawnEnoentFor(error: unknown, executable: string): boolean {
+  if (error === null || typeof error !== 'object') { return false; }
+  const matches = (obj: unknown): boolean => {
+    if (obj === null || typeof obj !== 'object') { return false; }
+    const record = obj as { code?: unknown; syscall?: unknown; path?: unknown };
+    return record.code === 'ENOENT' && (record.syscall === `spawn ${executable}` || record.path === executable);
+  };
+  const cause = (error as { cause?: unknown }).cause;
+  return matches(error) || matches(cause);
+}
+
+async function resolveFallbackPnpmCandidates(cwd: string, platformRoot?: string): Promise<string[]> {
+  const exe = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+  const candidates: string[] = [];
+  const addCandidate = (value: string | undefined) => {
+    if (!value) { return; }
+    if (!candidates.includes(value)) { candidates.push(value); }
+  };
+
+  if (process.env.PNPM_HOME) {
+    addCandidate(path.join(process.env.PNPM_HOME, exe));
+  }
+  addCandidate(path.join(path.dirname(process.execPath), exe));
+  if (process.env.COREPACK_HOME) {
+    addCandidate(path.join(process.env.COREPACK_HOME, 'shims', exe));
+  }
+  const searchRoots = [platformRoot, cwd].filter((value): value is string => Boolean(value));
+  for (const searchRoot of searchRoots) {
+    const resolved = path.resolve(searchRoot);
+    const canonical = await fs.realpath(resolved).catch(() => resolved);
+    const installRoot = await findVersionedPlatformRoot(canonical);
+    if (installRoot) {
+      addCandidate(path.join(installRoot, 'state', 'package-manager', 'bin', exe));
+      addCandidate(path.join(installRoot, 'state', 'package-manager', 'corepack', 'shims', exe));
+      addCandidate(path.join(installRoot, 'state', 'package-manager', exe));
+      addCandidate(path.join(installRoot, 'current', '.kb', 'v2', 'package-manager', 'bin', exe));
+      addCandidate(path.join(installRoot, 'current', '.kb', 'v2', 'package-manager', exe));
+    }
+  }
+  const home = os.homedir();
+  if (home) {
+    addCandidate(path.join(home, '.cache', 'node', 'corepack', 'shims', exe));
+    addCandidate(path.join(home, '.local', 'share', 'pnpm', exe));
+  }
+
+  const executable: string[] = [];
+  for (const candidate of candidates) {
+    try {
+      await fs.access(candidate, fs.constants.X_OK);
+      executable.push(candidate);
+    } catch {
+      // Ignore missing or non-executable candidates.
+    }
+  }
+  return executable;
+}
+
+async function runPnpmWithFallback(
+  args: string[],
+  options: { cwd: string; timeout: number; env?: NodeJS.ProcessEnv; platformRoot?: string },
+): Promise<void> {
+  const execOpts = {
+    cwd: options.cwd,
+    timeout: options.timeout,
+    ...(options.env ? { env: options.env } : {}),
+  };
+  try {
+    await execa('pnpm', args, execOpts);
+    return;
+  } catch (error) {
+    if (!isSpawnEnoentFor(error, 'pnpm')) {
+      throw error;
+    }
+    const candidates = await resolveFallbackPnpmCandidates(options.cwd, options.platformRoot);
+    if (candidates.length === 0) {
+      throw error;
+    }
+    let lastError: unknown = error;
+    for (const candidate of candidates) {
+      try {
+        await execa(candidate, args, execOpts);
+        return;
+      } catch (candidateError) {
+        if (isSpawnEnoentFor(candidateError, candidate)) {
+          lastError = candidateError;
+          continue;
+        }
+        throw candidateError;
+      }
+    }
+    throw lastError;
   }
 }
 

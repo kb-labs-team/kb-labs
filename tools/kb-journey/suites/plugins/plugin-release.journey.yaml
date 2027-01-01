@@ -96,6 +96,10 @@ scenarios:
         expect:
           contains:
             - TRAIN_CANARY_REQUIRES_PRERELEASE
+            - "1.0.0"
+          jsonPath:
+            ok: false
+            error.code: TRAIN_CANARY_REQUIRES_PRERELEASE
           noSecret: true
       - id: release-train-status-missing
         name: Return structured error when inspecting an unknown release train ID
@@ -114,7 +118,11 @@ scenarios:
           cwd: "${{ vars.repoPath }}"
         expect:
           contains:
-            - '"error"'
+            - TRAIN_NOT_FOUND
+            - train-does-not-exist
+          jsonPath:
+            ok: false
+            error.code: TRAIN_NOT_FOUND
           noSecret: true
       - id: uninstall-release
         name: Uninstall @kb-labs/release cleanly from the project
