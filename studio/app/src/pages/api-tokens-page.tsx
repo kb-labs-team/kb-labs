@@ -135,9 +135,10 @@ export function ApiTokensPage() {
         }
         const list = res.roles ?? [];
         setRoleOptions(list);
-        if (list.length > 0 && !list.some((r) => r.id === selectedRoleProfile)) {
+        if (list.length > 0) {
           const viewer = list.find((r) => r.roleId === 'viewer' || r.slug === 'viewer');
-          setSelectedRoleProfile((viewer ?? list[0]!).id);
+          const fallbackId = (viewer ?? list[0]!).id;
+          setSelectedRoleProfile((prev) => (list.some((r) => r.id === prev) ? prev : fallbackId));
         }
         if (res.catalog) {
           receivedCatalog = true;
@@ -166,19 +167,17 @@ export function ApiTokensPage() {
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
   React.useEffect(() => {
-    if (selectedPermissions.length === 0) {
-      return;
-    }
     const allowed = new Set(catalogOptions.map((opt) => opt.value));
-    const pruned = selectedPermissions.filter((perm) => allowed.has(perm));
-    if (pruned.length !== selectedPermissions.length) {
-      setSelectedPermissions(pruned);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setSelectedPermissions((prev) => {
+      if (prev.length === 0) {
+        return prev;
+      }
+      const pruned = prev.filter((perm) => allowed.has(perm));
+      return pruned.length === prev.length ? prev : pruned;
+    });
   }, [catalogOptions]);
 
   const create = async () => {

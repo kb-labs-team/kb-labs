@@ -514,8 +514,21 @@ function AgentsPage() {
       setBackendId(harness.effectiveDefaultBackend);
       const nextRunner = harness.getRunnerCapabilities(harness.effectiveDefaultBackend);
       if (nextRunner && nextRunner.id !== 'native') {
-        setExternalModel(harness.persistedDefaultModel ?? nextRunner.defaultModel);
-        setExternalEffort(harness.persistedDefaultEffort ?? nextRunner.defaultEffort);
+        const runnerModels = nextRunner.models ?? [];
+        const resolvedModelId = harness.persistedDefaultModel
+          && (!runnerModels.length || runnerModels.some((m) => m.id === harness.persistedDefaultModel))
+          ? harness.persistedDefaultModel
+          : nextRunner.defaultModel;
+        const resolvedModel = runnerModels.find((m) => m.id === resolvedModelId);
+        const supported = resolvedModel?.supportedEfforts ?? [];
+        const resolvedEffort = harness.persistedDefaultEffort
+          && (!supported.length || supported.includes(harness.persistedDefaultEffort))
+          ? harness.persistedDefaultEffort
+          : (nextRunner.defaultEffort && (!supported.length || supported.includes(nextRunner.defaultEffort))
+            ? nextRunner.defaultEffort
+            : resolvedModel?.defaultEffort);
+        setExternalModel(resolvedModelId);
+        setExternalEffort(resolvedEffort);
       } else {
         setExternalModel(undefined);
         setExternalEffort(undefined);
@@ -1348,7 +1361,7 @@ function AgentsPage() {
               <UITypographyText type="secondary" className={styles.bannerText}>
                 {t('page.unconfiguredHint', undefined, 'No LLM provider or connected CLI runner is configured yet.')}
               </UITypographyText>
-              <UIButton size="small" variant="text" onClick={() => openSettings('skills')} style={{ color: token.colorTextSecondary }}>
+              <UIButton size="small" variant="text" onClick={() => openSettings('runners')} style={{ color: token.colorTextSecondary }}>
                 {t('page.openSetup', undefined, 'Open settings')} →
               </UIButton>
             </div>
@@ -1361,7 +1374,9 @@ function AgentsPage() {
                   ? t('page.runnerReadOnlyBlocked', { runner: activeRunnerCaps?.label ?? backendId }, `${activeRunnerCaps?.label ?? backendId} does not guarantee read-only or Plan mode execution. Your draft is preserved.`)
                   : t('page.runnerPolicyBlocked', {
                     runner: activeRunnerCaps?.label ?? backendId,
-                    required: t('workspace.accessFull', undefined, 'Full access'),
+                    required: allowedToolPolicies?.includes('ask')
+                      ? `${t('workspace.accessAsk', undefined, 'Ask')} / ${t('workspace.accessFull', undefined, 'Full access')}`
+                      : t('workspace.accessFull', undefined, 'Full access'),
                     current: toolAccess === 'ask'
                       ? t('workspace.accessAsk', undefined, 'Ask')
                       : toolAccess === 'auto'
@@ -1371,6 +1386,11 @@ function AgentsPage() {
                           : t('workspace.accessFull', undefined, 'Full access'),
                   }, `${activeRunnerCaps?.label ?? backendId} requires Full access to execute tools. Your current setting (${toolAccess}) was kept unchanged.`)}
               </UITypographyText>
+              {runnerPolicyIncompatible && allowedToolPolicies?.includes('ask') && (
+                <UIButton size="small" onClick={() => handleSetToolAccess('ask')}>
+                  {t('page.switchToAsk', undefined, 'Switch to Ask')}
+                </UIButton>
+              )}
               {runnerPolicyIncompatible && allowedToolPolicies?.includes('full') && (
                 <UIButton size="small" onClick={() => handleSetToolAccess('full')}>
                   {t('page.switchToFullAccess', undefined, 'Switch to Full access')}
@@ -1690,7 +1710,7 @@ function AgentsPage() {
                           />
                           {backendId !== 'native' && (
                             <UITypographyText type="secondary" className={styles.cliRunnerHint}>
-                              {backendId === 'codex' && toolAccess === 'ask'
+                              {backendId === 'codex' || Boolean(allowedToolPolicies?.includes('ask'))
                                 ? t('page.codexAskHint', undefined, 'Codex uses the selected KB Labs tool permissions.')
                                 : t('page.cliRunnerHint', undefined, 'Local CLI runner: Plan/Read-only is enforced; Execute requires Full access.')}
                             </UITypographyText>

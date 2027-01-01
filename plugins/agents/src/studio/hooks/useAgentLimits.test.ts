@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatResetRelative, getTightestRemainingPercent, needsBackgroundLimitsRefresh } from './useAgentLimits.js';
+import { formatResetRelative, getTightestRemainingPercent, needsBackgroundLimitsRefresh, scopeLimitsResponse } from './useAgentLimits.js';
 
 describe('studio/hooks/useAgentLimits', () => {
   it('formats relative reset times in English and Russian', () => {
@@ -101,5 +101,65 @@ describe('studio/hooks/useAgentLimits', () => {
       }],
       effective: { state: 'available', bottlenecks: [] },
     })).toBe(true);
+  });
+
+  it('strips runner-scoped snapshots from other backends while preserving tenant/project/user scopes', () => {
+    const agyResponse = {
+      schemaVersion: 1 as const,
+      snapshots: [
+        {
+          schemaVersion: 1 as const,
+          source: 'agy',
+          scope: 'runner' as const,
+          enforcement: 'advisory' as const,
+          backendId: 'agy' as const,
+          modelGroup: 'gemini',
+          status: 'ok' as const,
+          stale: false,
+          windows: [{
+            id: 'five-hour',
+            metric: 'provider-capacity' as const,
+            period: 'unknown' as const,
+            balance: { kind: 'percentage' as const, remainingPercent: 0 },
+          }],
+        },
+        {
+          schemaVersion: 1 as const,
+          source: 'platform',
+          scope: 'project' as const,
+          enforcement: 'enforced' as const,
+          status: 'ok' as const,
+          stale: false,
+          windows: [{
+            id: 'monthly',
+            metric: 'tokens' as const,
+            period: 'fixed' as const,
+            balance: { kind: 'absolute' as const, limit: 1000, remaining: 400 },
+          }],
+        },
+      ],
+      effective: {
+        state: 'exhausted' as const,
+        bottlenecks: [
+          { source: 'agy', scope: 'runner' as const, windowId: 'five-hour', modelGroup: 'gemini', remainingPercent: 0 },
+        ],
+      },
+    };
+
+    const forCodex = scopeLimitsResponse(agyResponse, 'codex');
+    expect(forCodex?.snapshots).toHaveLength(1);
+    expect(forCodex?.snapshots[0]?.scope).toBe('project');
+    expect(forCodex?.effective).toEqual({ state: 'unknown', bottlenecks: [] });
+
+    const forNative = scopeLimitsResponse({
+      ...agyResponse,
+      snapshots: [agyResponse.snapshots[0]!],
+    }, 'native');
+    expect(forNative?.snapshots).toHaveLength(0);
+    expect(forNative?.effective).toEqual({ state: 'unknown', bottlenecks: [] });
+
+    const forAgy = scopeLimitsResponse(agyResponse, 'agy');
+    expect(forAgy?.snapshots).toHaveLength(2);
+    expect(forAgy?.effective.state).toBe('exhausted');
   });
 });

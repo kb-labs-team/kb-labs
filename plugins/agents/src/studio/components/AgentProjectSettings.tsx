@@ -8,6 +8,7 @@ import {
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import type { ProjectSkill, InstructionFile, EffectiveInstructions, WorkspaceContextResponse } from '../../contracts/index.js';
 import { useAgentHarness, type AgentHarnessState, type BackendDescriptorDto, type BackendVerifyDto } from '../hooks/useAgentHarness';
+import { formatExternalEffortLabel } from '../model-efforts';
 import { useAgentLimits } from '../hooks/useAgentLimits';
 import { useWorkspaceContext } from '../hooks/useWorkspaceContext';
 import { CommandPermissions } from './CommandPermissions';
@@ -124,19 +125,6 @@ function verifyBadgeLabel(
   return { text: t('settings.runnerReady', undefined, 'Ready'), tone: 'success' };
 }
 
-function formatEffortLabel(
-  effort: string,
-  t: ReturnType<typeof usePluginI18n>['t'],
-): string {
-  const key = effort.toLowerCase();
-  if (key === 'minimal') { return t('settings.effortMinimal', undefined, 'Minimal'); }
-  if (key === 'low') { return t('settings.effortLow', undefined, 'Low'); }
-  if (key === 'medium') { return t('settings.effortMedium', undefined, 'Medium'); }
-  if (key === 'high') { return t('settings.effortHigh', undefined, 'High'); }
-  if (key === 'xhigh' || key === 'max') { return t('settings.effortXhigh', undefined, 'Extra high'); }
-  return effort.charAt(0).toUpperCase() + effort.slice(1);
-}
-
 function RunnerLimitsSection({ runner, modelId }: { runner: BackendDescriptorDto; modelId?: string }) {
   const { t } = usePluginI18n('@kb-labs/agents');
   const limits = useAgentLimits({
@@ -179,13 +167,24 @@ function RunnersSettings({
     && activeRunner.supportsModelSelection !== false
     && activeRunner.models?.length,
   );
-  const selectedModelId = harness.persistedDefaultModel ?? activeRunner?.defaultModel ?? activeRunner?.models?.[0]?.id;
-  const selectedModel = activeRunner?.models?.find((m) => m.id === selectedModelId);
+  const runnerModels = activeRunner?.models ?? [];
+  const validPersistedModel = harness.persistedDefaultModel
+    && (!runnerModels.length || runnerModels.some((m) => m.id === harness.persistedDefaultModel))
+    ? harness.persistedDefaultModel
+    : undefined;
+  const selectedModelId = validPersistedModel ?? activeRunner?.defaultModel ?? runnerModels[0]?.id;
+  const selectedModel = runnerModels.find((m) => m.id === selectedModelId);
+  const selectedEffortOptions = selectedModel?.supportedEfforts ?? [];
+  const validPersistedEffort = harness.persistedDefaultEffort
+    && selectedEffortOptions.includes(harness.persistedDefaultEffort)
+    ? harness.persistedDefaultEffort
+    : undefined;
+  const selectedEffort = validPersistedEffort ?? selectedModel?.defaultEffort ?? selectedEffortOptions[0];
   const supportsEffort = Boolean(
     activeRunner
     && activeRunner.kind === 'cli'
     && activeRunner.supportsEffortSelection !== false
-    && selectedModel?.supportedEfforts?.length,
+    && selectedEffortOptions.length,
   );
   const mcpServers = workspaceContext.data?.mcpServers ?? [];
   const enabledMcpCount = mcpServers.filter((s) => s.enabled).length;
@@ -329,7 +328,11 @@ function RunnersSettings({
                         <UIButton
                           size="small"
                           variant="default"
-                          onClick={() => void harness.chooseDefaultBackend(runner.id)}
+                          onClick={() => void harness.chooseBackendPreferences({
+                            defaultBackend: runner.id,
+                            ...(runner.defaultModel ? { defaultModel: runner.defaultModel } : {}),
+                            ...(runner.defaultEffort ? { defaultEffort: runner.defaultEffort } : {}),
+                          })}
                         >
                           {t('settings.runnerUseDefault', undefined, 'Use as default')}
                         </UIButton>
@@ -374,10 +377,10 @@ function RunnersSettings({
                     <UISelect
                       id="agent-default-effort"
                       style={{ width: '100%' }}
-                      value={harness.persistedDefaultEffort ?? selectedModel.defaultEffort ?? selectedModel.supportedEfforts[0]}
+                      value={selectedEffort}
                       options={selectedModel.supportedEfforts.map((effort) => ({
                         value: effort,
-                        label: formatEffortLabel(effort, t),
+                        label: formatExternalEffortLabel(effort, t),
                       }))}
                       onChange={(value) => {
                         void harness.chooseBackendPreferences({ defaultEffort: String(value) });

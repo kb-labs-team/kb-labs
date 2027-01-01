@@ -3,27 +3,13 @@ import { UIButton, UIPopover, UISegmented, UISelect, UITypographyText, useData, 
 
 import type { ModelCapabilities, ModelSettings } from '../../contracts/index.js';
 import type { BackendDescriptorDto } from '../hooks/useAgentHarness';
-import { supportedEfforts } from '../model-efforts';
+import { formatExternalEffortLabel, supportedEfforts } from '../model-efforts';
 import { ControlChoices, ControlMenu, ControlTrigger } from './WorkspaceControls';
 import { LimitsSummary } from './LimitsSummary';
-import { getTightestRemainingPercent, type AgentLimitsResponse } from '../hooks/useAgentLimits';
+import { getTightestRemainingPercent, scopeLimitsResponse, type AgentLimitsResponse } from '../hooks/useAgentLimits';
 import styles from './ModelControls.module.css';
 export type { ModelSettings } from '../../contracts/index.js';
 export type ModelTier = ModelSettings['tier'];
-
-function formatExternalEffortLabel(
-  level: string,
-  t: ReturnType<typeof usePluginI18n>['t'],
-): string {
-  switch (level.toLowerCase()) {
-    case 'minimal': return t('settings.effortMinimal', undefined, 'Minimal');
-    case 'low': return t('model.effortLow', undefined, 'Low');
-    case 'medium': return t('model.effortMedium', undefined, 'Medium');
-    case 'high': return t('model.effortHigh', undefined, 'High');
-    case 'xhigh': return t('settings.effortXhigh', undefined, 'Extra high');
-    default: return level;
-  }
-}
 
 function formatWindowTokens(tokens: number | undefined): string | null {
   if (!tokens || !Number.isFinite(tokens) || tokens <= 0) { return null; }
@@ -112,24 +98,31 @@ export function ModelControls({
   };
 
   const models = runner?.models ?? [];
-  const activeModelId = externalModel ?? runner?.defaultModel ?? models[0]?.id;
+  const validExternalModel = externalModel && (!models.length || models.some((m) => m.id === externalModel))
+    ? externalModel
+    : undefined;
+  const activeModelId = validExternalModel ?? runner?.defaultModel ?? models[0]?.id;
   const activeModelObj = models.find((m) => m.id === activeModelId);
   const externalEfforts = activeModelObj?.supportedEfforts ?? [];
   const preferredRunnerEffort = runner?.defaultEffort
     && (!externalEfforts.length || externalEfforts.includes(runner.defaultEffort))
     ? runner.defaultEffort
     : undefined;
-  const activeEffort = externalEffort ?? preferredRunnerEffort ?? activeModelObj?.defaultEffort;
+  const validExternalEffort = externalEffort && (!externalEfforts.length || externalEfforts.includes(externalEffort))
+    ? externalEffort
+    : undefined;
+  const activeEffort = validExternalEffort ?? preferredRunnerEffort ?? activeModelObj?.defaultEffort ?? externalEfforts[0];
   const activeWindowLabel = formatWindowTokens(activeModelObj?.contextWindow);
 
-  const tightestPct = getTightestRemainingPercent(limits);
+  const scopedLimits = scopeLimitsResponse(limits, runner?.id);
+  const tightestPct = getTightestRemainingPercent(scopedLimits);
   const showQuotaBadge = tightestPct !== null && tightestPct <= 20;
   const quotaBadgeTone = tightestPct !== null && tightestPct <= 0 ? 'exhausted' : 'low';
 
   const triggerText = isExternal
     ? [
         activeModelObj?.label ?? activeModelId ?? runner?.label ?? 'CLI',
-        supportsEffortSelection && activeEffort ? activeEffort : null,
+        supportsEffortSelection && activeEffort ? formatExternalEffortLabel(activeEffort, t) : null,
       ].filter(Boolean).join(' · ')
     : [
         value.tier === 'auto' ? t('model.tierAutoShort', undefined, 'Auto') : tierLabel(value.tier),
@@ -211,18 +204,38 @@ export function ModelControls({
             {supportsEffortSelection && externalEfforts.length > 1 && (
               <div className={styles.fieldGroup}>
                 <UITypographyText type="secondary" className={styles.defaultLabel}>
-                  {t('model.effortLabel', undefined, 'Effort')}
+                  {t('model.effortLabel', undefined, 'Reasoning effort')}
                 </UITypographyText>
-                <UISegmented
-                  block
-                  size="sm"
-                  name={t('model.effortLabel', undefined, 'Effort')}
-                  aria-label={t('model.effortLabel', undefined, 'Effort')}
-                  value={activeEffort}
-                  disabled={disabled}
-                  onChange={(next) => onExternalEffort?.(String(next))}
-                  options={externalEfforts.map((lvl) => ({ value: lvl, label: formatExternalEffortLabel(lvl, t) }))}
-                />
+                {externalEfforts.length > 4 ? (
+                  <UISelect
+                    size="small"
+                    fullWidth
+                    listHeight={220}
+                    aria-label={t('model.effortLabel', undefined, 'Reasoning effort')}
+                    value={activeEffort}
+                    disabled={disabled}
+                    getPopupContainer={(node) => (node.closest('.ant-popover') as HTMLElement | null) ?? document.body}
+                    onChange={(next) => onExternalEffort?.(String(next))}
+                    options={externalEfforts.map((lvl) => ({
+                      value: lvl,
+                      label: formatExternalEffortLabel(lvl, t),
+                    }))}
+                  />
+                ) : (
+                  <UISegmented
+                    block
+                    size="sm"
+                    name={t('model.effortLabel', undefined, 'Reasoning effort')}
+                    aria-label={t('model.effortLabel', undefined, 'Reasoning effort')}
+                    value={activeEffort}
+                    disabled={disabled}
+                    onChange={(next) => onExternalEffort?.(String(next))}
+                    options={externalEfforts.map((lvl) => ({
+                      value: lvl,
+                      label: formatExternalEffortLabel(lvl, t, { compact: true }),
+                    }))}
+                  />
+                )}
               </div>
             )}
 
@@ -234,9 +247,9 @@ export function ModelControls({
           </div>
         )}
         {children}
-        {(limits || onRefreshLimits) && (
+        {(scopedLimits || onRefreshLimits) && (
           <LimitsSummary
-            limits={limits}
+            limits={scopedLimits}
             title={runner ? t('limits.titleForRunner', { runner: runner.label }, `Limits · ${runner.label}`) : undefined}
             variant="compact"
             isRefreshing={limitsRefreshing}

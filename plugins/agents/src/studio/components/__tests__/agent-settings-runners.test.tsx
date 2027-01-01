@@ -139,9 +139,14 @@ describe('AgentProjectSettings Runners & Instructions overhaul (S-492.12, S-374.
     fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
     expect(harness.verifyBackend).toHaveBeenCalledWith('codex', { connectOnReady: false });
     expect(harness.chooseDefaultBackend).not.toHaveBeenCalled();
+    expect(harness.chooseBackendPreferences).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Use as default' }));
-    expect(harness.chooseDefaultBackend).toHaveBeenCalledWith('codex');
+    expect(harness.chooseBackendPreferences).toHaveBeenCalledWith({
+      defaultBackend: 'codex',
+      defaultModel: 'gpt-5-codex',
+      defaultEffort: 'medium',
+    });
   });
 
   it('allows resetting dismissed onboarding without changing defaults', () => {

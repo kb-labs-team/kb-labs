@@ -648,16 +648,148 @@ it('renders UISelect model picker with context windows for Codex CLI and updates
   await user.click(button('Model settings'));
   await user.click(screen.getByText('Codex'));
   expect(screen.getByRole('combobox', { name: 'Model' })).toBeInTheDocument();
-  expect(screen.getByRole('radio', { name: 'persistent' })).toBeInTheDocument();
-  expect(screen.getByText('persistent')).toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: 'Persistent' })).toBeInTheDocument();
+  expect(screen.getByText('Persistent')).toBeInTheDocument();
   const selector = document.querySelector('.ant-popover .ant-select-selector') as HTMLElement;
   expect(selector).toBeTruthy();
   fireEvent.mouseDown(selector);
   const solOption = await screen.findByText('GPT-6.2-Sol');
   expect(await screen.findByText('500K')).toBeInTheDocument();
   await user.click(solOption);
-  expect(screen.queryByRole('radio', { name: 'persistent' })).toBeNull();
-  expect(button('Model settings')).toHaveTextContent('GPT-6.2-Sol · medium');
+  expect(screen.queryByRole('radio', { name: 'Persistent' })).toBeNull();
+  expect(button('Model settings')).toHaveTextContent('GPT-6.2-Sol · Medium');
+});
+
+// case: S-492.11
+it('renders UISelect instead of UISegmented when an external model exposes more than 4 effort levels', async () => {
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        supportsTierRouting: true, supportsAutoEscalation: true, supportsResponseMode: true, supportsCompaction: true,
+        supportsModelSelection: false, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true,
+        supportsTierRouting: false, supportsAutoEscalation: false, supportsResponseMode: false, supportsCompaction: false,
+        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'full'],
+        defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium',
+        models: [
+          {
+            id: 'gpt-6.3-astra',
+            label: 'GPT-6.3-Astra',
+            defaultEffort: 'medium',
+            supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
+            contextWindow: 272000,
+          },
+        ],
+      },
+    ],
+  });
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('Codex'));
+  expect(screen.getByRole('combobox', { name: 'Reasoning effort' })).toBeInTheDocument();
+  expect(screen.queryByRole('radio', { name: 'Persistent' })).toBeNull();
+  expect(button('Model settings')).toHaveTextContent('GPT-6.3-Astra · Medium');
+  const effortSelector = document.querySelectorAll('.ant-popover .ant-select-selector')[1] as HTMLElement;
+  expect(effortSelector).toBeTruthy();
+  fireEvent.mouseDown(effortSelector);
+  expect(await screen.findByText('Extra high')).toBeInTheDocument();
+  expect(screen.getByText('Max')).toBeInTheDocument();
+  const ultraOption = screen.getByText('Ultra');
+  expect(screen.getByText('Persistent')).toBeInTheDocument();
+  await user.click(ultraOption);
+  expect(button('Model settings')).toHaveTextContent('GPT-6.3-Astra · Ultra');
+});
+
+// case: S-492.14
+it('never leaks an in-flight AGY limits refresh into Codex when switching runners', async () => {
+  let resolveAgyRefresh!: (value: unknown) => void;
+  mutate.mockImplementation((_method, url) => {
+    if (url.includes('/backends/agy/limits/refresh')) {
+      return new Promise((resolve) => { resolveAgyRefresh = resolve; });
+    }
+    return Promise.reject(new Error(`Unexpected mutation: ${url}`));
+  });
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        supportsTierRouting: true, supportsAutoEscalation: true, supportsResponseMode: true, supportsCompaction: true,
+        supportsModelSelection: false, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true,
+        supportsTierRouting: false, supportsAutoEscalation: false, supportsResponseMode: false, supportsCompaction: false,
+        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'full'],
+        defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium',
+        models: [
+          { id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', defaultEffort: 'medium', supportedEfforts: ['low', 'medium', 'high'], contextWindow: 272000 },
+        ],
+      },
+      {
+        id: 'agy', label: 'Antigravity (AGY)', kind: 'cli', implemented: true, available: true, enabled: true,
+        supportsTierRouting: false, supportsAutoEscalation: false, supportsResponseMode: false, supportsCompaction: false,
+        supportsModelSelection: true, supportsEffortSelection: false, supportsExecuteWithPolicy: ['full'],
+        defaultModel: 'gemini-3-flash',
+        models: [
+          { id: 'gemini-3-flash', label: 'Gemini 3 Flash', contextWindow: 1000000 },
+        ],
+      },
+    ],
+  });
+  data.set('/v1/plugins/agents/limits?backendId=agy&modelId=gemini-3-flash', {
+    schemaVersion: 1,
+    snapshots: [{
+      schemaVersion: 1, source: 'agy', scope: 'runner', enforcement: 'advisory', backendId: 'agy',
+      status: 'unavailable', stale: false, windows: [], code: 'limits_not_checked',
+    }],
+    effective: { state: 'unknown', bottlenecks: [] },
+  });
+  data.set('/v1/plugins/agents/limits?backendId=codex&modelId=gpt-6.3-astra', {
+    schemaVersion: 1,
+    snapshots: [{
+      schemaVersion: 1, source: 'codex', scope: 'runner', enforcement: 'advisory', backendId: 'codex',
+      status: 'unsupported', stale: false, windows: [], code: 'limits_unsupported',
+    }],
+    effective: { state: 'unknown', bottlenecks: [] },
+  });
+
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('AGY'));
+  await waitFor(() => expect(resolveAgyRefresh).toBeTypeOf('function'));
+
+  await user.click(screen.getByText('Codex'));
+  await act(async () => {
+    resolveAgyRefresh({
+      schemaVersion: 1,
+      snapshots: [
+        {
+          schemaVersion: 1, source: 'agy', scope: 'runner', enforcement: 'advisory', backendId: 'agy', modelGroup: 'gemini',
+          status: 'ok', stale: false,
+          windows: [{ id: 'weekly', metric: 'provider-capacity', period: 'unknown', balance: { kind: 'percentage', remainingPercent: 34 } }],
+        },
+        {
+          schemaVersion: 1, source: 'agy', scope: 'runner', enforcement: 'advisory', backendId: 'agy', modelGroup: 'claude-gpt',
+          status: 'ok', stale: false,
+          windows: [{ id: 'weekly', metric: 'provider-capacity', period: 'unknown', balance: { kind: 'percentage', remainingPercent: 90 } }],
+        },
+      ],
+      effective: { state: 'available', bottlenecks: [{ source: 'agy', scope: 'runner', windowId: 'weekly', modelGroup: 'gemini', remainingPercent: 34 }] },
+    });
+  });
+
+  expect(screen.getByText('Provider does not report remaining quota.')).toBeInTheDocument();
+  expect(screen.queryByText('Limits · Antigravity (AGY)')).toBeNull();
+  expect(screen.queryByText('Gemini')).toBeNull();
+  expect(screen.queryByText('Claude & GPT')).toBeNull();
+  expect(screen.queryByText('34%')).toBeNull();
 });
 
 // case: S-495.2, S-495.8

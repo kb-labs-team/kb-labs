@@ -45,6 +45,43 @@ export function needsBackgroundLimitsRefresh(data: AgentLimitsResponse | null | 
 }
 
 /**
+ * Filter runner-scoped limit snapshots & bottlenecks so an in-flight or stale
+ * response for one runner (e.g. AGY) can NEVER leak into another runner's UI
+ * (e.g. Codex or Native). Non-runner scopes (`tenant`, `project`, `user`) stay.
+ */
+export function scopeLimitsResponse(
+  data: AgentLimitsResponse | null | undefined,
+  backendId: string | undefined,
+): AgentLimitsResponse | null {
+  if (!data) { return null; }
+  if (!backendId) { return data; }
+  const filteredSnapshots = data.snapshots.filter(
+    (snap) => snap.scope !== 'runner' || !snap.backendId || snap.backendId === backendId,
+  );
+  if (filteredSnapshots.length === data.snapshots.length) {
+    return data;
+  }
+  const filteredBottlenecks = data.effective.bottlenecks.filter(
+    (b) => b.scope !== 'runner' || b.source === backendId,
+  );
+  if (filteredSnapshots.length === 0 || (filteredBottlenecks.length === 0 && data.effective.state !== 'unknown')) {
+    return {
+      schemaVersion: 1,
+      snapshots: filteredSnapshots,
+      effective: { state: 'unknown', bottlenecks: [] },
+    };
+  }
+  return {
+    schemaVersion: 1,
+    snapshots: filteredSnapshots,
+    effective: {
+      ...data.effective,
+      bottlenecks: filteredBottlenecks,
+    },
+  };
+}
+
+/**
  * Passive read of cached limits (`GET /limits` spawns ZERO subprocesses) plus
  * explicit user-triggered (or opt-in cache-miss/stale background) refresh
  * (`POST /backends/:id/limits/refresh`).
@@ -76,34 +113,49 @@ export function useAgentLimits(options: {
     },
   );
 
-  const [refreshed, setRefreshed] = useState<AgentLimitsResponse | null>(null);
-  const [refreshError, setRefreshError] = useState<string | null>(null);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshed, setRefreshed] = useState<{ backendId: string; data: AgentLimitsResponse } | null>(null);
+  const [refreshError, setRefreshError] = useState<{ backendId: string; message: string } | null>(null);
+  const [refreshingBackendId, setRefreshingBackendId] = useState<string | null>(null);
   const autoTriggeredRef = useRef<string | null>(null);
+  const activeBackendRef = useRef<string | undefined>(backendId);
+  const refreshSeqRef = useRef(0);
+  activeBackendRef.current = backendId;
 
   useEffect(() => {
-    setRefreshed(null);
-    setRefreshError(null);
+    refreshSeqRef.current += 1;
+    setRefreshed((prev) => (prev && prev.backendId === backendId ? prev : null));
+    setRefreshError((prev) => (prev && prev.backendId === backendId ? prev : null));
+    setRefreshingBackendId((prev) => (prev && prev === backendId ? prev : null));
   }, [backendId, modelId]);
+
+  const isRefreshing = Boolean(backendId && refreshingBackendId === backendId);
 
   const refresh = useCallback(async (targetBackendId?: string, targetModelId?: string) => {
     const id = targetBackendId ?? backendId;
     if (!id) { return null; }
-    setIsRefreshing(true);
-    setRefreshError(null);
+    const seq = ++refreshSeqRef.current;
+    setRefreshingBackendId(id);
+    setRefreshError((prev) => (prev && prev.backendId === id ? null : prev));
     try {
       const result = await refreshMutation.mutateAsync({
         backendId: id,
         modelId: targetModelId ?? modelId,
       });
-      setRefreshed(result);
-      void query.refetch?.();
+      if (activeBackendRef.current === id && refreshSeqRef.current === seq) {
+        setRefreshed({ backendId: id, data: result });
+        void query.refetch?.();
+      }
       return result;
     } catch (error) {
-      setRefreshError(error instanceof Error ? error.message : 'Request failed');
+      if (activeBackendRef.current === id && refreshSeqRef.current === seq) {
+        setRefreshError({
+          backendId: id,
+          message: error instanceof Error ? error.message : 'Request failed',
+        });
+      }
       return null;
     } finally {
-      setIsRefreshing(false);
+      setRefreshingBackendId((prev) => (prev === id && refreshSeqRef.current === seq ? null : prev));
     }
   }, [backendId, modelId, refreshMutation, query.refetch]);
 
@@ -113,20 +165,23 @@ export function useAgentLimits(options: {
       return;
     }
     if (!backendId || query.isLoading || isRefreshing) { return; }
-    if (!needsBackgroundLimitsRefresh(query.data)) { return; }
+    const scopedQueryData = scopeLimitsResponse(query.data ?? null, backendId);
+    if (!needsBackgroundLimitsRefresh(scopedQueryData)) { return; }
     const key = `${backendId}::${modelId ?? ''}`;
     if (autoTriggeredRef.current === key) { return; }
     autoTriggeredRef.current = key;
     void refresh(backendId, modelId);
   }, [enabled, autoRefresh, backendId, modelId, query.isLoading, query.data, isRefreshing, refresh]);
 
-  const data = refreshed ?? query.data ?? null;
+  const matchedRefreshed = refreshed && refreshed.backendId === backendId ? refreshed.data : null;
+  const data = scopeLimitsResponse(matchedRefreshed ?? query.data ?? null, backendId);
+  const scopedRefreshError = refreshError && refreshError.backendId === backendId ? refreshError.message : null;
 
   return {
     data,
     isLoading: query.isLoading,
     isRefreshing,
-    refreshError,
+    refreshError: scopedRefreshError,
     refresh,
     refetch: query.refetch,
   };
