@@ -7,7 +7,7 @@
 
 import '../types.js';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpath as realpathCb, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpath as realpathCb, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
@@ -137,11 +137,68 @@ interface StoredNpmSource {
 type StoredSource = StoredRegistrySource | StoredNpmSource;
 
 const SOURCE_CONFIG_LAYER_ORDER = [
+  'kb.config.json',
+  'kb.config.jsonc',
   path.join('.kb', 'kb.config.json'),
   path.join('.kb', 'kb.config.jsonc'),
+  'kb.config.local.json',
+  'kb.config.local.jsonc',
   path.join('.kb', 'kb.config.local.json'),
   path.join('.kb', 'kb.config.local.jsonc'),
 ] as const;
+
+function resolveSharedStateDir(platformRoot: string): string | undefined {
+  const normalized = path.resolve(platformRoot);
+  if (path.basename(path.dirname(normalized)) === 'versions') {
+    return path.resolve(normalized, '..', '..', 'state');
+  }
+  if (path.basename(normalized) === 'current') {
+    return path.resolve(normalized, '..', 'state');
+  }
+  const direct = path.join(normalized, 'state');
+  return existsSync(direct) ? direct : undefined;
+}
+
+function listSourceConfigFiles(platformRoot: string): Array<{ filePath: string; isExternalLayer: boolean }> {
+  const candidates: Array<{ filePath: string; isExternalLayer: boolean }> = [];
+  const generatedDir = path.join(platformRoot, '.kb', 'generated');
+  if (existsSync(generatedDir)) {
+    const names = readdirSync(generatedDir)
+      .filter((name) => name.endsWith('.json') || name.endsWith('.jsonc'))
+      .sort();
+    for (const name of names) {
+      candidates.push({ filePath: path.join(generatedDir, name), isExternalLayer: true });
+    }
+  }
+  const sharedStateDir = resolveSharedStateDir(platformRoot);
+  if (sharedStateDir) {
+    candidates.push(
+      { filePath: path.join(sharedStateDir, 'kb.config.json'), isExternalLayer: true },
+      { filePath: path.join(sharedStateDir, 'kb.config.jsonc'), isExternalLayer: true },
+    );
+  }
+  for (const relativePath of SOURCE_CONFIG_LAYER_ORDER) {
+    candidates.push({
+      filePath: path.join(platformRoot, relativePath),
+      isExternalLayer: relativePath !== path.join('.kb', 'kb.config.json'),
+    });
+  }
+  const seen = new Set<string>();
+  const resolved: Array<{ filePath: string; isExternalLayer: boolean }> = [];
+  for (const entry of candidates) {
+    if (!existsSync(entry.filePath)) { continue; }
+    let canonical: string;
+    try {
+      canonical = realpathSync(entry.filePath);
+    } catch {
+      canonical = path.resolve(entry.filePath);
+    }
+    if (seen.has(canonical)) { continue; }
+    seen.add(canonical);
+    resolved.push(entry);
+  }
+  return resolved;
+}
 
 function resolveSourcesWriteTarget(platformRoot: string, forceLocal = false): string {
   const localJsonPath = path.join(platformRoot, '.kb', 'kb.config.local.json');
@@ -179,19 +236,21 @@ function readEffectiveSources(platformRoot: string, forceLocal = false): {
   sources: StoredSource[];
 } {
   let effectiveSources: StoredSource[] = [];
-  for (const relativePath of SOURCE_CONFIG_LAYER_ORDER) {
-    const filePath = path.join(platformRoot, relativePath);
-    if (!existsSync(filePath)) { continue; }
+  let hasExternalSourceLayer = false;
+  for (const { filePath, isExternalLayer } of listSourceConfigFiles(platformRoot)) {
     const parsed = readJsonObjectFile(filePath);
     const marketplace = parsed.marketplace && typeof parsed.marketplace === 'object' && !Array.isArray(parsed.marketplace)
       ? (parsed.marketplace as Record<string, unknown>)
       : undefined;
     if (marketplace && Array.isArray(marketplace.sources)) {
       effectiveSources = normalizeConfiguredSources(parsed);
+      if (isExternalLayer) {
+        hasExternalSourceLayer = true;
+      }
     }
   }
   const hasAnyToken = effectiveSources.some(s => s.kind === 'registry' && Boolean(s.authToken));
-  const targetPath = resolveSourcesWriteTarget(platformRoot, forceLocal || hasAnyToken);
+  const targetPath = resolveSourcesWriteTarget(platformRoot, forceLocal || hasAnyToken || hasExternalSourceLayer);
   const targetConfig = existsSync(targetPath) ? readJsonObjectFile(targetPath) : {};
   return { targetPath, targetConfig, sources: effectiveSources };
 }
