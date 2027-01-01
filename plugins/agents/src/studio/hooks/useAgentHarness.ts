@@ -31,6 +31,7 @@ export interface BackendDescriptorDto {
   defaultModel?: string;
   defaultEffort?: string;
   models?: readonly BackendModelOptionDto[];
+  lastVerification?: BackendVerifyDto;
 }
 
 export interface BackendVerifyDto {
@@ -340,6 +341,22 @@ export function useAgentHarness(projectId: string | null) {
     return availableRunners.find((r) => r.id === backendId);
   }, [availableRunners]);
 
+  const mergedVerifyByBackend = useMemo(() => {
+    const out: Record<string, BackendVerifyDto> = {};
+    for (const backend of backendsQuery.data?.backends ?? []) {
+      if (backend.lastVerification) {
+        out[backend.id] = backend.lastVerification;
+      }
+    }
+    for (const [id, local] of Object.entries(verifyByBackend)) {
+      const existing = out[id];
+      if (!existing || Date.parse(local.checkedAt) >= Date.parse(existing.checkedAt)) {
+        out[id] = local;
+      }
+    }
+    return out;
+  }, [backendsQuery.data, verifyByBackend]);
+
   const onboardingDismissed = Boolean(localDismissed || persistedDismissed || laterDismissed);
 
   return {
@@ -353,7 +370,7 @@ export function useAgentHarness(projectId: string | null) {
     showOnboardingCard,
     onboardingDismissed,
     verifyState,
-    verifyByBackend,
+    verifyByBackend: mergedVerifyByBackend,
     isVerifying,
     verifyingBackendId,
     settingsError,

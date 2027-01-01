@@ -621,7 +621,7 @@ it('unifies Read-only inside Tool access, hides command permissions and Open Act
 });
 
 // case: S-492.11
-it('renders flat model options with context windows for Codex CLI without a nested combobox', async () => {
+it('renders UISelect model picker with context windows for Codex CLI and updates efforts', async () => {
   data.set('/v1/plugins/agents/backends', {
     securedMode: false,
     backends: [
@@ -646,12 +646,15 @@ it('renders flat model options with context windows for Codex CLI without a nest
   const user = userEvent.setup({ delay: null });
   await user.click(button('Model settings'));
   await user.click(screen.getByText('Codex'));
-  expect(screen.queryByRole('combobox')).toBeNull();
-  const solOption = await screen.findByRole('option', { name: /GPT-6\.2-Sol.*500K/ });
+  expect(screen.getByRole('combobox', { name: 'Model' })).toBeInTheDocument();
   expect(screen.getByRole('radio', { name: 'persistent' })).toBeInTheDocument();
-  expect(screen.getByText('persistent')).toBeVisible();
+  expect(screen.getByText('persistent')).toBeInTheDocument();
+  const selector = document.querySelector('.ant-popover .ant-select-selector') as HTMLElement;
+  expect(selector).toBeTruthy();
+  fireEvent.mouseDown(selector);
+  const solOption = await screen.findByText('GPT-6.2-Sol');
+  expect(await screen.findByText('500K')).toBeInTheDocument();
   await user.click(solOption);
-  expect(solOption).toHaveAttribute('aria-selected', 'true');
   expect(screen.queryByRole('radio', { name: 'persistent' })).toBeNull();
   expect(button('Model settings')).toHaveTextContent('GPT-6.2-Sol · medium');
 });
@@ -809,9 +812,7 @@ it('docks multiple plugin surfaces as tabs inside RightInspector and switches cl
   expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_1 (inspector)');
 
   // Close Stand Desktop tab — automatically falls back to Stand Mobile
-  const standDesktopTabNode = widgetTabA.closest('.ant-tabs-tab') as HTMLElement;
-  const closeStandDesktopBtn = standDesktopTabNode.querySelector('.ant-tabs-tab-remove') as HTMLButtonElement;
-  expect(closeStandDesktopBtn).toBeTruthy();
+  const closeStandDesktopBtn = screen.getByRole('button', { name: 'Close Stand Desktop' });
   await user.click(closeStandDesktopBtn);
   expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_2 (inspector)');
   expect(screen.queryByRole('tab', { name: 'Stand Desktop' })).toBeNull();

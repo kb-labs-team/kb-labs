@@ -5,8 +5,9 @@ import {
   UIIcon,
   UIInput,
   UIModal,
-  UISegmented,
   UISkeleton,
+  UITag,
+  UITooltip,
   UITypographyText,
   useData,
   useMutateData,
@@ -185,12 +186,25 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
     ];
   }, [archived, chats, t]);
 
-  const filterItems: Array<{ id: HubFilter; label: string }> = [
-    { id: 'all', label: t('chatList.filterAll', undefined, 'All') },
-    { id: 'mine', label: t('chatList.filterMine', undefined, 'Mine') },
-    { id: 'automations', label: t('chatList.filterAutomations', undefined, 'Auto') },
-    { id: 'attention', label: t('chatList.filterAttention', undefined, 'Waiting') },
+  const activeSessions = useMemo(
+    () => (archived ? [] : filterChats(rawSessions, '', false)),
+    [rawSessions, archived],
+  );
+  const filterCounts = useMemo<Record<HubFilter, number>>(() => ({
+    all: activeSessions.length,
+    mine: activeSessions.filter(isMine).length,
+    automations: activeSessions.filter(isAutomation).length,
+    attention: activeSessions.filter(needsAction).length,
+  }), [activeSessions]);
+
+  const filterItems: Array<{ id: HubFilter; label: string; count: number }> = [
+    { id: 'all', label: t('chatList.filterAll', undefined, 'All chats'), count: filterCounts.all },
+    { id: 'mine', label: t('chatList.filterMine', undefined, 'My chats'), count: filterCounts.mine },
+    { id: 'automations', label: t('chatList.filterAutomations', undefined, 'Automations'), count: filterCounts.automations },
+    { id: 'attention', label: t('chatList.filterAttention', undefined, 'Needs attention'), count: filterCounts.attention },
   ];
+  const activeFilterItem = filterItems.find((item) => item.id === filter) ?? filterItems[0]!;
+  const hasAttention = filterCounts.attention > 0;
 
   const navButton: React.CSSProperties = {
     color: token.colorText,
@@ -204,31 +218,68 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
         <UIButton className={styles.navButton} style={navButton} variant="text" icon={<UIIcon name="PlusOutlined" />} onClick={onNew}>
           {t('chatList.newChat', undefined, 'New chat')}
         </UIButton>
-        <UIInput
-          placeholder={t('chatList.searchPlaceholder', undefined, 'Search chats')}
-          aria-label={t('chatList.searchPlaceholder', undefined, 'Search chats')}
-          value={search}
-          onChange={setSearch}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && search) {
-              event.preventDefault();
-              event.stopPropagation();
-              setSearch('');
-            }
-          }}
-          prefix={<UIIcon name="SearchOutlined" style={{ color: token.colorTextTertiary }} />}
-          allowClear
-        />
-        {!archived && (
-          <UISegmented
-            block
-            size="sm"
-            className={styles.filterSegmented}
-            aria-label={t('chatList.filtersAria', undefined, 'Session filters')}
-            value={filter}
-            onChange={(next) => setFilter(String(next) as HubFilter)}
-            options={filterItems.map((item) => ({ value: item.id, label: item.label }))}
+        <div className={styles.searchRow}>
+          <UIInput
+            className={styles.searchInput}
+            placeholder={t('chatList.searchPlaceholder', undefined, 'Search chats')}
+            aria-label={t('chatList.searchPlaceholder', undefined, 'Search chats')}
+            value={search}
+            onChange={setSearch}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && search) {
+                event.preventDefault();
+                event.stopPropagation();
+                setSearch('');
+              }
+            }}
+            prefix={<UIIcon name="SearchOutlined" style={{ color: token.colorTextTertiary }} />}
+            allowClear
           />
+          {!archived && (
+            <UIDropdown
+              trigger={['click']}
+              placement="bottomRight"
+              menu={{
+                selectedKeys: [filter],
+                onClick: ({ key }) => setFilter(String(key) as HubFilter),
+                items: filterItems.map((item) => ({
+                  key: item.id,
+                  label: (
+                    <span className={styles.filterMenuItem}>
+                      <span>{item.label}</span>
+                      <span className={styles.filterMenuCount}>{item.count}</span>
+                    </span>
+                  ),
+                })),
+              }}
+            >
+              <UITooltip title={filter === 'all' ? t('chatList.filtersAria', undefined, 'Session filters') : activeFilterItem.label}>
+                <UIButton
+                  variant={filter === 'all' ? 'text' : 'default'}
+                  className={styles.filterTrigger}
+                  aria-label={t('chatList.filtersAria', undefined, 'Session filters')}
+                  icon={<UIIcon name="FilterOutlined" size="sm" />}
+                >
+                  {hasAttention && filter === 'all' && <span className={styles.filterAttentionDot} aria-hidden="true" />}
+                </UIButton>
+              </UITooltip>
+            </UIDropdown>
+          )}
+        </div>
+        {!archived && filter !== 'all' && (
+          <div className={styles.activeFilterRow}>
+            <UITag
+              variant={filter === 'attention' ? 'warning' : 'default'}
+              closable
+              className={styles.activeFilterTag}
+              onClose={(e) => {
+                e.preventDefault();
+                setFilter('all');
+              }}
+            >
+              {activeFilterItem.label}
+            </UITag>
+          </div>
         )}
       </div>
 

@@ -36,10 +36,10 @@
 }
 
 .title {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
-  font-weight: 600;
-  color: var(--text-tertiary);
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .titleSection {

@@ -2,10 +2,12 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import {
   clearLimitsCacheForTests,
   computeEffectiveLimits,
   getAgentLimits,
+  getAgentLimitsAsync,
   parseAgyUsageOutput,
   refreshBackendLimits,
 } from '../../src/backends/limits.js';
@@ -135,5 +137,55 @@ setTimeout(() => {
     const securedRefresh = await refreshBackendLimits({ ...ctxA, securedMode: true }, 'agy');
     expect(securedRefresh.snapshots[0]?.code).toBe('KB_AUTH_FORBIDDEN');
     expect(readFileSync(countFile, 'utf8')).toBe('1');
+  });
+
+  it('persists snapshots in shared ICache across worker L1 resets and blocks securedMode reads', async () => {
+    const dir = makeTempDir();
+    const countFile = join(dir, 'count.txt');
+    const mockBin = writeExecutable(
+      dir,
+      'mock-agy-l2',
+      [
+        '#!/usr/bin/env node',
+        'const fs = require("node:fs");',
+        `const cf = ${JSON.stringify(countFile)};`,
+        'const prev = fs.existsSync(cf) ? Number(fs.readFileSync(cf, "utf8")) : 0;',
+        'fs.writeFileSync(cf, String(prev + 1), "utf8");',
+        'process.stdout.write("Gemini\\tFive Hour\\t77%\\t2027-01-02T00:00:00Z\\n");',
+      ].join('\n'),
+    );
+    const sharedCache = new InMemoryCache();
+    const writtenKeys: string[] = [];
+    const origSet = sharedCache.set.bind(sharedCache);
+    sharedCache.set = async <T>(key: string, value: T, ttl?: number) => {
+      writtenKeys.push(key);
+      return origSet(key, value, ttl);
+    };
+    const ctx = {
+      securedMode: false,
+      config: { agy: { binaryPath: mockBin } },
+      backendId: 'agy' as const,
+      modelId: 'gemini-4-neon-high',
+      scopeKey: 'local:proj-l2:user-1',
+      cache: sharedCache,
+    };
+
+    const refreshed = await refreshBackendLimits(ctx, 'agy');
+    expect(refreshed.effective.state).toBe('available');
+    expect(writtenKeys.length).toBeGreaterThan(0);
+    expect(writtenKeys.every((k) => k.startsWith('agent:'))).toBe(true);
+    expect(readFileSync(countFile, 'utf8')).toBe('1');
+
+    // Simulate a fresh worker process (empty L1 Map) reading from shared L2 ICache.
+    clearLimitsCacheForTests();
+    const hydrated = await getAgentLimitsAsync(ctx);
+    expect(hydrated.effective.state).toBe('available');
+    expect(hydrated.effective.bottlenecks[0]?.remainingPercent).toBe(77);
+    expect(readFileSync(countFile, 'utf8')).toBe('1');
+
+    // Secured mode MUST fail closed even with a populated L2 cache.
+    const secured = await getAgentLimitsAsync({ ...ctx, securedMode: true });
+    expect(secured.snapshots).toEqual([]);
+    expect(secured.effective.state).toBe('unknown');
   });
 });

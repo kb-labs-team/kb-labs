@@ -7,7 +7,7 @@
 
 .defaultLabel {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .defaultValue {
@@ -24,76 +24,6 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-}
-
-.modelList {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  max-height: 156px;
-  overflow-y: auto;
-  margin-inline: -4px;
-  padding-inline: 4px;
-}
-
-.modelOption {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  border: none;
-  border-radius: 6px;
-  padding: 4px 8px;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 12.5px;
-  line-height: 18px;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out);
-}
-
-.modelOption:hover:not(:disabled) {
-  background: var(--bg-tertiary);
-}
-
-.modelOptionActive {
-  background: var(--bg-tertiary);
-  font-weight: 500;
-}
-
-.modelOption:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.modelOptionName {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.modelOptionMeta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.modelOptionWindow {
-  font-size: 11.5px;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.modelOptionCheck {
-  width: 14px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-primary);
 }
 
 .windowHint {

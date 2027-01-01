@@ -26,7 +26,7 @@
 
 /* Single unified UI Kit UITabs header bar */
 .header {
-  padding: 6px 6px 0 8px;
+  padding: 0 8px 0 12px;
   border-bottom: 1px solid var(--border-primary);
   flex-shrink: 0;
 }
@@ -48,14 +48,23 @@
 }
 
 .inspectorTabs :global(.ant-tabs-tab) {
-  padding: 4px 8px;
-  font-size: 12px;
-  max-width: 184px;
+  padding: 9px 0;
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
-.inspectorTabs :global(.ant-tabs-tab-remove) {
-  margin-inline-start: 4px;
-  padding: 0 2px;
+.inspectorTabs :global(.ant-tabs-tab-btn) {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+.browserTabWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 152px;
+  min-width: 0;
 }
 
 .browserTabLabel {
@@ -65,15 +74,41 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 132px;
+  max-width: 124px;
+  min-width: 0;
+}
+
+.tabCloseBtn {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--text-tertiary);
+  opacity: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.inspectorTabs :global(.ant-tabs-tab-active) .tabCloseBtn,
+.inspectorTabs :global(.ant-tabs-tab):hover .tabCloseBtn,
+.tabCloseBtn:focus-visible {
+  opacity: 0.65;
+}
+
+.tabCloseBtn:hover {
+  opacity: 1;
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
 }
 
 .headerActions {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding-inline-start: 6px;
-  padding-bottom: 4px;
+  padding-inline-start: 8px;
   flex-shrink: 0;
 }
 
@@ -97,9 +132,7 @@
   gap: 2px;
   min-width: 196px;
   max-width: 260px;
-  max-height: min(440px, 65dvh);
   padding-bottom: 4px;
-  overflow-y: auto;
   background: var(--bg-elevated, var(--bg-secondary));
   border-radius: 8px;
 }
@@ -133,12 +166,25 @@
   min-width: 0;
 }
 
+.addTabDivider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-hairline, var(--border-primary));
+}
+
 .surfaceBody {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.surfaceBody :global([data-kb-surface-fallback='true']) {
+  margin: 16px 12px;
+  justify-content: center;
+  padding: 18px 14px;
+  border-style: dashed;
 }
 
 .body {

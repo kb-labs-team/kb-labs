@@ -16,6 +16,15 @@ import { getBackendCapabilities } from './registry.js';
 import { getCliBackendEntry, type AgentBackendId, type AgentsBackendsConfig, type BackendModelOption } from './types.js';
 
 export const BACKEND_VERIFY_TIMEOUT_MS = 10_000;
+export const BACKEND_VERIFY_CACHE_TTL_MS = 30 * 60_000;
+
+export function buildVerifyCacheKey(
+  backendId: AgentBackendId,
+  scopeKey: string,
+  policyRevision: number,
+): string {
+  return `agent:backend-verify:${backendId}:${scopeKey}:${policyRevision}`;
+}
 
 export type BackendVerifyStatus = 'ready' | 'needs_login' | 'unavailable' | 'error';
 

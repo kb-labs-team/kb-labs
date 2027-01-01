@@ -1,4 +1,4 @@
-import { defineHandler, PluginError, rethrowForRest, useConfig, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
+import { defineHandler, PluginError, rethrowForRest, useCache, useConfig, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
 import type { AgentsPluginConfig } from '../../contracts/index.js';
 import { isAgentBackendId } from '../../backends/types.js';
 import { resolveRunnerAccess } from '../../backends/policy.js';
@@ -61,6 +61,7 @@ export const backendsLimitsRefreshHandler = defineHandler({
           backendId,
           modelId,
           scopeKey,
+          cache: useCache() ?? undefined,
         },
         backendId,
       );

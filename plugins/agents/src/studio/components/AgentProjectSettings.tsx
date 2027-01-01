@@ -143,6 +143,7 @@ function RunnerLimitsSection({ runner, modelId }: { runner: BackendDescriptorDto
     backendId: runner.id,
     modelId,
     enabled: runner.available && runner.enabled,
+    autoRefresh: runner.available && runner.enabled && runner.id === 'agy',
   });
   return (
     <LimitsSummary

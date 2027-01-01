@@ -4489,6 +4489,22 @@ export const uiKitCatalog: UIComponentManifest[] = [
     "source": "overlay/UIPopover.tsx",
     "props": [
       {
+        "name": "scrollable",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Clamp popover height to available viewport space and scroll body when overflowing. Defaults to true.",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "maxHeight",
+        "type": "string | number | undefined",
+        "required": false,
+        "description": "Optional explicit max height cap (still clamped to the visible viewport).",
+        "kind": "number",
+        "options": []
+      },
+      {
         "name": "title",
         "type": "ReactNode | RenderFunction",
         "required": false,

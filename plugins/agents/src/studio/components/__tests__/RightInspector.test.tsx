@@ -318,9 +318,7 @@ describe('RightInspector', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Changes/ }));
     expect(onSelectTab).toHaveBeenCalledWith('changes');
 
-    const deskTabNode = screen.getByRole('tab', { name: /Desk Panel/ }).closest('.ant-tabs-tab') as HTMLElement;
-    const closeDeskBtn = deskTabNode.querySelector('.ant-tabs-tab-remove') as HTMLButtonElement;
-    expect(closeDeskBtn).toBeTruthy();
+    const closeDeskBtn = screen.getByRole('button', { name: 'Close Desk Panel' });
     fireEvent.click(closeDeskBtn);
     expect(onCloseSurface).toHaveBeenCalledWith('inst-1');
 
@@ -388,17 +386,16 @@ describe('RightInspector', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mention in chat' }));
     expect(onInsertDraft).toHaveBeenCalledWith('@Bundle Verifier ');
 
-    const bundleTabNode = screen.getByRole('tab', { name: 'Bundle Verifier' }).closest('.ant-tabs-tab') as HTMLElement;
-    const closeBtn = bundleTabNode.querySelector('.ant-tabs-tab-remove') as HTMLButtonElement;
-    expect(closeBtn).toBeTruthy();
+    const closeBtn = screen.getByRole('button', { name: 'Close Bundle Verifier' });
     fireEvent.click(closeBtn);
     expect(onCloseTabId).toHaveBeenCalledWith('agent:worker-42');
 
-    const expandBtn = screen.getByRole('button', { name: 'Expand panel' });
-    fireEvent.click(expandBtn);
-    expect(screen.getByRole('button', { name: 'Compact panel' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open tab' }));
+    const expandItem = await screen.findByRole('menuitem', { name: 'Expand panel' });
+    fireEvent.click(expandItem);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open tab' }));
+    expect(await screen.findByRole('menuitem', { name: 'Compact panel' })).toBeInTheDocument();
     const planMenuItem = await screen.findByRole('menuitem', { name: 'Plan' });
     fireEvent.click(planMenuItem);
     expect(onOpenCoreTab).toHaveBeenCalledWith('plan');

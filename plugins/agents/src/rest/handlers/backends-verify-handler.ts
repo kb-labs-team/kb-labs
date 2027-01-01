@@ -1,7 +1,12 @@
-import { defineHandler, PluginError, rethrowForRest, useConfig, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
+import { defineHandler, PluginError, rethrowForRest, useCache, useConfig, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
 import type { AgentsPluginConfig } from '../../contracts/index.js';
 import { isAgentBackendId } from '../../backends/types.js';
-import { verifyCliBackend } from '../../backends/verify.js';
+import { computeRunnerPolicyRevision } from '../../backends/policy.js';
+import {
+  BACKEND_VERIFY_CACHE_TTL_MS,
+  buildVerifyCacheKey,
+  verifyCliBackend,
+} from '../../backends/verify.js';
 import { assertHumanOperator, isSecuredMode } from './operator-gate.js';
 
 export const backendsVerifyHandler = defineHandler({
@@ -32,11 +37,31 @@ export const backendsVerifyHandler = defineHandler({
       }
 
       const config = await useConfig<AgentsPluginConfig>();
-      return await verifyCliBackend({
+      const result = await verifyCliBackend({
         backendId,
         config: config?.backends,
         securedMode,
       });
+
+      if (result.status === 'ready' || result.status === 'needs_login') {
+        const cache = useCache();
+        if (cache) {
+          const userId = (ctx as unknown as { caller?: { userId?: string } }).caller?.userId ?? 'local-operator';
+          const scopeKey = `${ctx.tenantId ?? 'local'}:${ctx.projectId ?? ctx.cwd}:${userId}`;
+          const policyRevision = computeRunnerPolicyRevision(config?.backends, backendId);
+          try {
+            await cache.set(
+              buildVerifyCacheKey(backendId, scopeKey, policyRevision),
+              result,
+              BACKEND_VERIFY_CACHE_TTL_MS,
+            );
+          } catch {
+            // Non-fatal: explicit verification result is still returned directly.
+          }
+        }
+      }
+
+      return result;
     } catch (err) {
       rethrowForRest(err);
     }

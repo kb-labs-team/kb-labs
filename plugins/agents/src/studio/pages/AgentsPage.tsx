@@ -464,6 +464,7 @@ function AgentsPage() {
     backendId,
     modelId: effectiveExternalModel,
     enabled: Boolean(backendId),
+    autoRefresh: backendId === 'agy' && (modelOpen || (workspaceTabs.isOpen && workspaceTabs.activeTabId === 'context')),
   });
   useEffect(() => {
     if (!currentSessionId) {
@@ -1226,7 +1227,7 @@ function AgentsPage() {
         </div>
         {showJumpToLatest && <div className={styles.jumpWrap}>
           <UITooltip title={jumpToLatestLabel}>
-            <UIButton shape="circle" aria-label={jumpToLatestLabel} icon={<UIIcon name="ArrowDownOutlined" />} onClick={jumpToLatest} />
+            <UIButton shape="circle" className={styles.jumpButton} aria-label={jumpToLatestLabel} icon={<UIIcon name="ArrowDownOutlined" />} onClick={jumpToLatest} />
           </UITooltip>
         </div>}
       </div> : <section aria-label={t('page.newConversationAria', undefined, 'New conversation')} className={styles.heroSection}>

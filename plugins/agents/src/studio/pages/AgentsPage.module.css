@@ -83,7 +83,7 @@
 
 .composerSettingsLabel {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .composerSegmented {
@@ -228,10 +228,17 @@
 
 .jumpWrap {
   position: absolute;
-  bottom: 12px;
-  right: 12px;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 5;
   pointer-events: auto;
+}
+
+.jumpButton {
+  background: var(--bg-elevated, var(--bg-secondary));
+  border: 1px solid var(--border-control, var(--border-primary));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
 }
 
 .heroSection {

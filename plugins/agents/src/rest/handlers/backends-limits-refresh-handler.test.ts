@@ -8,6 +8,7 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
   return {
     ...actual,
     useConfig: vi.fn(async () => mockConfig.value),
+    useCache: vi.fn(() => undefined),
   };
 });
 

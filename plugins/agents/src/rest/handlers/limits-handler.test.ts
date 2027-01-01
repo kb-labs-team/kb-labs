@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginContextV3, RestInput } from '@kb-labs/sdk';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+
+const sharedCache = new InMemoryCache();
 
 vi.mock('@kb-labs/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
   return {
     ...actual,
     useConfig: vi.fn(async () => ({})),
+    useCache: vi.fn(() => sharedCache),
   };
 });
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, type ReactNode } from 'react';
-import { UIButton, UIIcon, UIPopover, UISegmented, UITypographyText, useData, useMutateData, usePluginI18n, useUIMessage } from '@kb-labs/sdk/studio';
+import { UIButton, UIPopover, UISegmented, UISelect, UITypographyText, useData, useMutateData, usePluginI18n, useUIMessage } from '@kb-labs/sdk/studio';
 
 import type { ModelCapabilities, ModelSettings } from '../../contracts/index.js';
 import type { BackendDescriptorDto } from '../hooks/useAgentHarness';
@@ -164,36 +164,30 @@ export function ModelControls({
                 <UITypographyText type="secondary" className={styles.defaultLabel}>
                   {t('model.tierLabel', undefined, 'Model')}
                 </UITypographyText>
-                <div role="listbox" aria-label={t('model.tierLabel', undefined, 'Model')} className={styles.modelList}>
-                  {models.map((m) => {
-                    const selected = m.id === activeModelId;
-                    const win = formatWindowTokens(m.contextWindow);
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        disabled={disabled}
-                        onClick={() => {
-                          onExternalModel?.(m.id);
-                          if (m.supportedEfforts?.length && activeEffort && !m.supportedEfforts.includes(activeEffort)) {
-                            onExternalEffort?.(m.defaultEffort ?? m.supportedEfforts[0]!);
-                          }
-                        }}
-                        className={`${styles.modelOption} ${selected ? styles.modelOptionActive : ''}`}
-                      >
-                        <span className={styles.modelOptionName}>{m.label}</span>
-                        <span className={styles.modelOptionMeta}>
-                          {win && <span className={styles.modelOptionWindow}>{win}</span>}
-                          <span className={styles.modelOptionCheck} aria-hidden="true">
-                            {selected ? <UIIcon name="CheckOutlined" size="xs" /> : null}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <UISelect
+                  size="small"
+                  fullWidth
+                  showSearch={models.length > 6}
+                  optionFilterProp="label"
+                  listHeight={220}
+                  aria-label={t('model.tierLabel', undefined, 'Model')}
+                  value={activeModelId}
+                  disabled={disabled}
+                  getPopupContainer={(node) => (node.closest('.ant-popover') as HTMLElement | null) ?? document.body}
+                  onChange={(next) => {
+                    const selectedId = String(next);
+                    onExternalModel?.(selectedId);
+                    const m = models.find((item) => item.id === selectedId);
+                    if (m?.supportedEfforts?.length && activeEffort && !m.supportedEfforts.includes(activeEffort)) {
+                      onExternalEffort?.(m.defaultEffort ?? m.supportedEfforts[0]!);
+                    }
+                  }}
+                  options={models.map((m) => ({
+                    value: m.id,
+                    label: m.label,
+                    description: formatWindowTokens(m.contextWindow) ?? undefined,
+                  }))}
+                />
               </div>
             ) : (
               <div className={styles.defaultRow}>

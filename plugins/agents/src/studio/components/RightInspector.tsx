@@ -11,6 +11,7 @@ import {
   UISurfaceSlot,
   UITabs,
   UITag,
+  UITooltip,
   UITypographyLink,
   UITypographyParagraph,
   UITypographyText,
@@ -932,6 +933,24 @@ export function RightInspector({
           })}
         </>
       )}
+      <div className={styles.addTabDivider} />
+      <UIButton
+        size="small"
+        variant="text"
+        role="menuitem"
+        className={`${styles.addTabMenuItem} ${styles.widthToggleBtn}`}
+        onClick={() => {
+          setAddMenuOpen(false);
+          setWidthOverride(isWide ? 'compact' : 'wide');
+        }}
+      >
+        <UIIcon name={isWide ? 'minimize-2' : 'maximize-2'} size="xs" color="secondary" />
+        <span className={styles.addTabMenuLabel}>
+          {isWide
+            ? t('inspector.compactPanelAria', undefined, 'Compact panel')
+            : t('inspector.expandPanelAria', undefined, 'Expand panel')}
+        </span>
+      </UIButton>
     </div>
   );
 
@@ -949,27 +968,16 @@ export function RightInspector({
       <div className={styles.grabHandle} aria-hidden="true" />
       <header className={styles.header} style={{ borderBottomColor: token.colorBorderSecondary }}>
         <UITabs
-          variant="card"
+          variant="underline"
           size="sm"
-          hideAdd
           activeKey={effectiveActiveTabId ?? undefined}
-          tabBarGutter={4}
+          tabBarGutter={14}
           tabBarStyle={{ margin: 0 }}
           className={styles.inspectorTabs}
           onChange={(key) => {
             const found = effectiveTabs.find((tab) => tab.id === key);
             if (found) { handleTabClick(found); }
           }}
-          onEdit={
-            browserTabMode || Boolean(onCloseSurface)
-              ? (key, action) => {
-                  if (action === 'remove') {
-                    const found = effectiveTabs.find((tab) => tab.id === key);
-                    if (found) { handleTabClose(found); }
-                  }
-                }
-              : undefined
-          }
           tabBarExtraContent={(
             <div className={styles.headerActions}>
               {browserTabMode && (
@@ -980,32 +988,26 @@ export function RightInspector({
                   onOpenChange={setAddMenuOpen}
                   content={addTabMenuContent}
                 >
-                  <UIButton
-                    size="small"
-                    variant="text"
-                    aria-label={t('inspector.openTabAria', undefined, 'Open tab')}
-                    aria-expanded={addMenuOpen}
-                    icon={<UIIcon name="PlusOutlined" size="xs" />}
-                  />
+                  <UITooltip title={addMenuOpen ? undefined : t('inspector.openTabAria', undefined, 'Open tab')}>
+                    <UIButton
+                      size="small"
+                      variant="text"
+                      aria-label={t('inspector.openTabAria', undefined, 'Open tab')}
+                      aria-expanded={addMenuOpen}
+                      icon={<UIIcon name="PlusOutlined" size="xs" />}
+                    />
+                  </UITooltip>
                 </UIPopover>
               )}
-              <UIButton
-                size="small"
-                variant="text"
-                className={styles.widthToggleBtn}
-                aria-label={isWide
-                  ? t('inspector.compactPanelAria', undefined, 'Compact panel')
-                  : t('inspector.expandPanelAria', undefined, 'Expand panel')}
-                icon={<UIIcon name={isWide ? 'minimize-2' : 'maximize-2'} size="xs" />}
-                onClick={() => setWidthOverride(isWide ? 'compact' : 'wide')}
-              />
-              <UIButton
-                size="small"
-                variant="text"
-                aria-label={t('inspector.closeAria', undefined, 'Close inspector')}
-                icon={<UIIcon name="CloseOutlined" size="sm" />}
-                onClick={onClose}
-              />
+              <UITooltip title={t('inspector.closeAria', undefined, 'Close inspector')}>
+                <UIButton
+                  size="small"
+                  variant="text"
+                  aria-label={t('inspector.closeAria', undefined, 'Close inspector')}
+                  icon={<UIIcon name="CloseOutlined" size="sm" />}
+                  onClick={onClose}
+                />
+              </UITooltip>
             </div>
           )}
           items={effectiveTabs.map((tab) => {
@@ -1019,7 +1021,6 @@ export function RightInspector({
                 : undefined;
             return {
               key: tab.id,
-              closable: closeable,
               icon: (
                 <UIIcon
                   name={meta.icon}
@@ -1030,7 +1031,7 @@ export function RightInspector({
               ),
               label: (
                 <span
-                  className={styles.browserTabLabel}
+                  className={styles.browserTabWrap}
                   title={attentionLabel ? `${meta.title} · ${attentionLabel}` : meta.title}
                   onAuxClick={(event) => {
                     if (event.button === 1 && closeable) {
@@ -1039,14 +1040,37 @@ export function RightInspector({
                     }
                   }}
                 >
-                  {meta.title}
-                  {meta.attention && (
+                  <span className={styles.browserTabLabel}>
+                    {meta.title}
+                    {meta.attention && (
+                      <span
+                        className={styles.attentionDot}
+                        data-attention={meta.attention}
+                        role="status"
+                        aria-label={attentionLabel}
+                      />
+                    )}
+                  </span>
+                  {closeable && (
                     <span
-                      className={styles.attentionDot}
-                      data-attention={meta.attention}
-                      role="status"
-                      aria-label={attentionLabel}
-                    />
+                      role="button"
+                      tabIndex={-1}
+                      className={styles.tabCloseBtn}
+                      aria-label={t('inspector.closeTabAria', { title: meta.title }, `Close ${meta.title}`)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleTabClose(tab);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          handleTabClose(tab);
+                        }
+                      }}
+                    >
+                      <UIIcon name="CloseOutlined" size="xs" />
+                    </span>
                   )}
                 </span>
               ),

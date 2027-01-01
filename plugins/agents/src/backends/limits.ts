@@ -79,23 +79,31 @@ export interface AgentLimitsResponse {
   };
 }
 
+export interface LimitsCacheStore {
+  get<T>(key: string): Promise<T | null>;
+  set<T>(key: string, value: T, ttl?: number): Promise<void>;
+  delete?(key: string): Promise<void>;
+}
+
 export interface LimitsContext {
   readonly securedMode: boolean;
   readonly config?: AgentsBackendsConfig;
   readonly backendId?: AgentBackendId;
   readonly modelId?: string;
   readonly scopeKey: string;
+  readonly cache?: LimitsCacheStore;
 }
 
 export interface UsageLimitsProvider {
   readonly id: string;
   getCachedSnapshots(context: LimitsContext): readonly UsageLimitSnapshot[];
+  getCachedSnapshotsAsync?(context: LimitsContext): Promise<readonly UsageLimitSnapshot[]>;
   refreshSnapshots?(context: LimitsContext, backendId: AgentBackendId): Promise<readonly UsageLimitSnapshot[]>;
 }
 
 export const LIMITS_PROBE_TIMEOUT_MS = 10_000;
-export const LIMITS_CACHE_TTL_MS = 60_000;
-export const LIMITS_STALE_MAX_MS = 5 * 60_000;
+export const LIMITS_CACHE_TTL_MS = 2 * 60_000;
+export const LIMITS_STALE_MAX_MS = 15 * 60_000;
 export const LIMITS_NEGATIVE_TTL_MS = 15_000;
 
 interface CachedEntry {
@@ -350,7 +358,7 @@ export function computeEffectiveLimits(
 }
 
 function buildCacheKey(backendId: AgentBackendId, executable: string, scopeKey: string, policyRevision: number): string {
-  return `limits:${backendId}:${executable}:${scopeKey}:${policyRevision}`;
+  return `agent:limits:${backendId}:${executable}:${scopeKey}:${policyRevision}`;
 }
 
 function unsupportedSnapshot(backendId: AgentBackendId): UsageLimitSnapshot {
@@ -367,11 +375,9 @@ function unsupportedSnapshot(backendId: AgentBackendId): UsageLimitSnapshot {
   };
 }
 
-function getCachedEntry(key: string, now = Date.now()): readonly UsageLimitSnapshot[] | null {
-  const entry = limitsCache.get(key);
-  if (!entry) { return null; }
+function resolveCachedEntry(entry: CachedEntry | null | undefined, now = Date.now()): readonly UsageLimitSnapshot[] | null {
+  if (!entry || !Array.isArray(entry.snapshots)) { return null; }
   if (now >= entry.staleUntilMs) {
-    limitsCache.delete(key);
     return null;
   }
   const isStale = now >= entry.expiresAtMs;
@@ -379,6 +385,49 @@ function getCachedEntry(key: string, now = Date.now()): readonly UsageLimitSnaps
     return entry.snapshots;
   }
   return entry.snapshots.map((snap) => ({ ...snap, stale: true }));
+}
+
+function getCachedEntry(key: string, now = Date.now()): readonly UsageLimitSnapshot[] | null {
+  const entry = limitsCache.get(key);
+  if (!entry) { return null; }
+  const resolved = resolveCachedEntry(entry, now);
+  if (!resolved) {
+    limitsCache.delete(key);
+    return null;
+  }
+  return resolved;
+}
+
+async function readSharedCacheEntry(cache: LimitsCacheStore | undefined, key: string): Promise<CachedEntry | null> {
+  if (!cache) { return null; }
+  try {
+    return await cache.get<CachedEntry>(key);
+  } catch {
+    return null;
+  }
+}
+
+async function writeSharedCacheEntry(cache: LimitsCacheStore | undefined, key: string, entry: CachedEntry, ttlMs: number): Promise<void> {
+  if (!cache) { return; }
+  try {
+    await cache.set(key, entry, ttlMs);
+  } catch {
+    // Non-fatal: L1 in-memory cache still holds the entry.
+  }
+}
+
+function notCheckedSnapshot(): UsageLimitSnapshot {
+  return {
+    schemaVersion: 1,
+    source: 'agy',
+    scope: 'runner',
+    enforcement: 'advisory',
+    backendId: 'agy',
+    status: 'unavailable',
+    stale: false,
+    windows: [],
+    code: 'limits_not_checked',
+  };
 }
 
 export const agyUsageLimitsProvider: UsageLimitsProvider = {
@@ -396,17 +445,35 @@ export const agyUsageLimitsProvider: UsageLimitsProvider = {
     const executable = findExecutableOnPath(entry?.binaryPath ?? 'agy');
     if (!executable) { return []; }
     const key = buildCacheKey('agy', executable, context.scopeKey, access.policyRevision);
-    return getCachedEntry(key) ?? [{
-      schemaVersion: 1,
-      source: 'agy',
-      scope: 'runner',
-      enforcement: 'advisory',
+    return getCachedEntry(key) ?? [notCheckedSnapshot()];
+  },
+
+  async getCachedSnapshotsAsync(context: LimitsContext): Promise<readonly UsageLimitSnapshot[]> {
+    // Fail closed in securedMode BEFORE reading L1 or L2 cache.
+    const access = resolveRunnerAccess({
       backendId: 'agy',
-      status: 'unavailable',
-      stale: false,
-      windows: [],
-      code: 'limits_not_checked',
-    }];
+      operation: 'limits',
+      securedMode: context.securedMode,
+      config: context.config,
+    });
+    if (!access.allowed) { return []; }
+    const entry = getCliBackendEntry(context.config, 'agy');
+    const executable = findExecutableOnPath(entry?.binaryPath ?? 'agy');
+    if (!executable) { return []; }
+    const key = buildCacheKey('agy', executable, context.scopeKey, access.policyRevision);
+    const l1 = getCachedEntry(key);
+    if (l1 && l1.every((s) => !s.stale)) {
+      return l1;
+    }
+    const l2Entry = await readSharedCacheEntry(context.cache, key);
+    if (l2Entry) {
+      const l2 = resolveCachedEntry(l2Entry);
+      if (l2) {
+        limitsCache.set(key, l2Entry);
+        return l2;
+      }
+    }
+    return l1 ?? [notCheckedSnapshot()];
   },
 
   async refreshSnapshots(context: LimitsContext, backendId: AgentBackendId): Promise<readonly UsageLimitSnapshot[]> {
@@ -461,8 +528,9 @@ export const agyUsageLimitsProvider: UsageLimitsProvider = {
       const observedAt = new Date(now).toISOString();
 
       if (probe.timedOut || probe.spawnError || probe.exitCode !== 0) {
-        const previous = limitsCache.get(key);
+        const previous = limitsCache.get(key) ?? await readSharedCacheEntry(context.cache, key);
         if (previous && !previous.negative && now < previous.staleUntilMs) {
+          limitsCache.set(key, previous);
           return previous.snapshots.map((snap) => ({ ...snap, stale: true }));
         }
         const failSnapshot: UsageLimitSnapshot = {
@@ -477,25 +545,30 @@ export const agyUsageLimitsProvider: UsageLimitsProvider = {
           windows: [],
           code: probe.timedOut ? 'limits_timeout' : 'limits_probe_failed',
         };
-        limitsCache.set(key, {
+        const failEntry: CachedEntry = {
           snapshots: [failSnapshot],
           observedAtMs: now,
           expiresAtMs: now + LIMITS_NEGATIVE_TTL_MS,
           staleUntilMs: now + LIMITS_NEGATIVE_TTL_MS,
           negative: true,
-        });
+        };
+        limitsCache.set(key, failEntry);
+        await writeSharedCacheEntry(context.cache, key, failEntry, LIMITS_NEGATIVE_TTL_MS);
         return [failSnapshot];
       }
 
       const snapshots = parseAgyUsageOutput(probe.stdout, observedAt);
       const allFailed = snapshots.every((s) => s.status === 'unavailable');
-      limitsCache.set(key, {
+      const ttlMs = allFailed ? LIMITS_NEGATIVE_TTL_MS : LIMITS_STALE_MAX_MS;
+      const nextEntry: CachedEntry = {
         snapshots,
         observedAtMs: now,
         expiresAtMs: now + (allFailed ? LIMITS_NEGATIVE_TTL_MS : LIMITS_CACHE_TTL_MS),
-        staleUntilMs: now + (allFailed ? LIMITS_NEGATIVE_TTL_MS : LIMITS_STALE_MAX_MS),
+        staleUntilMs: now + ttlMs,
         negative: allFailed,
-      });
+      };
+      limitsCache.set(key, nextEntry);
+      await writeSharedCacheEntry(context.cache, key, nextEntry, ttlMs);
       return snapshots;
     })();
 
@@ -531,6 +604,41 @@ export function getAgentLimits(
       continue;
     }
     snapshots.push(...provider.getCachedSnapshots(context));
+  }
+  return {
+    schemaVersion: 1,
+    snapshots,
+    effective: computeEffectiveLimits(snapshots, {
+      backendId: context.backendId,
+      modelId: context.modelId,
+    }),
+  };
+}
+
+export async function getAgentLimitsAsync(
+  context: LimitsContext,
+  providers: readonly UsageLimitsProvider[] = DEFAULT_PROVIDERS,
+): Promise<AgentLimitsResponse> {
+  const snapshots: UsageLimitSnapshot[] = [];
+  if (context.backendId && context.backendId !== 'agy') {
+    const access = resolveRunnerAccess({
+      backendId: context.backendId,
+      operation: 'limits',
+      securedMode: context.securedMode,
+      config: context.config,
+    });
+    if (access.allowed) {
+      snapshots.push(unsupportedSnapshot(context.backendId));
+    }
+  }
+  for (const provider of providers) {
+    if (context.backendId && provider.id !== context.backendId && provider.id === 'agy') {
+      continue;
+    }
+    const items = provider.getCachedSnapshotsAsync
+      ? await provider.getCachedSnapshotsAsync(context)
+      : provider.getCachedSnapshots(context);
+    snapshots.push(...items);
   }
   return {
     schemaVersion: 1,

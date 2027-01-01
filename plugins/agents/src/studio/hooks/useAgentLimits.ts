@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useData, useMutateData } from '@kb-labs/sdk/studio';
 import type { AgentLimitsResponse, LimitScope, UsageLimitSnapshot } from '../../backends/limits.js';
 
@@ -35,15 +35,27 @@ export function getTightestRemainingPercent(limits: AgentLimitsResponse | null |
 }
 
 /**
+ * Determine whether a passive `GET /limits` response warrants a silent
+ * background refresh via the policy-gated `POST /backends/:id/limits/refresh`.
+ */
+export function needsBackgroundLimitsRefresh(data: AgentLimitsResponse | null | undefined): boolean {
+  if (!data || data.snapshots.length === 0) { return false; }
+  if (data.snapshots.every((s) => s.status === 'unsupported')) { return false; }
+  return data.snapshots.some((s) => s.code === 'limits_not_checked' || s.stale === true);
+}
+
+/**
  * Passive read of cached limits (`GET /limits` spawns ZERO subprocesses) plus
- * explicit user-triggered refresh (`POST /backends/:id/limits/refresh`).
+ * explicit user-triggered (or opt-in cache-miss/stale background) refresh
+ * (`POST /backends/:id/limits/refresh`).
  */
 export function useAgentLimits(options: {
   backendId?: string;
   modelId?: string;
   enabled?: boolean;
+  autoRefresh?: boolean;
 }) {
-  const { backendId, modelId, enabled = true } = options;
+  const { backendId, modelId, enabled = true, autoRefresh = false } = options;
   const params = new URLSearchParams();
   if (backendId) { params.set('backendId', backendId); }
   if (modelId) { params.set('modelId', modelId); }
@@ -52,7 +64,7 @@ export function useAgentLimits(options: {
 
   const query = useData<AgentLimitsResponse>(url, {
     enabled,
-    staleTime: 30_000,
+    staleTime: 60_000,
     retry: 0,
   });
 
@@ -67,6 +79,7 @@ export function useAgentLimits(options: {
   const [refreshed, setRefreshed] = useState<AgentLimitsResponse | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const autoTriggeredRef = useRef<string | null>(null);
 
   useEffect(() => {
     setRefreshed(null);
@@ -93,6 +106,19 @@ export function useAgentLimits(options: {
       setIsRefreshing(false);
     }
   }, [backendId, modelId, refreshMutation, query.refetch]);
+
+  useEffect(() => {
+    if (!enabled || !autoRefresh) {
+      autoTriggeredRef.current = null;
+      return;
+    }
+    if (!backendId || query.isLoading || isRefreshing) { return; }
+    if (!needsBackgroundLimitsRefresh(query.data)) { return; }
+    const key = `${backendId}::${modelId ?? ''}`;
+    if (autoTriggeredRef.current === key) { return; }
+    autoTriggeredRef.current = key;
+    void refresh(backendId, modelId);
+  }, [enabled, autoRefresh, backendId, modelId, query.isLoading, query.data, isRefreshing, refresh]);
 
   const data = refreshed ?? query.data ?? null;
 
