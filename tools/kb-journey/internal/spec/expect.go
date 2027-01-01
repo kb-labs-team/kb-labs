@@ -184,9 +184,67 @@ func extractJSONDocument(out map[string]any) any {
 					return parsed
 				}
 			}
+			if strings.Contains(trimmed, "\n") {
+				if parsed, ok := parseNDJSONTerminalDocument(trimmed); ok {
+					return parsed
+				}
+			}
 		}
 	}
 	return out
+}
+
+func parseNDJSONTerminalDocument(trimmed string) (any, bool) {
+	lines := strings.Split(trimmed, "\n")
+	var lastDoc any
+	lastIdx := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || (!strings.HasPrefix(line, "{") && !strings.HasPrefix(line, "[")) {
+			continue
+		}
+		var parsed any
+		if json.Unmarshal([]byte(line), &parsed) == nil {
+			lastDoc = parsed
+			lastIdx = i
+			break
+		}
+	}
+	if lastIdx < 0 {
+		return nil, false
+	}
+	if termMap, isObj := lastDoc.(map[string]any); isObj {
+		if dataVal, hasData := termMap["data"]; hasData && dataVal == nil {
+			termOK, hasTermOK := termMap["ok"]
+			for i := lastIdx - 1; i >= 0; i-- {
+				line := strings.TrimSpace(lines[i])
+				if line == "" || !strings.HasPrefix(line, "{") {
+					continue
+				}
+				var prev map[string]any
+				if json.Unmarshal([]byte(line), &prev) != nil {
+					continue
+				}
+				prevData, hasPrevData := prev["data"]
+				if !hasPrevData || prevData == nil {
+					continue
+				}
+				if hasTermOK {
+					prevOK, hasPrevOK := prev["ok"]
+					if !hasPrevOK || !reflect.DeepEqual(prevOK, termOK) {
+						continue
+					}
+				}
+				merged := make(map[string]any, len(termMap))
+				for k, v := range termMap {
+					merged[k] = v
+				}
+				merged["data"] = prevData
+				return merged, true
+			}
+		}
+	}
+	return lastDoc, true
 }
 
 // lookupDotPath resolves a simple dot-separated path (e.g., "data.items.0.id")
