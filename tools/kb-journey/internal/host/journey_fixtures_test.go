@@ -3,11 +3,15 @@ package host
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -283,6 +287,105 @@ func TestStartStagedBinaryFixture(t *testing.T) {
 	miss.Body.Close()
 	if miss.StatusCode != http.StatusNotFound {
 		t.Fatalf("GET missing status = %d, want 404", miss.StatusCode)
+	}
+}
+
+func TestStartStagedBinaryFixturePlatformFallbackAndChecksums(t *testing.T) {
+	dir := t.TempDir()
+	wantCreate := []byte("kb-create-bare-binary-bytes")
+	wantDev := []byte("kb-dev-bare-binary-bytes")
+	if err := os.WriteFile(filepath.Join(dir, "kb-create"), wantCreate, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "kb-dev"), wantDev, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fx, err := StartStagedBinaryFixture(dir)
+	if err != nil {
+		t.Fatalf("StartStagedBinaryFixture: %v", err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	resp, err := http.Get(fx.URL + "/v2.125.0-canary.test-binaries/kb-create-linux-amd64")
+	if err != nil {
+		t.Fatalf("GET kb-create-linux-amd64: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET kb-create-linux-amd64 status = %d, want 200", resp.StatusCode)
+	}
+	gotCreate, _ := io.ReadAll(resp.Body)
+	if !bytes.Equal(gotCreate, wantCreate) {
+		t.Fatalf("GET kb-create-linux-amd64 body = %q, want %q", gotCreate, wantCreate)
+	}
+
+	csResp, err := http.Get(fx.URL + "/v2.125.0-canary.test-binaries/checksums.txt")
+	if err != nil {
+		t.Fatalf("GET checksums.txt: %v", err)
+	}
+	defer csResp.Body.Close()
+	if csResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET checksums.txt status = %d, want 200", csResp.StatusCode)
+	}
+	csBodyBytes, _ := io.ReadAll(csResp.Body)
+	csBody := string(csBodyBytes)
+
+	createSum := sha256.Sum256(wantCreate)
+	createHex := hex.EncodeToString(createSum[:])
+	devSum := sha256.Sum256(wantDev)
+	devHex := hex.EncodeToString(devSum[:])
+	for _, wantLine := range []string{
+		fmt.Sprintf("%s  kb-create", createHex),
+		fmt.Sprintf("%s  kb-create-%s-%s", createHex, runtime.GOOS, runtime.GOARCH),
+		fmt.Sprintf("%s  kb-dev", devHex),
+		fmt.Sprintf("%s  kb-dev-%s-%s", devHex, runtime.GOOS, runtime.GOARCH),
+	} {
+		if !strings.Contains(csBody, wantLine) {
+			t.Errorf("checksums.txt missing %q; got:\n%s", wantLine, csBody)
+		}
+	}
+}
+
+func TestGrantProjectPluginAccessRoleRefreshesCatalogAndHandlesConflict(t *testing.T) {
+	refreshed := false
+	roleCreated := false
+	accessGranted := false
+	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/login":
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/plugins/registry":
+			refreshed = true
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/admin/rbac/catalog":
+			plugins := []map[string]any{}
+			if refreshed {
+				plugins = append(plugins, map[string]any{
+					"pluginId":           "@acme/audit-demo",
+					"accessPermissionId": "plugin:@acme/audit-demo:access",
+				})
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"plugins": plugins})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/roles":
+			roleCreated = true
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "exists"})
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/projects/proj-a/access":
+			accessGranted = true
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	if err := GrantProjectPluginAccessRole(context.Background(), fx.URL, "admin@kb-labs.local", "Owner!1", "proj-a", "vasya-id", "audit-demo-access", "@acme/audit-demo"); err != nil {
+		t.Fatalf("GrantProjectPluginAccessRole: %v", err)
+	}
+	if !refreshed || !roleCreated || !accessGranted {
+		t.Fatalf("expected refreshed=%v roleCreated=%v accessGranted=%v to all be true", refreshed, roleCreated, accessGranted)
 	}
 }
 

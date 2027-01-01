@@ -1,4 +1,4 @@
-import { access, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { access, mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -48,6 +48,22 @@ const dependency = async (name, entry = 'index.js') => {
     const file = join(root, '@kb-labs', name, 'dist', entry)
     try { await access(file) } catch { continue }
     return import(pathToFileURL(file).href)
+  }
+  const pnpmDirs = [
+    join(platformRoot, 'node_modules', '.pnpm'),
+    join(platformRoot, 'current', 'node_modules', '.pnpm'),
+    dirname(dirname(dirname(runtimeDir))),
+  ]
+  const pnpmPrefix = `@kb-labs+${name}@`
+  for (const pnpmDir of pnpmDirs) {
+    let entries
+    try { entries = await readdir(pnpmDir) } catch { continue }
+    for (const entryName of entries) {
+      if (!entryName.startsWith(pnpmPrefix)) continue
+      const file = join(pnpmDir, entryName, 'node_modules', '@kb-labs', name, 'dist', entry)
+      try { await access(file) } catch { continue }
+      return import(pathToFileURL(file).href)
+    }
   }
   throw new Error(`Installed project runtime dependency not found: ${name}/${entry}`)
 }

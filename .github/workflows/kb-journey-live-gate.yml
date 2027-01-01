@@ -1031,6 +1031,19 @@ jobs:
         with:
           run_install: false
 
+      - name: Install root release-test dependencies (isolated from HOME)
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/xdg-cache
+          XDG_DATA_HOME: ${{ runner.temp }}/xdg-data
+          XDG_STATE_HOME: ${{ runner.temp }}/xdg-state
+          npm_config_store_dir: ${{ runner.temp }}/pnpm-store
+          npm_config_cache: ${{ runner.temp }}/npm-cache
+        run: |
+          set -euo pipefail
+          mkdir -p "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$npm_config_store_dir" "$npm_config_cache"
+          pnpm install --frozen-lockfile --filter .
+          rm -rf "$HOME/.cache/pnpm" "$HOME/Library/Caches/pnpm" "$HOME/.local/share/pnpm" "$HOME/.local/state/pnpm"
+
       - name: Start Go suites candidate registry
         env:
           REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-archive/kb-journey-candidate-registry.tar
@@ -1086,6 +1099,7 @@ jobs:
           status="success"
           failed_suites=()
           t2=$(now_ms)
+          rm -rf "$HOME/.cache/pnpm" "$HOME/Library/Caches/pnpm"
           for suite in "${suites[@]}"; do
             suite_report="$REPORT_DIR/$suite"
             suite_phase="$TIMING_DIR/phase-linux-go-suite-${suite}.json"
@@ -1232,6 +1246,19 @@ jobs:
         with:
           run_install: false
 
+      - name: Install root release-test dependencies (isolated from HOME)
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/xdg-cache
+          XDG_DATA_HOME: ${{ runner.temp }}/xdg-data
+          XDG_STATE_HOME: ${{ runner.temp }}/xdg-state
+          npm_config_store_dir: ${{ runner.temp }}/pnpm-store
+          npm_config_cache: ${{ runner.temp }}/npm-cache
+        run: |
+          set -euo pipefail
+          mkdir -p "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$npm_config_store_dir" "$npm_config_cache"
+          pnpm install --frozen-lockfile --filter .
+          rm -rf "$HOME/.cache/pnpm" "$HOME/Library/Caches/pnpm" "$HOME/.local/share/pnpm" "$HOME/.local/state/pnpm"
+
       - name: Start macOS Go suites candidate registry
         env:
           REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-archive/kb-journey-candidate-registry-macos.tar
@@ -1292,6 +1319,7 @@ jobs:
           status="success"
           failed_suites=()
           t2=$(now_ms)
+          rm -rf "$HOME/.cache/pnpm" "$HOME/Library/Caches/pnpm"
           for suite in "${suites[@]}"; do
             suite_report="$REPORT_DIR/$suite"
             suite_phase="$TIMING_DIR/phase-macos-go-suite-${suite}.json"

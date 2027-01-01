@@ -3,6 +3,8 @@ package host
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -204,7 +207,65 @@ func StartStagedBinaryFixture(candidateDirs ...string) (*LoopbackFixture, error)
 			return
 		}
 		assetName := parts[len(parts)-1]
+		if assetName == "checksums.txt" {
+			targetCreate := fmt.Sprintf("kb-create-%s-%s", runtime.GOOS, runtime.GOARCH)
+			var existing string
+			if existingPath, ok := assets["checksums.txt"]; ok {
+				if raw, err := os.ReadFile(existingPath); err == nil {
+					existing = string(raw)
+					if strings.Contains(existing, targetCreate) {
+						http.ServeFile(w, r, existingPath)
+						return
+					}
+				}
+			}
+			var buf strings.Builder
+			if existing != "" {
+				buf.WriteString(strings.TrimRight(existing, "\r\n"))
+				buf.WriteByte('\n')
+			}
+			for _, baseName := range []string{"kb-create", "kb-dev"} {
+				p := assets[baseName]
+				if p == "" {
+					continue
+				}
+				raw, err := os.ReadFile(p)
+				if err != nil {
+					continue
+				}
+				sum := sha256.Sum256(raw)
+				digest := hex.EncodeToString(sum[:])
+				suffixed := fmt.Sprintf("%s-%s-%s", baseName, runtime.GOOS, runtime.GOARCH)
+				if !strings.Contains(existing, "  "+baseName+"\n") && !strings.HasSuffix(strings.TrimRight(existing, "\r\n"), "  "+baseName) {
+					fmt.Fprintf(&buf, "%s  %s\n", digest, baseName)
+				}
+				if !strings.Contains(existing, "  "+suffixed+"\n") && !strings.HasSuffix(strings.TrimRight(existing, "\r\n"), "  "+suffixed) {
+					fmt.Fprintf(&buf, "%s  %s\n", digest, suffixed)
+				}
+			}
+			if buf.Len() == 0 {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, buf.String())
+			return
+		}
 		filePath, ok := assets[assetName]
+		if !ok {
+			if strings.HasPrefix(assetName, "kb-create-") && assets["kb-create"] != "" {
+				filePath = assets["kb-create"]
+				ok = true
+			} else if strings.HasPrefix(assetName, "kb-dev-") && assets["kb-dev"] != "" {
+				filePath = assets["kb-dev"]
+				ok = true
+			}
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -584,7 +645,38 @@ func GrantProjectPluginAccessRole(ctx context.Context, baseURL, adminEmail, admi
 	}); lErr != nil || st >= 400 {
 		return fmt.Errorf("admin login for GrantProjectPluginAccessRole failed (status=%d err=%v)", st, lErr)
 	}
+	// Trigger kb-host platform catalog refresh (catalogRefresher.refreshIfChanged -> syncHostPluginRbacCatalog)
+	// so newly installed platform plugins appear in the RBAC catalog before creating roles referencing them.
+	if st, doc, regErr := doJSON(http.MethodGet, "/api/v1/plugins/registry", nil); regErr != nil || st >= 400 {
+		return fmt.Errorf("GET /api/v1/plugins/registry refresh before GrantProjectPluginAccessRole failed (status=%d code=%s err=%v)", st, extractNestedString(doc, "error.code", "error"), regErr)
+	}
 	perm := "plugin:" + pluginID + ":access"
+	if st, doc, catErr := doJSON(http.MethodGet, "/api/v1/admin/rbac/catalog", nil); catErr != nil || st >= 400 {
+		return fmt.Errorf("GET /api/v1/admin/rbac/catalog failed (status=%d code=%s err=%v)", st, extractNestedString(doc, "error.code", "error"), catErr)
+	} else {
+		foundPerm := false
+		if pluginsRaw, ok := doc["plugins"].([]any); ok {
+			for _, item := range pluginsRaw {
+				pMap, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				if ap, _ := pMap["accessPermissionId"].(string); ap == perm {
+					foundPerm = true
+					break
+				}
+				if apObj, ok := pMap["accessPermission"].(map[string]any); ok {
+					if id, _ := apObj["id"].(string); id == perm {
+						foundPerm = true
+						break
+					}
+				}
+			}
+		}
+		if !foundPerm {
+			return fmt.Errorf("GET /api/v1/admin/rbac/catalog does not list %q after platform registry refresh", perm)
+		}
+	}
 	if st, doc, rErr := doJSON(http.MethodPost, "/auth/roles", map[string]any{
 		"slug":        roleSlug,
 		"title":       "Journey " + pluginID + " access",

@@ -2009,7 +2009,7 @@ func runShardSpecIsolated(
 				}
 				if vasyaUID := specEnv["KB_JOURNEY_VASYA_USER_ID"]; vasyaUID != "" && specBaseURL != "" {
 					if gErr := host.GrantProjectPluginAccessRole(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, projAID, vasyaUID, "audit-demo-access", "@acme/audit-demo"); gErr != nil {
-						writeJourneyWarn(opts.ErrOut, "grant vasya audit-demo role on %s failed: %v", projAID, gErr)
+						return nil, diag.Wrap(gErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to grant vasya @acme/audit-demo access role on %s: %v", projAID, gErr), diag.WithCause(gErr.Error()))
 					}
 				}
 			}
@@ -3088,8 +3088,13 @@ func seedLegacyQueuedWorkflowRun(ctx context.Context, managed *host.ManagedHost,
 	projHex := hex.EncodeToString([]byte(projectID))
 	relRunPath := filepath.Join("workflow", "projects", "project-"+projHex, "runs", "legacy-queued-run.json")
 	payload := map[string]any{
-		"id":            "legacy-queued-run",
-		"tenantId":      "default",
+		"id":               "legacy-queued-run",
+		"tenantId":         "local",
+		"activityTenantId": "local",
+		"metadata": map[string]any{
+			"workflowId": "legacy",
+			"tenantId":   "local",
+		},
 		"name":          "legacy",
 		"version":       "1.0.0",
 		"status":        "queued",
@@ -3126,7 +3131,10 @@ func seedLegacyQueuedWorkflowRun(ctx context.Context, managed *host.ManagedHost,
 		}
 	}
 	if home := lookupSuiteEnv(hostEnv, "HOME"); home != "" {
-		targets = append(targets, filepath.Join(home, "state", projectID, relRunPath))
+		targets = append(targets,
+			filepath.Join(home, "state", projectID, relRunPath),
+			filepath.Join(home, ".kb", "state", projectID, "storage", relRunPath),
+		)
 	}
 	for _, runPath := range targets {
 		if err := os.MkdirAll(filepath.Dir(runPath), 0o750); err != nil {
