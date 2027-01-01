@@ -36,6 +36,7 @@ import {
 } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '@/auth/auth-provider';
 import { getStudioAccess } from '@/auth/studio-access';
+import { DataSourcesContext } from '@/providers/data-sources-provider';
 import {
   applyQuotaPreset,
   boostAdminQuotaPolicy,
@@ -287,6 +288,50 @@ export function AdminQuotasPage() {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  const dataSources = React.useContext(DataSourcesContext);
+  const [projectNames, setProjectNames] = React.useState<Record<string, string>>({});
+
+  React.useEffect(() => {
+    const projectsApi = dataSources?.projects;
+    if (!projectsApi?.listProjects) {
+      return;
+    }
+    let cancelled = false;
+    void projectsApi
+      .listProjects()
+      .then((res) => {
+        if (cancelled) {
+          return;
+        }
+        const raw = res as
+          | Array<{ id?: string; projectId?: string; name?: string }>
+          | {
+              items?: Array<{ id?: string; projectId?: string; name?: string }>;
+              projects?: Array<{ id?: string; projectId?: string; name?: string }>;
+            };
+        const items = Array.isArray(raw) ? raw : (raw?.items ?? raw?.projects ?? []);
+        const map: Record<string, string> = {};
+        for (const item of items) {
+          const key = item?.id ?? item?.projectId;
+          if (key && item.name) {
+            map[key] = item.name;
+          }
+        }
+        setProjectNames(map);
+      })
+      .catch(() => {
+        // Optional enrichment; keep scopeId fallback if unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dataSources]);
+
+  const resolveEntityLabel = React.useCallback(
+    (id: string): string => data?.entityLabels?.[id] ?? projectNames[id] ?? id,
+    [data?.entityLabels, projectNames],
+  );
 
   const showInstallationScope = Boolean(access.isLocalOperator || data?.canManageInstallation);
 
@@ -788,7 +833,7 @@ export function AdminQuotasPage() {
   const isGlobalEmpty = !loading && !loadError && data !== null && data.policies.length === 0;
 
   return (
-    <UIPage>
+    <UIPage width="narrow">
       <UIPageHeader
         title={t('admin.quotas.title', undefined, 'Quotas & limits')}
         description={t(
@@ -987,6 +1032,36 @@ export function AdminQuotasPage() {
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Quiet utility bar: presets (left) + revision/undo/reconcile (right) */}
+            <div className={styles.utilityBar}>
+              {canWrite && data.presets.length > 0 ? (
+                <div className={styles.presetRow}>
+                  <span className={styles.revisionText}>
+                    {t('admin.quotas.presetsLabel', undefined, 'Presets:')}
+                  </span>
+                  {PRESET_ORDER.map((presetId) => {
+                    const preset = data.presets.find((p) => p.presetId === presetId);
+                    if (!preset) {
+                      return null;
+                    }
+                    return (
+                      <UIButton
+                        key={presetId}
+                        size="small"
+                        variant="text"
+                        loading={presetPreviewLoading === presetId}
+                        onClick={() => void handlePreviewPreset(presetId)}
+                      >
+                        {presetLabel(presetId, preset.label)}
+                      </UIButton>
+                    );
+                  })}
+                </div>
+              ) : (
+                <span />
+              )}
 
               <div className={styles.toolbarMeta}>
                 <span className={styles.revisionText} data-testid="quota-policy-revision">
@@ -995,6 +1070,7 @@ export function AdminQuotasPage() {
                 {canWrite && hasUndoTarget && (
                   <UIButton
                     size="small"
+                    variant="text"
                     icon={<UIIcon name="undo-2" size="sm" />}
                     loading={undoing}
                     onClick={() => void handleUndo()}
@@ -1005,6 +1081,7 @@ export function AdminQuotasPage() {
                 {canWrite && (
                   <UIButton
                     size="small"
+                    variant="text"
                     icon={<UIIcon name="refresh" size="sm" />}
                     loading={reconciling}
                     onClick={() => void handleReconcile(false)}
@@ -1015,33 +1092,9 @@ export function AdminQuotasPage() {
               </div>
             </div>
 
-            {/* Presets row (all secondary buttons — keeping <=1 primary button per viewport) */}
-            {canWrite && data.presets.length > 0 && (
-              <div className={styles.presetRow}>
-                <span className={styles.revisionText}>
-                  {t('admin.quotas.presetsLabel', undefined, 'Presets:')}
-                </span>
-                {PRESET_ORDER.map((presetId) => {
-                  const preset = data.presets.find((p) => p.presetId === presetId);
-                  if (!preset) {
-                    return null;
-                  }
-                  return (
-                    <UIButton
-                      key={presetId}
-                      size="small"
-                      loading={presetPreviewLoading === presetId}
-                      onClick={() => void handlePreviewPreset(presetId)}
-                    >
-                      {presetLabel(presetId, preset.label)}
-                    </UIButton>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Effective bottleneck summary */}
-            {data.effectiveBottleneck && (
+            {/* Effective bottleneck summary (only when signal is non-zero or non-healthy) */}
+            {data.effectiveBottleneck &&
+              (data.effectiveBottleneck.percentUsed > 0 || data.effectiveBottleneck.health !== 'healthy') && (
               <div className={styles.bottleneckLine}>
                 <UIIcon
                   name={data.effectiveBottleneck.health === 'exhausted' ? 'alert-circle' : 'info'}
@@ -1056,9 +1109,7 @@ export function AdminQuotasPage() {
                 />
                 <span className={styles.bottleneckText}>
                   <span className={styles.bottleneckStrong}>
-                    {data.effectiveBottleneck.percentUsed === 0
-                      ? t('admin.quotas.allHealthyZero', undefined, 'Active guardrails:')
-                      : t('admin.quotas.bottleneckLabel', undefined, 'Tightest limit:')}
+                    {t('admin.quotas.bottleneckLabel', undefined, 'Tightest limit:')}
                   </span>{' '}
                   {scopeLabel(data.effectiveBottleneck.scopeType)} ·{' '}
                   {metricLabel(data.effectiveBottleneck.metric)} —{' '}
@@ -1067,9 +1118,10 @@ export function AdminQuotasPage() {
                   </span>{' '}
                   ({formatCanonicalValue(data.effectiveBottleneck.metric, data.effectiveBottleneck.availableNano)}{' '}
                   {t('admin.quotas.availableShort', undefined, 'available')},{' '}
-                  {data.effectiveBottleneck.resetsAt === 'never'
-                    ? t('admin.quotas.noResetShort', undefined, 'no reset')
-                    : formatUtcResetShort(data.effectiveBottleneck.resetsAt)})
+                  {formatUtcResetShort(
+                    data.effectiveBottleneck.resetsAt,
+                    t('admin.quotas.noResetShort', undefined, 'no reset'),
+                  )})
                 </span>
               </div>
             )}
@@ -1129,6 +1181,7 @@ export function AdminQuotasPage() {
                         <div
                           key={policy.policyId}
                           className={styles.policyRow}
+                          data-quota-metric={policy.metric}
                           role="button"
                           tabIndex={0}
                           onClick={() => openEditDrawer(policy)}
@@ -1166,16 +1219,17 @@ export function AdminQuotasPage() {
                                 </UITag>
                               )}
                             </div>
-                            <div className={styles.rowSubline}>
-                              {scopeFilter === 'overrides' && (
+                            <div className={scopeFilter === 'overrides' ? styles.rowSublineStacked : styles.rowSubline}>
+                              {scopeFilter === 'overrides' ? (
                                 <>
-                                  <span>{scopeLabel(policy.scopeType)} · {policy.scopeId}</span>
-                                  <span>·</span>
+                                  <span title={policy.scopeId}>
+                                    {scopeLabel(policy.scopeType)} · {resolveEntityLabel(policy.scopeId)}
+                                  </span>
+                                  <span>{windowLabel(policy.window)}</span>
                                 </>
+                              ) : (
+                                <span>{windowLabel(policy.window)}</span>
                               )}
-                              <span>{windowLabel(policy.window)}</span>
-                              <span>·</span>
-                              <span className={styles.rowTechKey}>{policy.metric}</span>
                             </div>
                           </div>
 
@@ -1197,18 +1251,26 @@ export function AdminQuotasPage() {
                             </div>
                             <div className={styles.barLegend}>
                               <span>
-                                <span className={`${styles.barDot} ${styles.dotSettled}`} />
+                                <span
+                                  className={`${styles.barDot} ${
+                                    safeBigInt(settledValue) > 0n ? styles.dotSettled : styles.dotMuted
+                                  }`}
+                                />
                                 {t('admin.quotas.legendSettled', undefined, 'Settled')}{' '}
                                 <span className={styles.barLegendPrimary}>
                                   {formatCanonicalValue(policy.metric, settledValue)}
                                 </span>
                               </span>
                               <span>
-                                <span className={`${styles.barDot} ${styles.dotHeld}`} />
+                                <span
+                                  className={`${styles.barDot} ${
+                                    safeBigInt(heldValue) > 0n ? styles.dotHeld : styles.dotMuted
+                                  }`}
+                                />
                                 {t('admin.quotas.legendReserved', undefined, 'Reserved')}{' '}
                                 {formatCanonicalValue(policy.metric, heldValue)}
                               </span>
-                              <span>
+                              <span className={styles.barLegendItemEnd}>
                                 <span className={`${styles.barDot} ${styles.dotAvailable}`} />
                                 {t('admin.quotas.legendAvailable', undefined, 'Available')}{' '}
                                 {formatCanonicalValue(policy.metric, availableValue)}
@@ -1219,7 +1281,12 @@ export function AdminQuotasPage() {
                           <div className={styles.rowMetaRight}>
                             <span className={styles.rowPct}>{pct}%</span>
                             <span className={styles.rowReset}>
-                              {balance ? formatUtcResetShort(balance.resetsAt) : windowLabel(policy.window)}
+                              {balance
+                                ? formatUtcResetShort(
+                                    balance.resetsAt,
+                                    t('admin.quotas.noResetShort', undefined, 'no reset'),
+                                  )
+                                : windowLabel(policy.window)}
                             </span>
                           </div>
                         </div>
@@ -1347,7 +1414,7 @@ export function AdminQuotasPage() {
                   </UIButton>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div className={styles.drawerFooterActions}>
                 <UIButton
                   disabled={saving || drawerBusy !== null}
                   onClick={() => setEditor(null)}
@@ -1372,6 +1439,21 @@ export function AdminQuotasPage() {
             {drawerError && <UIAlert variant="error" showIcon message={drawerError} />}
 
             <div className={styles.drawerSectionFirst}>
+              {editor.mode === 'edit' && editor.policy && (
+                <div className={styles.drawerTechMeta}>
+                  <span title={editor.policy.scopeId}>
+                    {scopeLabel(editor.policy.scopeType)}
+                    {editor.policy.scopeType === 'app' ||
+                    editor.policy.scopeType === 'user' ||
+                    editor.policy.scopeType === 'project' ||
+                    editor.policy.scopeType === 'automation'
+                      ? ` · ${resolveEntityLabel(editor.policy.scopeId)}`
+                      : ''}
+                  </span>
+                  <span>·</span>
+                  <code className={styles.rowTechKey}>{editor.policy.metric}</code>
+                </div>
+              )}
               {editor.mode === 'create' && (
                 <>
                   <UIField label={t('admin.quotas.fieldScope', undefined, 'Scope')} htmlFor="quota-editor-scope">

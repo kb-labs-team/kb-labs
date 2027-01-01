@@ -372,7 +372,7 @@ function ProjectAccessContent() {
   };
 
   return (
-    <UIPage>
+    <UIPage width="narrow">
       <UIPageHeader
         title={t('projects.access.title', undefined, 'Project access')}
         description={t(
@@ -380,25 +380,25 @@ function ProjectAccessContent() {
           { projectId: targetProjectName },
           'Visibility, explicit role overrides, and membership exclusions for {projectId}.',
         )}
+        tabs={
+          <UITabs
+            activeKey={activeTab}
+            onChange={(key) => {
+              if (key === 'quotas') {
+                setSearchParams({ tab: 'quotas' });
+              } else {
+                setSearchParams({});
+              }
+            }}
+            items={[
+              { key: 'access', label: t('projects.access.tabAccess', undefined, 'Access'), children: null },
+              { key: 'quotas', label: t('projects.access.tabQuotas', undefined, 'Quotas'), children: null },
+            ]}
+          />
+        }
       />
 
-      <UIBox mb={4}>
-        <UITabs
-          activeKey={activeTab}
-          onChange={(key) => {
-            if (key === 'quotas') {
-              setSearchParams({ tab: 'quotas' });
-            } else {
-              setSearchParams({});
-            }
-          }}
-          items={[
-            { key: 'access', label: t('projects.access.tabAccess', undefined, 'Access'), children: null },
-            { key: 'quotas', label: t('projects.access.tabQuotas', undefined, 'Quotas'), children: null },
-          ]}
-        />
-      </UIBox>
-
+      <UIBox mt={4}>
       {activeTab === 'quotas' ? (
         <ProjectQuotasTab projectId={targetProjectId} />
       ) : (
@@ -688,7 +688,7 @@ function ProjectAccessContent() {
                         }
                         value={member.roleIds}
                         disabled={!canManageMembers || Boolean(member.isOwner) || busy}
-                        style={{ minWidth: 220 }}
+                        className={styles.memberRolesSelect}
                         options={roleOptions}
                         onChange={(vals) => {
                           if (Array.isArray(vals)) {
@@ -712,12 +712,13 @@ function ProjectAccessContent() {
                 {
                   key: 'actions',
                   title: t('projects.access.colActions', undefined, 'Actions'),
+                  align: 'right',
                   render: (_value, member) => {
                     const label = getMemberDisplayLabel(member);
                     const excluded = isExcludedMember(member);
                     const busy = savingKey === `member:${member.userId}`;
                     return (
-                      <UISpace size="small" wrap>
+                      <div className={styles.memberActionsStack}>
                         <UIButton
                           size="small"
                           danger
@@ -766,7 +767,7 @@ function ProjectAccessContent() {
                         >
                           {t('projects.access.restoreInheritance', undefined, 'Restore inheritance')}
                         </UIButton>
-                      </UISpace>
+                      </div>
                     );
                   },
                 },
@@ -777,6 +778,7 @@ function ProjectAccessContent() {
       )}
         </>
       )}
+      </UIBox>
     </UIPage>
   );
 }

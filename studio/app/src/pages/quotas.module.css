@@ -28,18 +28,29 @@
   display: none;
 }
 
+.utilityBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  min-height: 28px;
+  margin-top: -10px;
+  padding: 0;
+}
+
 .toolbarMeta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 4px 8px;
 }
 
 .presetRow {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 2px 6px;
 }
 
 .revisionText {
@@ -81,9 +92,9 @@
 
 .policyRow {
   display: grid;
-  grid-template-columns: minmax(200px, 1.4fr) minmax(220px, 1.6fr) auto;
+  grid-template-columns: minmax(180px, 1fr) minmax(328px, 1.85fr) 128px;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
   min-height: 68px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--border-primary);
@@ -144,6 +155,16 @@
   color: var(--text-secondary);
 }
 
+.rowSublineStacked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
 .rowTechKey {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11px;
@@ -189,15 +210,27 @@
 }
 
 .barLegend {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
+  display: grid;
+  grid-template-columns: minmax(98px, 1fr) minmax(108px, 1.05fr) minmax(112px, 1.15fr);
+  align-items: baseline;
+  gap: 6px 8px;
   font-size: 12px;
   line-height: 16px;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.barLegend > span {
+  white-space: nowrap;
+}
+
+.barLegend > span:nth-child(2) {
+  justify-self: center;
+}
+
+.barLegendItemEnd {
+  justify-self: end;
+  text-align: right;
 }
 
 .barLegendPrimary {
@@ -224,6 +257,32 @@
 
 .dotAvailable {
   background: var(--border-secondary);
+}
+
+.dotMuted {
+  background: var(--border-secondary);
+}
+
+.compactEmptyRow {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 14px 16px;
+}
+
+.compactEmptyTitle {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.compactEmptyDesc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-tertiary);
 }
 
 .rowMetaRight {
@@ -432,6 +491,22 @@
   width: 100%;
 }
 
+.drawerFooterActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.drawerTechMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+}
+
 /* Preset diff preview modal */
 .diffList {
   border: 1px solid var(--border-primary);
@@ -598,6 +673,17 @@
     padding: 14px;
   }
 
+  .barLegend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px 12px;
+  }
+
+  .barLegendItemEnd {
+    text-align: left;
+  }
+
   .presetRow {
     display: flex;
     flex-wrap: nowrap;
@@ -623,10 +709,16 @@
     flex: 0 0 auto;
     min-height: 36px;
     height: auto;
-    padding: 6px 12px;
+    padding: 6px 8px;
     font-size: 13px;
     white-space: nowrap;
     line-height: 1.25;
+  }
+
+  .groupHeader {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
   }
 
   .toolbarMeta {

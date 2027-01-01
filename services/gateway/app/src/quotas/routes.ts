@@ -627,6 +627,151 @@ export async function computeAppQuotaSummaries(
   return result;
 }
 
+export interface UserQuotaSummary {
+  readonly hasOverride: boolean;
+  readonly health: ParentQuotaHealth;
+}
+
+/**
+ * Compute lightweight `quotaSummary` badges for users on `GET /auth/users`.
+ * Only users with at least one active `user`-scope policy are included.
+ */
+export async function computeUserQuotaSummaries(
+  docs: IDocumentDatabase,
+  installationId: string,
+  tenantId: string,
+  userIds: readonly string[],
+  nowMs: number = Date.now(),
+): Promise<Map<string, UserQuotaSummary>> {
+  const result = new Map<string, UserQuotaSummary>();
+  if (userIds.length === 0) {
+    return result;
+  }
+  const userIdSet = new Set(userIds);
+  const policies = (
+    await docs.find<QuotaPolicyRecord>(QUOTA_COLLECTIONS.policies, {
+      installationId,
+      tenantId,
+      scopeType: 'user',
+    })
+  ).filter((p) => p.archivedAtMs === undefined && userIdSet.has(p.scopeId));
+
+  const byUserId = new Map<string, QuotaPolicyRecord[]>();
+  for (const p of policies) {
+    const arr = byUserId.get(p.scopeId) ?? [];
+    arr.push(p);
+    byUserId.set(p.scopeId, arr);
+  }
+
+  for (const [userId, userPolicies] of byUserId) {
+    let worstHealth: ParentQuotaHealth = 'healthy';
+    for (const p of userPolicies) {
+      const windowBucketKey = buildUtcWindowBucketKey(p.window, nowMs);
+      const balances = await docs.find<QuotaBalanceRecord>(QUOTA_COLLECTIONS.balances, {
+        scopeKey: p.scopeKey,
+        metric: p.metric,
+        windowBucketKey,
+      });
+      const latest = balances.reduce<QuotaBalanceRecord | null>(
+        (best, b) => (!best || b.resetGeneration > best.resetGeneration ? b : best),
+        null,
+      );
+      const settledNano = latest ? parseBigIntString(latest.settledNano, 'settledNano') : 0n;
+      const carryFemto = latest
+        ? parseBigIntString(latest.fractionalCarryFemto, 'fractionalCarryFemto')
+        : 0n;
+      const heldFemto = latest ? parseBigIntString(latest.heldFemto, 'heldFemto') : 0n;
+      const debtFemto = latest
+        ? parseBigIntString(latest.providerMismatchDebtFemto, 'providerMismatchDebtFemto')
+        : 0n;
+      const limitFemto = effectiveLimitFemto(p, nowMs);
+      const committedFemto = settledNano * FEMTO_PER_NANO + carryFemto + heldFemto + debtFemto;
+      const availableFemto = limitFemto > committedFemto ? limitFemto - committedFemto : 0n;
+      const health = computeHealth(limitFemto, committedFemto, availableFemto);
+      if (health === 'exhausted' || (health === 'approaching' && worstHealth === 'healthy')) {
+        worstHealth = health;
+      }
+    }
+    result.set(userId, { hasOverride: true, health: worstHealth });
+  }
+  return result;
+}
+
+async function resolveQuotaEntityLabels(
+  docs: IDocumentDatabase,
+  tenantId: string,
+  policies: readonly QuotaPolicyRecord[],
+  boostRequests?: readonly QuotaBoostRequestDoc[],
+): Promise<Record<string, string>> {
+  const userIds = new Set<string>();
+  const appIds = new Set<string>();
+  for (const p of policies) {
+    if (p.scopeType === 'user') {
+      userIds.add(p.scopeId);
+    } else if (p.scopeType === 'app') {
+      appIds.add(p.scopeId);
+    }
+  }
+  if (boostRequests) {
+    for (const req of boostRequests) {
+      if (req.requestedBy) {
+        userIds.add(req.requestedBy);
+      }
+      if (req.scopeType === 'user') {
+        userIds.add(req.scopeId);
+      } else if (req.scopeType === 'app') {
+        appIds.add(req.scopeId);
+      }
+    }
+  }
+
+  const labels: Record<string, string> = {};
+  if (userIds.size > 0) {
+    try {
+      interface UserLabelDoc extends BaseDocument {
+        tenantId: string;
+        userId?: string;
+        email?: string;
+        displayName?: string;
+        username?: string;
+      }
+      const userDocs = await docs.find<UserLabelDoc>('users', { tenantId });
+      for (const u of userDocs) {
+        if (!u.userId || !userIds.has(u.userId)) {
+          continue;
+        }
+        const label = u.email || u.displayName || u.username;
+        if (label) {
+          labels[u.userId] = label;
+        }
+      }
+    } catch {
+      // Collection may not exist in isolated unit tests.
+    }
+  }
+  if (appIds.size > 0) {
+    try {
+      interface AppLabelDoc extends BaseDocument {
+        tenantId: string;
+        appId?: string;
+        name?: string;
+      }
+      const appDocs = await docs.find<AppLabelDoc>('platform_apps', { tenantId });
+      for (const a of appDocs) {
+        if (!a.appId || !appIds.has(a.appId)) {
+          continue;
+        }
+        if (a.name) {
+          labels[a.appId] = a.name;
+        }
+      }
+    } catch {
+      // Collection may not exist in isolated unit tests.
+    }
+  }
+  return labels;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // INTERNAL ROUTE HELPERS
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1341,6 +1486,7 @@ export function registerQuotaRoutes(
         observedSummary: summarizeObserved(receipts, nowMs),
         effectiveBottleneck: computeEffectiveBottleneck(balances),
         canManageInstallation: canSeeInstallation,
+        entityLabels: await resolveQuotaEntityLabels(docs!, auth.namespaceId, policies),
       },
     });
   });
@@ -2379,6 +2525,12 @@ export function registerQuotaRoutes(
           pendingBoostRequests,
           boostRequests,
           volatileKvWarning,
+          entityLabels: await resolveQuotaEntityLabels(
+            docs!,
+            auth.namespaceId,
+            projectPolicies,
+            boostRequests,
+          ),
         },
       });
     },

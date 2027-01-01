@@ -42,7 +42,7 @@ import {
   QuotaAlertOutboxWorker,
   type QuotaActivityItem,
 } from '../alert-outbox-worker.js';
-import { registerQuotaRoutes } from '../routes.js';
+import { computeUserQuotaSummaries, registerQuotaRoutes } from '../routes.js';
 import { registerUserAuthRoutes, type UserAuthServiceForRoutes } from '../../auth/user-routes.js';
 
 interface TestAuditLogDoc extends BaseDocument {
@@ -1198,5 +1198,117 @@ describe('Quota governance HTTP routes (ADR-0075 Rev 10)', () => {
     expect(failedDoc?.channels.notifier?.status).toBe('failed');
     expect(failedDoc?.channels.notifier?.attempts).toBe(1);
     expect(failedDoc?.channels.notifier?.lastError).toBe('telegram_503');
+  });
+
+  it('computes user quota override summaries and resolves human entityLabels in admin/project quota responses', async () => {
+    const fixedNow = Date.UTC(2027, 0, 15, 12, 0, 0);
+    const { app, docs } = await createQuotaTestApp({
+      grants: {
+        usr_owner: { org: [WILDCARD_PERMISSION] },
+      },
+      now: () => fixedNow,
+    });
+
+    try {
+      await docs.insertOne<BaseDocument & { userId: string; tenantId: string; email: string }>(
+        'users',
+        { userId: 'usr_dev', tenantId: 'ten_1', email: 'dev@acme.test' },
+      );
+      await docs.insertOne<BaseDocument & { userId: string; tenantId: string; email: string }>(
+        'users',
+        { userId: 'usr_plain', tenantId: 'ten_1', email: 'plain@acme.test' },
+      );
+      await docs.insertOne<BaseDocument & { appId: string; tenantId: string; name: string }>(
+        'platform_apps',
+        { appId: 'app_ci_1', tenantId: 'ten_1', name: 'ci-deploy-bot' },
+      );
+
+      // Healthy user override ($10/day)
+      const userPolicyRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/quotas',
+        headers: authHeader(TENANT_OWNER),
+        payload: {
+          scopeType: 'user',
+          scopeId: 'usr_dev',
+          projectId: 'prj_a',
+          resource: 'llm',
+          metric: 'ai.cost_nano_usd',
+          window: 'day',
+          mode: 'hard',
+          limitUsd: '10',
+        },
+      });
+      expect(userPolicyRes.statusCode).toBe(201);
+
+      // Exhausted user override ($0/day)
+      const exhaustedRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/quotas',
+        headers: authHeader(TENANT_OWNER),
+        payload: {
+          scopeType: 'user',
+          scopeId: 'usr_capped',
+          projectId: 'prj_a',
+          resource: 'llm',
+          metric: 'ai.cost_nano_usd',
+          window: 'day',
+          mode: 'hard',
+          limitUsd: '0',
+        },
+      });
+      expect(exhaustedRes.statusCode).toBe(201);
+
+      // App override
+      const appPolicyRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/quotas',
+        headers: authHeader(TENANT_OWNER),
+        payload: {
+          scopeType: 'app',
+          scopeId: 'app_ci_1',
+          projectId: 'prj_a',
+          resource: 'llm',
+          metric: 'llm.rpm',
+          window: 'minute',
+          mode: 'hard',
+          limitCanonical: '60',
+        },
+      });
+      expect(appPolicyRes.statusCode).toBe(201);
+
+      const summaries = await computeUserQuotaSummaries(
+        docs,
+        'inst_1',
+        'ten_1',
+        ['usr_dev', 'usr_plain', 'usr_capped'],
+        fixedNow,
+      );
+      expect(summaries.get('usr_dev')).toEqual({ hasOverride: true, health: 'healthy' });
+      expect(summaries.get('usr_capped')).toEqual({ hasOverride: true, health: 'exhausted' });
+      expect(summaries.has('usr_plain')).toBe(false);
+
+      const adminRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/admin/quotas',
+        headers: authHeader(TENANT_OWNER),
+      });
+      expect(adminRes.statusCode).toBe(200);
+      const adminBody = adminRes.json<{ data: { entityLabels?: Record<string, string> } }>();
+      expect(adminBody.data.entityLabels?.usr_dev).toBe('dev@acme.test');
+      expect(adminBody.data.entityLabels?.app_ci_1).toBe('ci-deploy-bot');
+
+      const projectRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/projects/prj_a/quotas',
+        headers: authHeader(TENANT_OWNER),
+      });
+      expect(projectRes.statusCode).toBe(200);
+      const projectBody = projectRes.json<{ data: { entityLabels?: Record<string, string> } }>();
+      expect(projectBody.data.entityLabels?.usr_dev).toBe('dev@acme.test');
+      expect(projectBody.data.entityLabels?.app_ci_1).toBe('ci-deploy-bot');
+    } finally {
+      await app.close();
+    }
   });
 });

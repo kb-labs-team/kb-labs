@@ -26,6 +26,7 @@ import {
   formatCanonicalValue,
   formatUtcResetShort,
   getQuotaMetricMeta,
+  safeBigInt,
   type AccountQuotasResponseDto,
   type ParentQuotaHealth,
   type QuotaWindow,
@@ -209,18 +210,26 @@ export function AccountQuotasPage() {
                           </div>
                           <div className={styles.barLegend}>
                             <span>
-                              <span className={`${styles.barDot} ${styles.dotSettled}`} />
+                              <span
+                                className={`${styles.barDot} ${
+                                  safeBigInt(item.settled) > 0n ? styles.dotSettled : styles.dotMuted
+                                }`}
+                              />
                               {t('admin.quotas.legendSettled', undefined, 'Settled')}{' '}
                               <span className={styles.barLegendPrimary}>
                                 {formatCanonicalValue(item.metric, item.settled)}
                               </span>
                             </span>
                             <span>
-                              <span className={`${styles.barDot} ${styles.dotHeld}`} />
+                              <span
+                                className={`${styles.barDot} ${
+                                  safeBigInt(item.held) > 0n ? styles.dotHeld : styles.dotMuted
+                                }`}
+                              />
                               {t('admin.quotas.legendReserved', undefined, 'Reserved')}{' '}
                               {formatCanonicalValue(item.metric, item.held)}
                             </span>
-                            <span>
+                            <span className={styles.barLegendItemEnd}>
                               <span className={`${styles.barDot} ${styles.dotAvailable}`} />
                               {t('admin.quotas.legendAvailable', undefined, 'Available')}{' '}
                               {formatCanonicalValue(item.metric, item.available)}
@@ -230,7 +239,12 @@ export function AccountQuotasPage() {
 
                         <div className={styles.rowMetaRight}>
                           <span className={styles.rowPct}>{item.percentUsed}%</span>
-                          <span className={styles.rowReset}>{formatUtcResetShort(item.resetsAt)}</span>
+                          <span className={styles.rowReset}>
+                            {formatUtcResetShort(
+                              item.resetsAt,
+                              t('admin.quotas.noResetShort', undefined, 'no reset'),
+                            )}
+                          </span>
                         </div>
                       </div>
                     );

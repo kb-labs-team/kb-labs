@@ -47,6 +47,7 @@ import {
   parseBytesToCanonical,
   parseDecimalUsdToNano,
   QUOTA_METRICS_META,
+  safeBigInt,
   updateProjectQuotaPolicy,
   type ProjectQuotasResponseDto,
   type QuotaBalanceViewDto,
@@ -159,6 +160,8 @@ export function ProjectQuotasTab({ projectId }: ProjectQuotasTabProps) {
 
   const scopeLabel = (scopeType: QuotaScopeType): string =>
     t(`admin.quotas.scopes.${scopeType}`, undefined, SCOPE_FALLBACKS[scopeType] ?? scopeType);
+
+  const resolveEntityLabel = (id: string): string => data?.entityLabels?.[id] ?? id;
 
   const handleBoostAction = async (requestId: string, decision: 'approve' | 'decline') => {
     setBusyKey(`${decision}:${requestId}`);
@@ -399,7 +402,7 @@ export function ProjectQuotasTab({ projectId }: ProjectQuotasTabProps) {
           </div>
           <span className={styles.rowSubline}>
             {scopeLabel(policy.scopeType)}
-            {policy.scopeType !== 'project' ? ` · ${policy.scopeId}` : ''} ·{' '}
+            {policy.scopeType !== 'project' ? ` · ${resolveEntityLabel(policy.scopeId)}` : ''} ·{' '}
             {t(`admin.quotas.windows.${policy.window}`, undefined, WINDOW_FALLBACKS[policy.window])}
           </span>
         </div>
@@ -416,18 +419,26 @@ export function ProjectQuotasTab({ projectId }: ProjectQuotasTabProps) {
           </div>
           <div className={styles.barLegend}>
             <span>
-              <span className={`${styles.barDot} ${styles.dotSettled}`} />
+              <span
+                className={`${styles.barDot} ${
+                  safeBigInt(balance?.settledNano ?? '0') > 0n ? styles.dotSettled : styles.dotMuted
+                }`}
+              />
               {t('admin.quotas.legendSettled', undefined, 'Settled')}{' '}
               <span className={styles.barLegendPrimary}>
                 {formatCanonicalValue(policy.metric, balance?.settledNano ?? '0')}
               </span>
             </span>
             <span>
-              <span className={`${styles.barDot} ${styles.dotHeld}`} />
+              <span
+                className={`${styles.barDot} ${
+                  safeBigInt(balance?.heldNano ?? '0') > 0n ? styles.dotHeld : styles.dotMuted
+                }`}
+              />
               {t('admin.quotas.legendReserved', undefined, 'Reserved')}{' '}
               {formatCanonicalValue(policy.metric, balance?.heldNano ?? '0')}
             </span>
-            <span>
+            <span className={styles.barLegendItemEnd}>
               <span className={`${styles.barDot} ${styles.dotAvailable}`} />
               {t('admin.quotas.legendAvailable', undefined, 'Available')}{' '}
               {formatCanonicalValue(policy.metric, balance?.availableNano ?? policy.limitCanonical)}
@@ -438,7 +449,12 @@ export function ProjectQuotasTab({ projectId }: ProjectQuotasTabProps) {
         <div className={styles.rowMetaRight}>
           <span className={styles.rowPct}>{pct}%</span>
           <span className={styles.rowReset}>
-            {balance ? formatUtcResetShort(balance.resetsAt) : ''}
+            {balance
+              ? formatUtcResetShort(
+                  balance.resetsAt,
+                  t('admin.quotas.noResetShort', undefined, 'no reset'),
+                )
+              : ''}
           </span>
         </div>
       </div>
@@ -502,14 +518,18 @@ export function ProjectQuotasTab({ projectId }: ProjectQuotasTabProps) {
           </div>
         ) : (
           <div className={styles.groupList}>
-            <UIEmptyState
-              title={t('projects.quotas.noCeilingTitle', undefined, 'No project-specific ceiling')}
-              description={t(
-                'projects.quotas.noCeilingDesc',
-                undefined,
-                'This project inherits organization defaults unless an explicit ceiling is set.',
-              )}
-            />
+            <div className={styles.compactEmptyRow}>
+              <p className={styles.compactEmptyTitle}>
+                {t('projects.quotas.noCeilingTitle', undefined, 'No project-specific ceiling')}
+              </p>
+              <p className={styles.compactEmptyDesc}>
+                {t(
+                  'projects.quotas.noCeilingDesc',
+                  undefined,
+                  'This project inherits organization defaults unless an explicit ceiling is set.',
+                )}
+              </p>
+            </div>
           </div>
         )}
       </section>
@@ -531,13 +551,14 @@ export function ProjectQuotasTab({ projectId }: ProjectQuotasTabProps) {
                     <UITag variant="warning">{scopeLabel(req.scopeType)}</UITag>
                   </div>
                   <span className={styles.rowSubline}>
-                    {req.requestedBy} · {req.reason}
+                    <span title={req.requestedBy}>{resolveEntityLabel(req.requestedBy)}</span> · {req.reason}
                   </span>
                 </div>
                 {canWrite && (
                   <div className={styles.boostActions}>
                     <UIButton
                       size="small"
+                      variant="primary"
                       icon={<UIIcon name="check" size="sm" />}
                       loading={busyKey === `approve:${req.requestId}`}
                       disabled={busyKey !== null}
@@ -547,8 +568,6 @@ export function ProjectQuotasTab({ projectId }: ProjectQuotasTabProps) {
                     </UIButton>
                     <UIButton
                       size="small"
-                      variant="text"
-                      danger
                       loading={busyKey === `decline:${req.requestId}`}
                       disabled={busyKey !== null}
                       onClick={() => void handleBoostAction(req.requestId, 'decline')}
@@ -581,14 +600,18 @@ export function ProjectQuotasTab({ projectId }: ProjectQuotasTabProps) {
           </div>
         ) : (
           <div className={styles.groupList}>
-            <UIEmptyState
-              title={t('projects.quotas.noSubLimitsTitle', undefined, 'No project sub-limits')}
-              description={t(
-                'projects.quotas.noSubLimitsDesc',
-                undefined,
-                'Add caps for individual members, automations, or platform apps inside this project.',
-              )}
-            />
+            <div className={styles.compactEmptyRow}>
+              <p className={styles.compactEmptyTitle}>
+                {t('projects.quotas.noSubLimitsTitle', undefined, 'No project sub-limits')}
+              </p>
+              <p className={styles.compactEmptyDesc}>
+                {t(
+                  'projects.quotas.noSubLimitsDesc',
+                  undefined,
+                  'Add caps for individual members, automations, or platform apps inside this project.',
+                )}
+              </p>
+            </div>
           </div>
         )}
       </section>
@@ -618,7 +641,7 @@ export function ProjectQuotasTab({ projectId }: ProjectQuotasTabProps) {
                   </UIButton>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div className={styles.drawerFooterActions}>
                 <UIButton disabled={saving} onClick={() => setEditor(null)}>
                   {t('common.cancel', undefined, 'Cancel')}
                 </UIButton>

@@ -191,6 +191,7 @@ export interface AdminQuotasResponseDto {
   };
   effectiveBottleneck: QuotaEffectiveBottleneckDto | null;
   canManageInstallation: boolean;
+  entityLabels?: Record<string, string>;
 }
 
 export interface QuotaPresetDiffEntryDto {
@@ -276,6 +277,7 @@ export interface ProjectQuotasResponseDto {
   pendingBoostRequests: QuotaBoostRequestDto[];
   boostRequests: QuotaBoostRequestDto[];
   volatileKvWarning: boolean;
+  entityLabels?: Record<string, string>;
 }
 
 export interface StorageBreakdownPrefixDto {
@@ -632,9 +634,9 @@ export function extractQuotaErrorMessage(err: unknown, fallback: string): string
   return fallback;
 }
 
-export function formatUtcResetShort(iso: string): string {
+export function formatUtcResetShort(iso: string, noResetLabel = 'no reset'): string {
   if (!iso || iso === 'never') {
-    return 'no reset';
+    return noResetLabel;
   }
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {

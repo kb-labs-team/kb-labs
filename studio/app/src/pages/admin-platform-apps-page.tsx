@@ -630,17 +630,20 @@ function PlatformAppsContent() {
                       )}
                       {' · '}
                       <UITooltip title={app.appId}>
-                        <code style={{ fontSize: 11.5 }}>{app.appId.slice(0, 12)}…</code>
+                        <code className={styles.appIdCode}>{app.appId.slice(0, 12)}…</code>
                       </UITooltip>
                     </span>
                     {app.quotaSummary && app.quotaSummary.caps.length > 0 && (
-                      <div className={styles.tokenSummary} style={{ fontVariantNumeric: 'tabular-nums' }}>
-                        {app.quotaSummary.caps.map((cap) => (
-                          <span key={cap.policyId}>
-                            {formatCanonicalValue(cap.metric, cap.settled)}
-                            {' / '}
-                            {formatCanonicalValue(cap.metric, cap.effectiveLimit)}
-                          </span>
+                      <div className={`${styles.tokenSummary} ${styles.tabularSummary}`}>
+                        {app.quotaSummary.caps.map((cap, idx) => (
+                          <React.Fragment key={cap.policyId}>
+                            {idx > 0 && <span className={styles.tokenDot} aria-hidden="true">·</span>}
+                            <span>
+                              {formatCanonicalValue(cap.metric, cap.settled)}
+                              {' / '}
+                              {formatCanonicalValue(cap.metric, cap.effectiveLimit)}
+                            </span>
+                          </React.Fragment>
                         ))}
                         <span className={styles.tokenDot} aria-hidden="true">·</span>
                         <UIStatusMark

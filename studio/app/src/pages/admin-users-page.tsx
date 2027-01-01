@@ -365,14 +365,14 @@ function UsersList() {
           </UITag>
         )}
         {(user.quotaOverride || user.quotaSummary?.hasOverride) && (
-          <Link to={`${PLATFORM_ADMIN_PATHS.QUOTAS}?scope=user&scopeId=${encodeURIComponent(user.userId)}`} style={{ textDecoration: 'none' }}>
+          <Link to={`${PLATFORM_ADMIN_PATHS.QUOTAS}?scope=user&scopeId=${encodeURIComponent(user.userId)}`} className={styles.quotaTagLink}>
             <UITag variant="default">
               {t('admin.users.quotaOverrideBadge', undefined, 'Quota override')}
             </UITag>
           </Link>
         )}
         {(user.quotaExhausted || user.quotaSummary?.health === 'exhausted') && (
-          <Link to={`${PLATFORM_ADMIN_PATHS.QUOTAS}?scope=user&scopeId=${encodeURIComponent(user.userId)}`} style={{ textDecoration: 'none' }}>
+          <Link to={`${PLATFORM_ADMIN_PATHS.QUOTAS}?scope=user&scopeId=${encodeURIComponent(user.userId)}`} className={styles.quotaTagLink}>
             <UITag variant="error">
               {t('admin.users.quotaExhaustedBadge', undefined, 'Exhausted')}
             </UITag>
@@ -387,25 +387,28 @@ function UsersList() {
       <UIPageHeader
         title={t('admin.users.peopleTitle', undefined, 'People')}
         description={t('admin.users.peopleDescription', undefined, 'Manage team members, roles, and pending invitations.')}
+        tabs={
+          access.canViewInvites ? (
+            <UITabs
+              activeKey={activeTab}
+              onChange={(key) => {
+                if (key === 'invites') {
+                  void queryClient.invalidateQueries({ queryKey: authQueryKeys.invites() });
+                  setSearchParams({ tab: 'invites' });
+                } else {
+                  void queryClient.invalidateQueries({ queryKey: authQueryKeys.users() });
+                  setSearchParams({});
+                }
+              }}
+              items={[
+                { key: 'members', label: t('admin.users.tabMembers', undefined, 'Members'), children: null },
+                { key: 'invites', label: t('admin.users.tabInvites', undefined, 'Invites'), children: null },
+              ]}
+            />
+          ) : undefined
+        }
       />
-      {access.canViewInvites && (
-        <UITabs
-          activeKey={activeTab}
-          onChange={(key) => {
-            if (key === 'invites') {
-              void queryClient.invalidateQueries({ queryKey: authQueryKeys.invites() });
-              setSearchParams({ tab: 'invites' });
-            } else {
-              void queryClient.invalidateQueries({ queryKey: authQueryKeys.users() });
-              setSearchParams({});
-            }
-          }}
-          items={[
-            { key: 'members', label: t('admin.users.tabMembers', undefined, 'Members'), children: null },
-            { key: 'invites', label: t('admin.users.tabInvites', undefined, 'Invites'), children: null },
-          ]}
-        />
-      )}
+      <div className={styles.tabPanel}>
       {activeTab === 'invites' && access.canViewInvites ? (
         <AdminInvitesPage embedded />
       ) : (
@@ -697,6 +700,7 @@ function UsersList() {
         onCancel={() => setDisableTarget(null)}
         onConfirm={confirmDisable}
       />
+      </div>
     </UIPage>
   );
 }

@@ -99,6 +99,7 @@ import { registerRbacAdminRoutes } from './rbac-admin-routes.js';
 import { authContextToPrincipal, sendGatewayAuthError } from './session-assurance.js';
 import {
   computeAppQuotaSummaries,
+  computeUserQuotaSummaries,
   parseQuotaEntryInput,
   writeQuotaAuditEvent,
   type ParsedQuotaEntry,
@@ -2699,6 +2700,17 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     const groupByUser = new Map(
       tenantMemberships.map((membership) => [membership.userId, membership.groupId]),
     );
+    const effectiveUserInstallationId =
+      installationId ?? process.env.KB_INSTALLATION_ID ?? 'default';
+    const userQuotaSummaries =
+      docs && all.length > 0
+        ? await computeUserQuotaSummaries(
+            docs,
+            effectiveUserInstallationId,
+            ctx.tenantId,
+            all.map((u) => u.userId),
+          ).catch(() => new Map())
+        : new Map();
 
     const enriched = await Promise.all(
       all.map(async (u) => {
@@ -2715,6 +2727,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
           (item) => item.conflictStatus && item.conflictStatus !== 'none',
         )?.conflictStatus;
         const orgBindings = bindings?.filter((b) => b.scopeType === 'organization');
+        const quotaSummary = userQuotaSummaries.get(u.userId);
         return {
           userId: u.userId,
           email: u.email,
@@ -2728,6 +2741,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
               : 'member',
           ...(u.isOwner !== undefined ? { isOwner: u.isOwner } : {}),
           ...(conflictStatus ? { conflictStatus } : {}),
+          ...(quotaSummary ? { quotaSummary } : {}),
           ...(orgBindings
             ? {
                 roles: orgBindings.map((b) => b.roleId),

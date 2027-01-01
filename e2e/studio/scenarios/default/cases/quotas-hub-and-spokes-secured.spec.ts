@@ -346,7 +346,7 @@ test('grant +25% temporary boost for current period from quota drawer @S-486.6',
     await page.goto(`${studio}/admin/platform/quotas`);
     await settle(page);
 
-    const policyRow = page.getByRole('button').filter({ hasText: /ai\.cost_nano_usd|llm\.tokens|storage\.stored_bytes|vectorStore\./i }).first();
+    const policyRow = page.locator('[data-quota-metric]').first();
     if ((await policyRow.count()) === 0) {
       await page.getByRole('button', { name: /Balanced Team/i }).click();
       const previewDialog = page.getByRole('dialog');
