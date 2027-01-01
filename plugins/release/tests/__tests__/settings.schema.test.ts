@@ -100,6 +100,10 @@ describe('settings.schema contracts (S-466.1)', () => {
           additionalProperties: {
             type: 'object',
             additionalProperties: false,
+            properties: {
+              platformRequires: { type: 'array' },
+              platformMembers: { type: 'array' },
+            },
           },
         },
       },

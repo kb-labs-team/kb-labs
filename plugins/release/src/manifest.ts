@@ -1824,6 +1824,8 @@ export const manifest = {
                 additionalProperties: false,
               },
               versioningStrategy: { type: 'string', enum: ['lockstep', 'independent', 'adaptive'] },
+              platformRequires: { type: 'array', items: { type: 'string', minLength: 1 } },
+              platformMembers: { type: 'array', items: { type: 'string', minLength: 1 } },
               checks: { type: 'array', items: { type: 'object', additionalProperties: true } },
               tagPattern: { type: 'string', minLength: 1 },
               build: {
