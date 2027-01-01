@@ -5,6 +5,8 @@ import type { ModelCapabilities, ModelSettings } from '../../contracts/index.js'
 import type { BackendDescriptorDto } from '../hooks/useAgentHarness';
 import { supportedEfforts } from '../model-efforts';
 import { ControlChoices, ControlMenu, ControlTrigger } from './WorkspaceControls';
+import { LimitsSummary } from './LimitsSummary';
+import { getTightestRemainingPercent, type AgentLimitsResponse } from '../hooks/useAgentLimits';
 import styles from './ModelControls.module.css';
 export type { ModelSettings } from '../../contracts/index.js';
 export type ModelTier = ModelSettings['tier'];
@@ -31,6 +33,10 @@ export function ModelControls({
   onExternalModel,
   externalEffort,
   onExternalEffort,
+  limits,
+  limitsRefreshing,
+  limitsError,
+  onRefreshLimits,
 }: {
   sessionId: string | null;
   value: ModelSettings;
@@ -45,6 +51,10 @@ export function ModelControls({
   onExternalModel?: (model: string) => void;
   externalEffort?: string;
   onExternalEffort?: (effort: string) => void;
+  limits?: AgentLimitsResponse | null;
+  limitsRefreshing?: boolean;
+  limitsError?: string | null;
+  onRefreshLimits?: () => void;
 }) {
   const { t } = usePluginI18n('@kb-labs/agents');
   const [localOpen, setLocalOpen] = useState(false);
@@ -97,6 +107,10 @@ export function ModelControls({
     : undefined;
   const activeEffort = externalEffort ?? preferredRunnerEffort ?? activeModelObj?.defaultEffort;
   const activeWindowLabel = formatWindowTokens(activeModelObj?.contextWindow);
+
+  const tightestPct = getTightestRemainingPercent(limits);
+  const showQuotaBadge = tightestPct !== null && tightestPct <= 20;
+  const quotaBadgeTone = tightestPct !== null && tightestPct <= 0 ? 'exhausted' : 'low';
 
   const triggerText = isExternal
     ? [
@@ -212,10 +226,28 @@ export function ModelControls({
           </div>
         )}
         {children}
+        {(limits || onRefreshLimits) && (
+          <LimitsSummary
+            limits={limits}
+            title={runner ? t('limits.titleForRunner', { runner: runner.label }, `Limits · ${runner.label}`) : undefined}
+            variant="compact"
+            isRefreshing={limitsRefreshing}
+            refreshError={limitsError}
+            onRefresh={onRefreshLimits}
+            showWhenUnsupported={isExternal}
+          />
+        )}
       </ControlMenu>
     }>
       <ControlTrigger label={t('model.settingsAria', undefined, 'Model settings')} icon="ThunderboltOutlined" disabled={disabled}>
-        {triggerText}
+        <span className={styles.triggerInner}>
+          <span>{triggerText}</span>
+          {showQuotaBadge && (
+            <span className={styles.quotaBadge} data-tone={quotaBadgeTone}>
+              {`${Math.round(tightestPct!)}%`}
+            </span>
+          )}
+        </span>
       </ControlTrigger>
     </UIPopover>
   </>;

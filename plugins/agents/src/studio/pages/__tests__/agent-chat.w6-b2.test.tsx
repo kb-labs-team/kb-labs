@@ -597,7 +597,7 @@ it('retries the runner list after a failure and allows Codex with Ask', async ()
   ] });
   view.rerender(page());
   expect(screen.queryByRole('button', { name: 'Retry loading runners' })).toBeNull();
-  await user.click(screen.getByText('Codex CLI'));
+  await user.click(screen.getByText('Codex'));
   await waitFor(() => expect(screen.getByText('Codex uses the selected KB Labs tool permissions.')).toBeVisible());
   expect(button('Tool access')).toHaveTextContent('Ask');
 });
@@ -645,7 +645,7 @@ it('renders flat model options with context windows for Codex CLI without a nest
   render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
   const user = userEvent.setup({ delay: null });
   await user.click(button('Model settings'));
-  await user.click(screen.getByText('Codex CLI'));
+  await user.click(screen.getByText('Codex'));
   expect(screen.queryByRole('combobox')).toBeNull();
   const solOption = await screen.findByRole('option', { name: /GPT-6\.2-Sol.*500K/ });
   expect(screen.getByRole('radio', { name: 'persistent' })).toBeVisible();
@@ -848,4 +848,39 @@ it('supports Tab completion in the floating command palette and opens an agent t
   await user.click(screen.getByRole('button', { name: 'Bundle Verifier' }));
   expect(await screen.findByRole('tab', { name: 'Bundle Verifier' })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByRole('alert')).toHaveTextContent('Hex fallback found');
+});
+
+// case: S-492.13
+it('never silently escalates Ask to Full access when selecting AGY and preserves unsent draft', async () => {
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        controlledReadOnly: true, supportsTierRouting: true, supportsAutoEscalation: true,
+        supportsResponseMode: true, supportsCompaction: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'agy', label: 'Antigravity (AGY)', kind: 'cli', implemented: true, available: true, enabled: true,
+        controlledReadOnly: false, supportsTierRouting: false, supportsAutoEscalation: false,
+        supportsResponseMode: false, supportsCompaction: false, supportsModelSelection: true,
+        supportsEffortSelection: false, supportsExecuteWithPolicy: ['full'],
+        models: [{ id: 'gemini-4-neon-medium', label: 'Gemini Neon (Medium)' }],
+      },
+    ],
+  });
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+
+  await user.type(composer(), 'Draft stays safe');
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('AGY'));
+
+  // P0 invariant: Tool access MUST stay on Ask, never silently escalate to Full.
+  expect(button('Tool access')).toHaveTextContent('Ask');
+  expect(button('Send')).toBeDisabled();
+  expect(composer()).toHaveValue('Draft stays safe');
+  expect(screen.getByText(/was kept unchanged/)).toBeVisible();
+  expect(button('Switch to Full access')).toBeVisible();
+  expect(button('Use KB Labs Native')).toBeVisible();
 });

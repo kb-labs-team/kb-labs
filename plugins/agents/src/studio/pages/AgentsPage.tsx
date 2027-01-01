@@ -26,6 +26,7 @@ import {
   type TurnReducerState,
 } from '../turn-reducer';
 import { useAgentHarness } from '../hooks/useAgentHarness';
+import { formatResetRelative, useAgentLimits } from '../hooks/useAgentLimits';
 import { useWorkspaceContext } from '../hooks/useWorkspaceContext';
 import { useAgentPopoverMutex } from '../hooks/useAgentPopoverMutex';
 import { useAgentHotkeys } from '../hooks/useAgentHotkeys';
@@ -458,6 +459,12 @@ function AgentsPage() {
   const allowedToolPolicies = activeRunnerCaps?.supportsExecuteWithPolicy as readonly ToolAccess[] | undefined;
   const activeExternalModelObj = activeRunnerCaps?.models?.find(m => m.id === (externalModel ?? activeRunnerCaps.defaultModel));
   const fallbackWindowTokens = backendId !== 'native' ? activeExternalModelObj?.contextWindow : undefined;
+  const effectiveExternalModel = backendId !== 'native' ? (externalModel ?? activeRunnerCaps?.defaultModel) : undefined;
+  const agentLimits = useAgentLimits({
+    backendId,
+    modelId: effectiveExternalModel,
+    enabled: Boolean(backendId),
+  });
   useEffect(() => {
     if (!currentSessionId) {
       setBackendId(harness.effectiveDefaultBackend);
@@ -471,17 +478,26 @@ function AgentsPage() {
       }
     }
   }, [currentSessionId, harness.effectiveDefaultBackend, harness.persistedDefaultModel, harness.persistedDefaultEffort, harness.getRunnerCapabilities]);
-  // Ensure toolAccess stays within the selected runner's permitted execute policies.
-  useEffect(() => {
-    if (allowedToolPolicies?.length && !allowedToolPolicies.includes(toolAccess)) {
-      setToolAccess(allowedToolPolicies[0]!);
-    }
-  }, [allowedToolPolicies, toolAccess]);
   const [modelSettings, setModelSettings] = useState<ModelSettings>({ tier: 'auto', effort: 'default' });
   const tier = modelSettings.tier;
   const [enableEscalation, setEnableEscalation] = useState(true);
   const [agentMode, setAgentMode] = useState<'execute' | 'plan'>('execute');
   const [inputFocused, setInputFocused] = useState(false);
+  // P0 security invariant (S-492.4): NEVER silently escalate toolAccess when switching runners.
+  const runnerPolicyIncompatible = Boolean(
+    backendId !== 'native'
+    && agentMode !== 'plan'
+    && accessProfile !== 'read-only'
+    && allowedToolPolicies?.length
+    && !allowedToolPolicies.includes(toolAccess),
+  );
+  const runnerReadOnlyIncompatible = Boolean(
+    backendId !== 'native'
+    && (agentMode === 'plan' || accessProfile === 'read-only')
+    && activeRunnerCaps?.controlledReadOnly === false,
+  );
+  const quotaExhausted = agentLimits.data?.effective.state === 'exhausted';
+  const quotaResetLabel = formatResetRelative(agentLimits.data?.effective.retryAt, 'en');
 
   const agentId = 'orchestrator';
   const wsUrl = currentSessionId ? buildAgentWsUrl(currentSessionId) : null;
@@ -1092,7 +1108,12 @@ function AgentsPage() {
     && backendId === 'native'
     && !harness.detectedCliHarness,
   );
-  const canSend = (!!task.trim() || attachments.length > 0) && !startRunMutation.isLoading && !llmUnconfigured;
+  const canSend = (!!task.trim() || attachments.length > 0)
+    && !startRunMutation.isLoading
+    && !llmUnconfigured
+    && !runnerPolicyIncompatible
+    && !runnerReadOnlyIncompatible
+    && !quotaExhausted;
 
   const handleRetryTurn = useCallback((failedTurn: Turn) => {
     const failedIndex = turns.findIndex(item => item.id === failedTurn.id);
@@ -1292,6 +1313,52 @@ function AgentsPage() {
               <UIButton size="small" variant="text" onClick={() => openSettings('skills')} style={{ color: token.colorTextSecondary }}>
                 {t('page.openSetup', undefined, 'Open settings')} →
               </UIButton>
+            </div>
+          )}
+          {(runnerPolicyIncompatible || runnerReadOnlyIncompatible) && (
+            <div role="alert" className={styles.preflightBanner}>
+              <UIIcon name="alert-circle" size="xs" color="warning" />
+              <UITypographyText type="secondary" className={styles.bannerText}>
+                {runnerReadOnlyIncompatible
+                  ? t('page.runnerReadOnlyBlocked', { runner: activeRunnerCaps?.label ?? backendId }, `${activeRunnerCaps?.label ?? backendId} does not guarantee read-only or Plan mode execution. Your draft is preserved.`)
+                  : t('page.runnerPolicyBlocked', {
+                    runner: activeRunnerCaps?.label ?? backendId,
+                    required: t('workspace.full', undefined, 'Full'),
+                    current: toolAccess === 'ask'
+                      ? t('workspace.ask', undefined, 'Ask')
+                      : toolAccess === 'auto'
+                        ? t('workspace.auto', undefined, 'Auto')
+                        : t('workspace.full', undefined, 'Full'),
+                  }, `${activeRunnerCaps?.label ?? backendId} requires Full access to execute tools. Your current setting (${toolAccess}) was kept unchanged.`)}
+              </UITypographyText>
+              {runnerPolicyIncompatible && allowedToolPolicies?.includes('full') && (
+                <UIButton size="small" onClick={() => setToolAccess('full')}>
+                  {t('page.switchToFullAccess', undefined, 'Switch to Full access')}
+                </UIButton>
+              )}
+              {!currentSessionId && (
+                <UIButton size="small" variant="text" onClick={() => { setBackendId('native'); setExternalModel(undefined); setExternalEffort(undefined); }}>
+                  {t('page.switchToNative', undefined, 'Use KB Labs Native')}
+                </UIButton>
+              )}
+            </div>
+          )}
+          {!runnerPolicyIncompatible && !runnerReadOnlyIncompatible && quotaExhausted && (
+            <div role="alert" className={styles.preflightBanner}>
+              <UIIcon name="x-circle" size="xs" color="error" />
+              <UITypographyText type="secondary" className={styles.bannerText}>
+                {t('page.quotaExhaustedBanner', {
+                  runner: activeRunnerCaps?.label ?? backendId,
+                  reset: quotaResetLabel
+                    ? t('page.quotaResetAt', { reset: quotaResetLabel }, `Resets ${quotaResetLabel}.`)
+                    : t('page.quotaResetUnknown', undefined, 'Reset time unavailable.'),
+                }, `Quota exhausted for ${activeRunnerCaps?.label ?? backendId}.`)}
+              </UITypographyText>
+              {!currentSessionId && backendId !== 'native' && (
+                <UIButton size="small" variant="text" onClick={() => { setBackendId('native'); setExternalModel(undefined); setExternalEffort(undefined); }}>
+                  {t('page.switchToNative', undefined, 'Use KB Labs Native')}
+                </UIButton>
+              )}
             </div>
           )}
           <UIDropzone label={t('page.dropzoneLabel', undefined, 'Drop files to attach')} disabled={runStatus === 'stopping'}
@@ -1521,6 +1588,10 @@ function AgentsPage() {
                     setExternalEffort(e);
                     if (!currentSessionId) { void harness.chooseBackendPreferences({ defaultEffort: e }); }
                   }}
+                  limits={agentLimits.data}
+                  limitsRefreshing={agentLimits.isRefreshing}
+                  limitsError={agentLimits.refreshError}
+                  onRefreshLimits={backendId === 'agy' ? () => void agentLimits.refresh('agy', effectiveExternalModel) : undefined}
                   header={availableRunners.length > 1 ? (
                     <div className={styles.runnerSectionTop} style={{ borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
                       {currentSessionId ? (
@@ -1566,7 +1637,15 @@ function AgentsPage() {
                             className={styles.composerSegmented}
                             options={availableRunners.map((runner) => ({
                               value: runner.id,
-                              label: runner.id === 'native' ? 'Native' : runner.label,
+                              label: runner.id === 'native'
+                                ? 'Native'
+                                : runner.id === 'codex'
+                                  ? 'Codex'
+                                  : runner.id === 'agy'
+                                    ? 'AGY'
+                                    : runner.id === 'claude'
+                                      ? 'Claude'
+                                      : runner.label,
                             }))}
                           />
                           {backendId !== 'native' && (
@@ -1772,6 +1851,9 @@ function AgentsPage() {
           supportsCompaction={runnerSupportsCompaction}
           runnerLabel={activeRunnerCaps?.label}
           fallbackWindowTokens={fallbackWindowTokens}
+          limits={agentLimits.data}
+          limitsRefreshing={agentLimits.isRefreshing}
+          onRefreshLimits={backendId === 'agy' ? () => void agentLimits.refresh('agy', effectiveExternalModel) : undefined}
           selectedRunId={selectedInspectorRunId}
           onSelectRunId={setSelectedInspectorRunId}
           planDisabled={isRunning}

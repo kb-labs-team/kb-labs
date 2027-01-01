@@ -1,20 +1,19 @@
 /**
- * Explicit local-only CLI backend verification (`S-492.3`, `S-492.6`, `S-492.9`).
+ * Explicit local-only CLI backend verification (`S-492.3`, `S-492.6`, `S-492.9`, `S-492.13`).
  *
  * Security invariants:
  * - Never executes in `securedMode` (`403 KB_AUTH_FORBIDDEN`).
  * - Never reads or stores third-party OAuth tokens.
- * - Uses positive env allowlist (`buildCliAllowedEnv`) and kills the process
- *   group cleanly on the bounded `10s` timeout.
- * - Deduplicates concurrent in-flight verification requests per backend ID so
- *   rapid double-clicks share one probe instead of spawning duplicate processes.
+ * - Uses shared `runBoundedCliProbe()` with a single total deadline budget (`<= 10s`).
+ * - Deduplicates concurrent in-flight verification requests per backend ID + executable.
  */
 
-import { spawn } from 'node:child_process';
 import { findExecutableOnPath } from './base-cli-runner.js';
-import { buildCliAllowedEnv } from './env-allowlist.js';
+import { parseAgyModelsOutput, storeCachedAgyModels } from './agy-cli-runner.js';
+import { computeRunnerPolicyRevision, resolveRunnerAccess } from './policy.js';
+import { runBoundedCliProbe, sanitizeProbeMessage } from './probe.js';
 import { getBackendCapabilities } from './registry.js';
-import type { AgentBackendId, AgentsBackendsConfig } from './types.js';
+import { getCliBackendEntry, type AgentBackendId, type AgentsBackendsConfig, type BackendModelOption } from './types.js';
 
 export const BACKEND_VERIFY_TIMEOUT_MS = 10_000;
 
@@ -29,10 +28,13 @@ export interface BackendVerifyResult {
   readonly code?: string;
   readonly hint?: string;
   readonly message?: string;
+  /** Returned directly on explicit verify so Studio does not rely on hitting the same worker cache. */
+  readonly models?: readonly BackendModelOption[];
 }
 
 const LOGIN_COMMANDS: Partial<Record<AgentBackendId, string>> = {
   codex: 'codex login',
+  agy: 'agy login',
   claude: 'claude login',
 };
 
@@ -42,91 +44,12 @@ function loginHintPattern(text: string): boolean {
   return /not logged in|login required|unauthenticated|sign in|authenticate|missing auth|please run.*login|401|unauthorized|needs.?login/i.test(text);
 }
 
-function sanitizeMessage(text: string): string {
-  return text
-    .replace(/eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[REDACTED]')
-    .replace(/(sk-[A-Za-z0-9_-]{8,}|kbl_(?:pat|app)_[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9_]{16,}|xox[bpas]-[A-Za-z0-9-]{10,}|Bearer\s+\S+)/gi, '[REDACTED]')
-    .replace(/\b(api[_-]?key|token|secret|password)\s*([:=])\s*['"]?[^\s'"]+['"]?/gi, '$1$2[REDACTED]')
-    .trim()
-    .slice(0, 240);
-}
-
-function killGroup(pid: number | undefined, signal: NodeJS.Signals): void {
-  if (!pid) { return; }
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    try { process.kill(pid, signal); } catch { /* already exited */ }
-  }
-}
-
-function runProbe(
-  executable: string,
-  args: readonly string[],
-  timeoutMs: number,
-): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean; spawnError?: string }> {
-  return new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-    let timedOut = false;
-
-    let child;
-    try {
-      child = spawn(executable, args, {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: buildCliAllowedEnv(),
-        detached: process.platform !== 'win32',
-      });
-    } catch (error) {
-      resolve({
-        exitCode: null,
-        stdout: '',
-        stderr: '',
-        timedOut: false,
-        spawnError: error instanceof Error ? error.message : String(error),
-      });
-      return;
-    }
-
-    let forceTimer: ReturnType<typeof setTimeout> | undefined;
-    let hardDeadlineTimer: ReturnType<typeof setTimeout> | undefined;
-
-    const finish = (exitCode: number | null, spawnError?: string) => {
-      if (settled) { return; }
-      settled = true;
-      clearTimeout(timer);
-      if (forceTimer) { clearTimeout(forceTimer); forceTimer = undefined; }
-      if (hardDeadlineTimer) { clearTimeout(hardDeadlineTimer); hardDeadlineTimer = undefined; }
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-      resolve({ exitCode, stdout, stderr, timedOut, ...(spawnError ? { spawnError } : {}) });
-    };
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killGroup(child.pid, 'SIGTERM');
-      forceTimer = setTimeout(() => killGroup(child.pid, 'SIGKILL'), 1000);
-      forceTimer.unref();
-      hardDeadlineTimer = setTimeout(() => finish(null), 1100);
-      hardDeadlineTimer.unref();
-    }, timeoutMs);
-    timer.unref();
-
-    child.stdout?.on('data', (chunk: Buffer) => {
-      if (stdout.length < 8192) { stdout += chunk.toString('utf8'); }
-    });
-    child.stderr?.on('data', (chunk: Buffer) => {
-      if (stderr.length < 8192) { stderr += chunk.toString('utf8'); }
-    });
-    child.on('error', (error) => finish(null, error.message));
-    child.on('close', (code) => finish(code));
-  });
-}
-
 function probeArgsForBackend(backendId: AgentBackendId): string[] {
   if (backendId === 'codex') {
     return ['login', 'status'];
+  }
+  if (backendId === 'agy') {
+    return ['models'];
   }
   if (backendId === 'claude') {
     return ['--version'];
@@ -138,6 +61,7 @@ export async function verifyCliBackend(options: {
   backendId: AgentBackendId;
   config?: AgentsBackendsConfig;
   timeoutMs?: number;
+  securedMode?: boolean;
 }): Promise<BackendVerifyResult> {
   const { backendId, config } = options;
   const checkedAt = new Date().toISOString();
@@ -152,28 +76,23 @@ export async function verifyCliBackend(options: {
     };
   }
 
-  if (!caps.implemented) {
+  const access = resolveRunnerAccess({
+    backendId,
+    operation: 'verify',
+    securedMode: options.securedMode ?? false,
+    config,
+  });
+  if (!access.allowed) {
     return {
       backendId,
       status: 'unavailable',
       checkedAt,
-      code: 'KB_BACKEND_UNAVAILABLE',
-      hint: `${caps.label} is not yet implemented.`,
+      code: access.code ?? 'KB_BACKEND_UNAVAILABLE',
+      hint: access.reason ?? `${caps.label} is unavailable.`,
     };
   }
 
-  const entry = config?.[backendId as keyof AgentsBackendsConfig];
-  const cfg = typeof entry === 'object' ? entry : undefined;
-  if (cfg?.enabled === false) {
-    return {
-      backendId,
-      status: 'unavailable',
-      checkedAt,
-      code: 'KB_BACKEND_DISABLED',
-      hint: `${caps.label} is disabled in project configuration.`,
-    };
-  }
-
+  const cfg = getCliBackendEntry(config, backendId);
   const binaryName = cfg?.binaryPath ?? backendId;
   const executable = findExecutableOnPath(binaryName);
   if (!executable) {
@@ -188,16 +107,17 @@ export async function verifyCliBackend(options: {
   }
 
   const timeoutMs = Math.min(Math.max(options.timeoutMs ?? BACKEND_VERIFY_TIMEOUT_MS, 250), BACKEND_VERIFY_TIMEOUT_MS);
-  const dedupeKey = `${backendId}:${executable}`;
+  const policyRevision = computeRunnerPolicyRevision(config, backendId);
+  const dedupeKey = `${backendId}:${executable}:${policyRevision}`;
   const existing = inflightVerifications.get(dedupeKey);
   if (existing) {
     return existing;
   }
 
   const promise = (async (): Promise<BackendVerifyResult> => {
-    const probe = await runProbe(executable, probeArgsForBackend(backendId), timeoutMs);
+    const probe = await runBoundedCliProbe(executable, probeArgsForBackend(backendId), timeoutMs);
     const now = new Date().toISOString();
-    const combined = sanitizeMessage([probe.stdout, probe.stderr].filter(Boolean).join('\n'));
+    const combined = sanitizeProbeMessage([probe.stdout, probe.stderr].filter(Boolean).join('\n'));
     const loginCommand = LOGIN_COMMANDS[backendId];
 
     if (probe.timedOut) {
@@ -217,13 +137,12 @@ export async function verifyCliBackend(options: {
         status: 'error',
         checkedAt: now,
         code: 'KB_BACKEND_VERIFY_FAILED',
-        message: sanitizeMessage(probe.spawnError),
+        message: sanitizeProbeMessage(probe.spawnError),
         hint: 'Ensure the executable has run permissions and retry.',
       };
     }
 
     if (probe.exitCode === 0) {
-      // Allow deterministic mock binaries or `codex login status` to report `needs_login` cleanly.
       if (loginHintPattern(combined)) {
         return {
           backendId,
@@ -235,6 +154,29 @@ export async function verifyCliBackend(options: {
           hint: loginCommand ? `Run \`${loginCommand}\` in your terminal, then check again.` : 'Authenticate the CLI and check again.',
         };
       }
+
+      if (backendId === 'agy') {
+        const models = parseAgyModelsOutput(probe.stdout);
+        if (models.length === 0) {
+          return {
+            backendId,
+            status: 'error',
+            checkedAt: now,
+            code: 'KB_BACKEND_VERIFY_FAILED',
+            message: 'Antigravity CLI did not return a valid model catalog.',
+            hint: 'Run `agy login` or check `agy models` in your terminal, then click Check again.',
+          };
+        }
+        storeCachedAgyModels(executable, policyRevision, models);
+        return {
+          backendId,
+          status: 'ready',
+          checkedAt: now,
+          message: `${caps.label} is ready (${models.length} models).`,
+          models,
+        };
+      }
+
       const versionMatch = /\b\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?\b/.exec(combined);
       return {
         backendId,

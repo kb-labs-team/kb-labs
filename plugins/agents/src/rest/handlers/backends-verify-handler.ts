@@ -35,6 +35,7 @@ export const backendsVerifyHandler = defineHandler({
       return await verifyCliBackend({
         backendId,
         config: config?.backends,
+        securedMode,
       });
     } catch (err) {
       rethrowForRest(err);

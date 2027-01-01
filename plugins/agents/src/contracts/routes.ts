@@ -53,6 +53,8 @@ export const AGENTS_ROUTES = {
   MODEL_CAPABILITIES: '/models/capabilities',
   BACKENDS: '/backends',
   BACKEND_VERIFY: '/backends/:backendId/verify',
+  LIMITS: '/limits',
+  BACKEND_LIMITS_REFRESH: '/backends/:backendId/limits/refresh',
   WORKSPACE_CONTEXT: '/workspace-context',
   SESSION_SETTINGS: '/sessions/:sessionId/settings',
   SESSION_CONTEXT: '/sessions/:sessionId/context',

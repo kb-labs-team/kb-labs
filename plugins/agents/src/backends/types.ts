@@ -12,9 +12,33 @@ import type { AgentEvent, ToolPack } from '../contracts/index.js';
 
 export const AGENT_BACKEND_IDS = ['native', 'codex', 'agy', 'claude', 'gemini'] as const;
 export type AgentBackendId = (typeof AGENT_BACKEND_IDS)[number];
+export type ExternalRunnerId = Exclude<AgentBackendId, 'native'>;
 
 export function isAgentBackendId(value: unknown): value is AgentBackendId {
   return typeof value === 'string' && (AGENT_BACKEND_IDS as readonly string[]).includes(value);
+}
+
+export function isExternalRunnerId(value: unknown): value is ExternalRunnerId {
+  return isAgentBackendId(value) && value !== 'native';
+}
+
+export interface ExternalRunnerPolicy {
+  readonly mode: 'disabled' | 'allowlist';
+  readonly allowedRunners: readonly ExternalRunnerId[];
+}
+
+export type RunnerExecutionBoundary =
+  | { readonly kind: 'local-host' }
+  | { readonly kind: 'disabled' }
+  | { readonly kind: 'isolated'; readonly executionScopeId: string; readonly revision: number };
+
+export type RunnerOperation = 'discover' | 'verify' | 'models' | 'limits' | 'execute';
+
+export interface RunnerAccessDecision {
+  readonly allowed: boolean;
+  readonly reason?: string;
+  readonly code?: string;
+  readonly policyRevision: number;
 }
 
 export interface BackendModelOption {
@@ -44,6 +68,8 @@ export interface AgentBackendCapabilities {
   readonly supportsCompaction: boolean;
   readonly supportsModelSelection: boolean;
   readonly supportsEffortSelection: boolean;
+  /** How vendor reports token usage on resumed turns. Defaults to `'cumulative'`. */
+  readonly usageSemantics?: 'turn' | 'cumulative';
   /** Tool policy modes in which non-read-only `execute` is permitted. */
   readonly supportsExecuteWithPolicy: readonly ToolPolicyMode[];
 }
@@ -72,10 +98,20 @@ export interface CliBackendConfigEntry {
 
 export interface AgentsBackendsConfig {
   default?: AgentBackendId;
+  policy?: ExternalRunnerPolicy;
   codex?: CliBackendConfigEntry;
   agy?: CliBackendConfigEntry;
   claude?: CliBackendConfigEntry;
   gemini?: CliBackendConfigEntry;
+}
+
+export function getCliBackendEntry(
+  config: AgentsBackendsConfig | undefined,
+  backendId: ExternalRunnerId,
+): CliBackendConfigEntry | undefined {
+  if (!config) { return undefined; }
+  const entry = config[backendId];
+  return entry && typeof entry === 'object' ? entry : undefined;
 }
 
 export interface CliRunnerConfig {

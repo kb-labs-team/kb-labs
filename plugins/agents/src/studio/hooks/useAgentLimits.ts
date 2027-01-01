@@ -1,0 +1,107 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useData, useMutateData } from '@kb-labs/sdk/studio';
+import type { AgentLimitsResponse, LimitScope, UsageLimitSnapshot } from '../../backends/limits.js';
+
+export type { AgentLimitsResponse, LimitScope, UsageLimitSnapshot };
+
+export function formatResetRelative(iso: string | undefined, locale = 'en'): string | null {
+  if (!iso) { return null; }
+  const targetMs = Date.parse(iso);
+  if (!Number.isFinite(targetMs)) { return null; }
+  const diffMs = targetMs - Date.now();
+  if (diffMs <= 0) { return null; }
+  const mins = Math.round(diffMs / 60_000);
+  if (mins < 60) {
+    return locale.startsWith('ru') ? `${Math.max(1, mins)}м` : `${Math.max(1, mins)}m`;
+  }
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) {
+    return locale.startsWith('ru') ? `${hours}ч` : `${hours}h`;
+  }
+  try {
+    return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(new Date(targetMs));
+  } catch {
+    return new Date(targetMs).toISOString().slice(5, 10);
+  }
+}
+
+export function getTightestRemainingPercent(limits: AgentLimitsResponse | null | undefined): number | null {
+  const bottlenecks = limits?.effective.bottlenecks ?? [];
+  const nums = bottlenecks
+    .map((b) => b.remainingPercent)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  if (nums.length === 0) { return null; }
+  return Math.min(...nums);
+}
+
+/**
+ * Passive read of cached limits (`GET /limits` spawns ZERO subprocesses) plus
+ * explicit user-triggered refresh (`POST /backends/:id/limits/refresh`).
+ */
+export function useAgentLimits(options: {
+  backendId?: string;
+  modelId?: string;
+  enabled?: boolean;
+}) {
+  const { backendId, modelId, enabled = true } = options;
+  const params = new URLSearchParams();
+  if (backendId) { params.set('backendId', backendId); }
+  if (modelId) { params.set('modelId', modelId); }
+  const qs = params.toString();
+  const url = qs ? `/v1/plugins/agents/limits?${qs}` : '/v1/plugins/agents/limits';
+
+  const query = useData<AgentLimitsResponse>(url, {
+    enabled,
+    staleTime: 30_000,
+    retry: 0,
+  });
+
+  const refreshMutation = useMutateData<{ backendId: string; modelId?: string }, AgentLimitsResponse>(
+    (input) => `/v1/plugins/agents/backends/${encodeURIComponent(input.backendId)}/limits/refresh`,
+    {
+      method: 'POST',
+      mapBody: (input) => (input.modelId ? { modelId: input.modelId } : {}),
+    },
+  );
+
+  const [refreshed, setRefreshed] = useState<AgentLimitsResponse | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  useEffect(() => {
+    setRefreshed(null);
+    setRefreshError(null);
+  }, [backendId, modelId]);
+
+  const refresh = useCallback(async (targetBackendId?: string, targetModelId?: string) => {
+    const id = targetBackendId ?? backendId;
+    if (!id) { return null; }
+    setIsRefreshing(true);
+    setRefreshError(null);
+    try {
+      const result = await refreshMutation.mutateAsync({
+        backendId: id,
+        modelId: targetModelId ?? modelId,
+      });
+      setRefreshed(result);
+      void query.refetch?.();
+      return result;
+    } catch (error) {
+      setRefreshError(error instanceof Error ? error.message : 'Request failed');
+      return null;
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [backendId, modelId, refreshMutation, query.refetch]);
+
+  const data = refreshed ?? query.data ?? null;
+
+  return {
+    data,
+    isLoading: query.isLoading,
+    isRefreshing,
+    refreshError,
+    refresh,
+    refetch: query.refetch,
+  };
+}

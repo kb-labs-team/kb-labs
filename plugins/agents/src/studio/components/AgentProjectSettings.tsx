@@ -8,8 +8,10 @@ import {
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import type { ProjectSkill, InstructionFile, EffectiveInstructions, WorkspaceContextResponse } from '../../contracts/index.js';
 import { useAgentHarness, type AgentHarnessState, type BackendDescriptorDto, type BackendVerifyDto } from '../hooks/useAgentHarness';
+import { useAgentLimits } from '../hooks/useAgentLimits';
 import { useWorkspaceContext } from '../hooks/useWorkspaceContext';
 import { CommandPermissions } from './CommandPermissions';
+import { LimitsSummary } from './LimitsSummary';
 import {
   SettingsPanel,
   inlineCodeStyle,
@@ -133,6 +135,28 @@ function formatEffortLabel(
   if (key === 'high') { return t('settings.effortHigh', undefined, 'High'); }
   if (key === 'xhigh' || key === 'max') { return t('settings.effortXhigh', undefined, 'Extra high'); }
   return effort.charAt(0).toUpperCase() + effort.slice(1);
+}
+
+function RunnerLimitsCard({ runner, modelId }: { runner: BackendDescriptorDto; modelId?: string }) {
+  const { t } = usePluginI18n('@kb-labs/agents');
+  const limits = useAgentLimits({
+    backendId: runner.id,
+    modelId,
+    enabled: runner.available && runner.enabled,
+  });
+  const canRefresh = runner.id === 'agy';
+  if (!limits.data && !canRefresh) { return null; }
+  return (
+    <LimitsSummary
+      limits={limits.data}
+      title={t('limits.titleForRunner', { runner: runner.label }, `Limits · ${runner.label}`)}
+      variant="card"
+      isRefreshing={limits.isRefreshing}
+      refreshError={limits.refreshError}
+      onRefresh={canRefresh ? () => void limits.refresh(runner.id, modelId) : undefined}
+      showWhenUnsupported={runner.kind === 'cli'}
+    />
+  );
 }
 
 function RunnersSettings({
@@ -269,6 +293,12 @@ function RunnersSettings({
                         <UITypographyText type="secondary" className={styles.verifyErrorText}>
                           {verify.message}
                         </UITypographyText>
+                      )}
+                      {runner.kind === 'cli' && runner.available && !harness.securedMode && (
+                        <RunnerLimitsCard
+                          runner={runner}
+                          modelId={isDefault ? selectedModelId : runner.defaultModel}
+                        />
                       )}
                     </div>
                     <div className={styles.runnerActions}>

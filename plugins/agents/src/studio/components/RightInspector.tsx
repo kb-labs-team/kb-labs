@@ -41,6 +41,8 @@ import type { ToolAccess } from './WorkspaceControls';
 import { ContextBreakdown, ContextTimeline, type ContextSnapshot, type ContextSource } from './ContextBreakdown';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import { formatDockDuration } from './ComposerDock';
+import { LimitsSummary } from './LimitsSummary';
+import type { AgentLimitsResponse } from '../hooks/useAgentLimits';
 import styles from './RightInspector.module.css';
 
 interface RightInspectorProps {
@@ -63,6 +65,9 @@ interface RightInspectorProps {
   supportsCompaction?: boolean;
   runnerLabel?: string;
   fallbackWindowTokens?: number;
+  limits?: AgentLimitsResponse | null;
+  limitsRefreshing?: boolean;
+  onRefreshLimits?: () => void;
   selectedRunId?: string | null;
   onSelectRunId?: (runId: string | null) => void;
   planDisabled?: boolean;
@@ -230,6 +235,9 @@ export function RightInspector({
   supportsCompaction = true,
   runnerLabel,
   fallbackWindowTokens,
+  limits,
+  limitsRefreshing,
+  onRefreshLimits,
   selectedRunId = null,
   onSelectRunId,
   planDisabled = false,
@@ -1338,6 +1346,15 @@ export function RightInspector({
                   )}
                   <ContextTimeline timeline={contextQuery.data.timeline} />
                 </>
+              )}
+              {limits && (limits.snapshots.some((s) => s.windows.length > 0)) && (
+                <LimitsSummary
+                  limits={limits}
+                  variant="compact"
+                  isRefreshing={limitsRefreshing}
+                  onRefresh={onRefreshLimits}
+                  showWhenUnsupported={false}
+                />
               )}
               {supportsCompaction ? (
                 <>

@@ -30,6 +30,7 @@ import type {
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const STOP_GRACE_MS = 1500;
 const MAX_LINE_BYTES = 1024 * 1024;
+const MAX_STDERR_BYTES = 64 * 1024;
 
 export function findExecutableOnPath(binaryName: string, pathEnv = process.env.PATH ?? ''): string | null {
   if (isAbsolute(binaryName)) {
@@ -145,6 +146,11 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
 
   protected abstract parseJsonLine(line: string): ParsedVendorEvent | null;
 
+  /** Override when a vendor expects structured stdin (e.g. NDJSON). */
+  protected formatStdinPrompt(prompt: string): string {
+    return prompt;
+  }
+
   requestStop(): void {
     this.stopped = true;
     this.terminateChild();
@@ -228,12 +234,14 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
 
     const stdoutRedactor = new StreamingSecretRedactor();
     const stderrRedactor = new StreamingSecretRedactor();
+    const textDeltaRedactor = new StreamingSecretRedactor();
     let lineRemainder = '';
     let completed = false;
     let finalSummary = '';
     let lastError = '';
     let vendorError = '';
     let capturedVendorSessionId = validBinding?.vendorSessionId;
+    let initialVendorSessionId: string | undefined;
     let cumulativeUsage: VendorUsage | undefined;
 
     const handleRedactedStdout = (chunk: string) => {
@@ -253,10 +261,16 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           finalSummary = '';
         }
         if (parsed.vendorSessionId) {
+          if (!initialVendorSessionId) {
+            initialVendorSessionId = parsed.vendorSessionId;
+          }
           capturedVendorSessionId = parsed.vendorSessionId;
         }
         if (parsed.textDelta) {
-          emit('llm:stream', { chunk: parsed.textDelta });
+          const safeDelta = textDeltaRedactor.push(parsed.textDelta);
+          if (safeDelta) {
+            emit('llm:stream', { chunk: safeDelta });
+          }
         }
         if (parsed.toolStart) {
           emit('tool:start', { toolName: parsed.toolStart.name, input: parsed.toolStart.input });
@@ -279,6 +293,9 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           completed = true;
           cumulativeUsage = parsed.cumulativeUsage;
         }
+      }
+      if (lineRemainder.length > MAX_LINE_BYTES) {
+        lineRemainder = lineRemainder.slice(0, MAX_LINE_BYTES);
       }
     };
 
@@ -309,7 +326,9 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
       });
       child.stderr?.on('data', (chunk: string) => {
         const redacted = stderrRedactor.push(chunk);
-        if (redacted) { lastError += redacted; }
+        if (redacted && lastError.length < MAX_STDERR_BYTES) {
+          lastError += redacted.slice(0, MAX_STDERR_BYTES - lastError.length);
+        }
       });
 
       // Node emits close after a spawn error. Publish the outcome only once.
@@ -322,11 +341,19 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         const tailOut = stdoutRedactor.flush();
         if (tailOut) { handleRedactedStdout(tailOut + '\n'); }
         else if (lineRemainder.trim()) { handleRedactedStdout('\n'); }
+        const tailDelta = textDeltaRedactor.flush();
+        if (tailDelta) { emit('llm:stream', { chunk: tailDelta }); }
         const tailErr = stderrRedactor.flush();
-        if (tailErr) { lastError += tailErr; }
+        if (tailErr && lastError.length < MAX_STDERR_BYTES) {
+          lastError += tailErr.slice(0, MAX_STDERR_BYTES - lastError.length);
+        }
 
-        const usage = validBinding && validBinding.vendorSessionId === capturedVendorSessionId
-          ? turnDelta(cumulativeUsage ?? {}, validBinding.cumulativeUsage ?? {}) : cumulativeUsage ?? {};
+        const isTurnUsage = this.capabilities.usageSemantics === 'turn';
+        const usage = isTurnUsage
+          ? (cumulativeUsage ?? {})
+          : (validBinding && validBinding.vendorSessionId === capturedVendorSessionId
+            ? turnDelta(cumulativeUsage ?? {}, validBinding.cumulativeUsage ?? {})
+            : cumulativeUsage ?? {});
         const totalTokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
         if (typeof usage.inputTokens === 'number' && usage.inputTokens >= 0) {
           void saveContextSnapshot(this.config.sessionStorageDir ?? this.config.workingDir, this.config.sessionId, {
@@ -349,21 +376,6 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
             },
           }).catch(() => undefined);
         }
-        if (capturedVendorSessionId) {
-          this.config.onBinding?.({
-            tenantId: this.config.tenantId,
-            projectId: this.config.projectId,
-            userId: this.config.userId,
-            sessionId: this.config.sessionId,
-            vendorId,
-            vendorSessionId: capturedVendorSessionId,
-            cumulativeUsage,
-            workspaceId: this.config.workspaceId,
-            canonicalCwd,
-            profileId: this.config.accessProfileId,
-            policyRevision: this.config.policyRevision,
-          });
-        }
 
         const failure = timedOut ? 'CLI backend timed out.'
           : this.stopped ? 'Run stopped.'
@@ -371,6 +383,22 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           : !finalSummary.trim() ? 'CLI did not return a final answer.'
           : !completed ? 'CLI closed without a completion event.' : '');
         const success = !failure;
+        const bindingConsistent = !initialVendorSessionId || !capturedVendorSessionId || initialVendorSessionId === capturedVendorSessionId;
+        if (success && capturedVendorSessionId && bindingConsistent) {
+          this.config.onBinding?.({
+            tenantId: this.config.tenantId,
+            projectId: this.config.projectId,
+            userId: this.config.userId,
+            sessionId: this.config.sessionId,
+            vendorId,
+            vendorSessionId: capturedVendorSessionId,
+            ...(isTurnUsage ? {} : { cumulativeUsage }),
+            workspaceId: this.config.workspaceId,
+            canonicalCwd,
+            profileId: this.config.accessProfileId,
+            policyRevision: this.config.policyRevision,
+          });
+        }
         const summary = failure || finalSummary;
         emit('agent:end', { success, summary, tokensUsed: totalTokens }, usage);
         resolve({
@@ -385,7 +413,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
       });
 
       // Deliver prompt strictly via stdin (never argv).
-      child.stdin?.end(prompt, 'utf8');
+      child.stdin?.end(this.formatStdinPrompt(prompt), 'utf8');
     });
   }
 }

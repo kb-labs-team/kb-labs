@@ -198,7 +198,7 @@ export const manifest = {
         backends: {
           type: 'object',
           properties: {
-            defaultBackend: { type: 'string', enum: ['native', 'codex', 'claude'] },
+            defaultBackend: { type: 'string', enum: ['native', 'codex', 'agy', 'claude'] },
             defaultModel: { type: 'string' },
             defaultEffort: { type: 'string' },
             onboardingDismissed: { type: 'boolean' },
@@ -727,6 +727,20 @@ export const manifest = {
         path: AGENTS_ROUTES.BACKEND_VERIFY,
         description: 'Explicitly verify a local CLI execution backend (local-only, human operator)',
         handler: './rest/handlers/backends-verify-handler.js#backendsVerifyHandler',
+        security: ['none'],
+      },
+      {
+        method: 'GET',
+        path: AGENTS_ROUTES.LIMITS,
+        description: 'Read cached usage limits and effective bottleneck without spawning subprocesses',
+        handler: './rest/handlers/limits-handler.js#limitsHandler',
+        security: ['none'],
+      },
+      {
+        method: 'POST',
+        path: AGENTS_ROUTES.BACKEND_LIMITS_REFRESH,
+        description: 'Explicitly refresh live usage limits for a local CLI execution backend',
+        handler: './rest/handlers/backends-limits-refresh-handler.js#backendsLimitsRefreshHandler',
         security: ['none'],
       },
       {

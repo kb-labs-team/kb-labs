@@ -42,6 +42,7 @@ export interface BackendVerifyDto {
   code?: string;
   hint?: string;
   message?: string;
+  models?: readonly BackendModelOptionDto[];
 }
 
 interface BackendsSettingsSlice {
@@ -282,6 +283,9 @@ export function useAgentHarness(projectId: string | null) {
       const result = await verifyMutation.mutateAsync({ backendId });
       setVerifyState(result);
       setVerifyByBackend((prev) => ({ ...prev, [backendId]: result }));
+      if (result.status === 'ready' && Array.isArray(result.models) && result.models.length > 0) {
+        void backendsQuery.refetch?.();
+      }
       if (result.status === 'ready' && options?.connectOnReady === true) {
         await persistUserSetting({ defaultBackend: backendId });
       }

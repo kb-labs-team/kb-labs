@@ -13,7 +13,7 @@ import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js'
 import { skillPromptSections } from '../../core/prompt/skill-prompt.js';
 import { effectiveInstructions } from '../../workspace/project-settings.js';
 import { ThreadAccessProfileStore, intersectAccessProfiles, isThreadAccessProfileId, resolveEffectiveThreadProfile, wouldWidenAccessProfile, type ThreadAccessProfileId } from '../../core/tools/access-profile.js';
-import { createCliBackendRunner, assertCliBackendPermitted, getBackendCapabilities, isAgentBackendId, type AgentBackendId, type VendorSessionBinding } from '../../backends/index.js';
+import { createCliBackendRunner, assertCliBackendPermitted, getBackendCapabilities, getCliBackendEntry, isAgentBackendId, resolveRunnerAccess, type AgentBackendId, type VendorSessionBinding } from '../../backends/index.js';
 import { resolveBackendModelContextWindow } from '../../backends/registry.js';
 import { assertAgentCapability, isSecuredMode, resolveCallerUserId } from './operator-gate.js';
 import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
@@ -263,7 +263,23 @@ const runHandler = defineHandler({
     if (requestedBackendEffort !== undefined && !/^[a-zA-Z0-9_-]{1,40}$/.test(requestedBackendEffort)) {
       throw new PluginError('Invalid reasoning effort identifier.', 'KB_RUNTIME_INPUT_INVALID', { field: 'backendEffort' });
     }
+    let effectivePolicyRevision = 1;
     if (effectiveBackendId !== 'native') {
+      const access = resolveRunnerAccess({
+        backendId: effectiveBackendId,
+        operation: 'execute',
+        securedMode,
+        config: agentsConfig?.backends,
+      });
+      if (!access.allowed) {
+        throw new PluginError(
+          access.reason ?? `CLI backend "${effectiveBackendId}" is disabled.`,
+          access.code === 'KB_BACKEND_UNAVAILABLE' ? 'KB_RUNTIME_INPUT_INVALID' : 'KB_AUTH_FORBIDDEN',
+          { permission: `backend:${effectiveBackendId}:execute` },
+          'Select the native KB Labs runner or enable this backend in project policy.',
+        );
+      }
+      effectivePolicyRevision = access.policyRevision;
       assertCliBackendPermitted(getBackendCapabilities(effectiveBackendId), {
         securedMode,
         mode: body.mode ?? 'execute',
@@ -377,8 +393,7 @@ const runHandler = defineHandler({
     let agent: import('../../sdk/index.js').IAgentRunner;
 
     if (effectiveBackendId !== 'native') {
-      const backendCfg = agentsConfig?.backends?.[effectiveBackendId];
-      const entryCfg = typeof backendCfg === 'object' ? backendCfg : undefined;
+      const entryCfg = getCliBackendEntry(agentsConfig?.backends, effectiveBackendId);
       let systemInstructions: string | undefined;
       try {
         const relDir = path.relative(projectRoot, workingDir);
@@ -404,7 +419,7 @@ const runHandler = defineHandler({
         mode: body.mode ?? 'execute',
         toolPolicyMode: policyMode,
         accessProfileId: effectiveAccessProfile,
-        policyRevision: 1,
+        policyRevision: effectivePolicyRevision,
         systemInstructions,
         ...(interactive ? {
           interactive: {

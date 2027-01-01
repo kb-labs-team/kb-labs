@@ -12,12 +12,15 @@ import { join } from 'node:path';
 import { findExecutableOnPath } from './base-cli-runner.js';
 import { CODEX_BACKEND_CAPABILITIES, CodexCliRunner } from './codex-cli-runner.js';
 import { CLAUDE_BACKEND_CAPABILITIES, ClaudeCodeCliRunner } from './claude-cli-runner.js';
-import type {
-  AgentBackendCapabilities,
-  AgentBackendId,
-  AgentsBackendsConfig,
-  BackendModelOption,
-  CliRunnerConfig,
+import { AGY_BACKEND_CAPABILITIES, AgyCliRunner, getCachedAgyModels } from './agy-cli-runner.js';
+import { computeRunnerPolicyRevision, resolveRunnerAccess } from './policy.js';
+import {
+  getCliBackendEntry,
+  type AgentBackendCapabilities,
+  type AgentBackendId,
+  type AgentsBackendsConfig,
+  type BackendModelOption,
+  type CliRunnerConfig,
 } from './types.js';
 import type { IAgentRunner } from '../sdk/index.js';
 
@@ -44,27 +47,6 @@ export const NATIVE_BACKEND_CAPABILITIES: AgentBackendCapabilities = Object.free
 });
 
 const STUB_CLI_BACKENDS: readonly AgentBackendCapabilities[] = Object.freeze([
-  {
-    schemaVersion: 1,
-    id: 'agy',
-    label: 'Antigravity (AGY)',
-    kind: 'cli',
-    implemented: false,
-    localOnly: true,
-    streaming: true,
-    controlledReadOnly: true,
-    supportsInteractiveApproval: false,
-    supportsMidRunCorrection: false,
-    supportsMcpInjection: false,
-    supportsResume: true,
-    supportsTierRouting: false,
-    supportsAutoEscalation: false,
-    supportsResponseMode: false,
-    supportsCompaction: false,
-    supportsModelSelection: false,
-    supportsEffortSelection: false,
-    supportsExecuteWithPolicy: Object.freeze([]),
-  },
   {
     schemaVersion: 1,
     id: 'gemini',
@@ -190,9 +172,18 @@ function readCodexLocalCatalog(overrideModel?: string): DiscoveredCatalog {
 function discoverBackendCatalog(
   id: AgentBackendId,
   overrideModel?: string,
+  executable?: string,
+  policyRevision?: number,
 ): DiscoveredCatalog {
   if (id === 'codex') {
     return readCodexLocalCatalog(overrideModel);
+  }
+  if (id === 'agy') {
+    const cached = getCachedAgyModels(executable ?? 'agy', policyRevision ?? 1);
+    return {
+      ...(overrideModel ? { defaultModel: overrideModel } : {}),
+      models: cached.models,
+    };
   }
   if (id === 'claude') {
     return {
@@ -209,8 +200,8 @@ export function resolveBackendModelContextWindow(
   config?: AgentsBackendsConfig,
 ): number | undefined {
   if (backendId === 'native') { return undefined; }
-  const cfg = config?.[backendId as keyof AgentsBackendsConfig];
-  const override = typeof cfg === 'object' ? cfg?.model : undefined;
+  const cfg = getCliBackendEntry(config, backendId);
+  const override = cfg?.model;
   const catalog = discoverBackendCatalog(backendId, override);
   const target = modelId ?? catalog.defaultModel;
   return catalog.models?.find((m) => m.id === target)?.contextWindow;
@@ -219,6 +210,7 @@ export function resolveBackendModelContextWindow(
 export function getBackendCapabilities(id: AgentBackendId): AgentBackendCapabilities {
   if (id === 'native') { return NATIVE_BACKEND_CAPABILITIES; }
   if (id === 'codex') { return CODEX_BACKEND_CAPABILITIES; }
+  if (id === 'agy') { return AGY_BACKEND_CAPABILITIES; }
   if (id === 'claude') { return CLAUDE_BACKEND_CAPABILITIES; }
   const stub = STUB_CLI_BACKENDS.find((item) => item.id === id);
   if (!stub) { throw new Error(`Unknown backend "${id}".`); }
@@ -238,13 +230,23 @@ export function listAvailableBackends(options: {
     return [native];
   }
 
-  const cliEntries: BackendDescriptor[] = [CODEX_BACKEND_CAPABILITIES, CLAUDE_BACKEND_CAPABILITIES, ...STUB_CLI_BACKENDS].map((caps) => {
-    const cfg = options.config?.[caps.id as keyof AgentsBackendsConfig];
-    const entry = typeof cfg === 'object' ? cfg : undefined;
-    const enabled = caps.implemented && entry?.enabled !== false;
+  const cliEntries: BackendDescriptor[] = [CODEX_BACKEND_CAPABILITIES, AGY_BACKEND_CAPABILITIES, CLAUDE_BACKEND_CAPABILITIES, ...STUB_CLI_BACKENDS].map((caps) => {
+    const cliId = caps.id as Exclude<AgentBackendId, 'native'>;
+    const entry = getCliBackendEntry(options.config, cliId);
+    const access = resolveRunnerAccess({
+      backendId: caps.id,
+      operation: 'discover',
+      securedMode: options.securedMode,
+      config: options.config,
+    });
+    const enabled = caps.implemented && entry?.enabled !== false && access.allowed;
     const binaryName = entry?.binaryPath ?? caps.id;
-    const available = caps.implemented && Boolean(findExecutableOnPath(binaryName));
-    const catalog = available && enabled ? discoverBackendCatalog(caps.id, entry?.model) : {};
+    const executable = caps.implemented ? findExecutableOnPath(binaryName) : null;
+    const available = Boolean(executable);
+    const policyRevision = computeRunnerPolicyRevision(options.config, caps.id);
+    const catalog = available && enabled
+      ? discoverBackendCatalog(caps.id, entry?.model, executable!, policyRevision)
+      : {};
     return {
       ...caps,
       available,
@@ -262,6 +264,9 @@ export function createCliBackendRunner(
 ): IAgentRunner {
   if (backendId === 'codex') {
     return new CodexCliRunner(config);
+  }
+  if (backendId === 'agy') {
+    return new AgyCliRunner(config);
   }
   if (backendId === 'claude') {
     return new ClaudeCodeCliRunner(config);
