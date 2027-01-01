@@ -561,7 +561,16 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     await run("git", ["init", plainRepo]);
 
     const platformConfig = await mockConfig(neutralDir, 'platform', undefined, false);
-    const isolatedPlatformConfig = { ...platformConfig, platformRoot };
+    const installedRawConfig = {
+      ...platformConfig.rawConfig,
+      platform: { deployment: { topology: "local" }, mode: "production" },
+    };
+    const isolatedPlatformConfig = {
+      ...platformConfig,
+      platformRoot,
+      rawConfig: installedRawConfig,
+      rawPlatformConfig: installedRawConfig,
+    };
     mocks.loadPlatformConfiguration.mockResolvedValue(isolatedPlatformConfig);
     mockInitialization();
 
@@ -634,5 +643,48 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     });
     expect(exitCode).toBe(2);
     expect(JSON.stringify(output)).toContain("KB_RUNTIME_UNKNOWN_COMMAND");
+  });
+
+  // case: S-284.16
+  it("skips the installed project-owner gate in workspace development mode", async () => {
+    const home = await isolateEnvironment();
+    const workspaceRoot = path.join(home, "workspace");
+    await mkdir(workspaceRoot, { recursive: true });
+    const devConfig = await mockConfig(workspaceRoot, 'platform', {
+      gateway: { access: { mode: 'local' } },
+      platform: { deployment: { topology: 'local' }, mode: 'development' },
+    }, false);
+    mocks.loadPlatformConfiguration.mockResolvedValue({
+      ...devConfig,
+      platformRoot: workspaceRoot,
+      sameLocation: true,
+    });
+    mockInitialization();
+
+    const output: unknown[] = [];
+    const exitCode = await executeCli(["release", "artifact", "publish", "--dry-run", "--json"], {
+      cwd: workspaceRoot,
+      createJsonPresenter: () => createJsonPresenter((value) => output.push(value)),
+      resultWriter: (value) => { output.push(value); },
+      registerBuiltinCommands: () => {
+        registry.registerManifest({
+          manifest: {
+            manifestVersion: "1.0",
+            segments: ["release", "artifact", "publish"],
+            id: "release-artifact-publish",
+            group: "release",
+            describe: "Publish candidate artifacts",
+            loader: async () => ({ run: async () => 0 }),
+          },
+          packageName: "@kb-labs/release",
+          available: true,
+          source: "workspace",
+          shadowed: false,
+        });
+      },
+    });
+    expect(JSON.stringify(output)).not.toContain("KB_PROJECT_UNKNOWN");
+    expect(JSON.stringify(output)).toContain("KB_PLUGIN_CONTRACT_VIOLATION");
+    expect(exitCode).toBe(1);
   });
 });
