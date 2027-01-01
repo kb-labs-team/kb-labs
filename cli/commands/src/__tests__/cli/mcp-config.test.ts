@@ -36,6 +36,7 @@ describe('S-413.1 external MCP client renderer', () => {
       url,
       headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
     });
+    expect(claude.command).toContain('--scope user');
     expect(claude.command).toContain("'Authorization: Bearer ${KB_MCP_TOKEN}'");
     expect(claude.configPathHint).toBe('.mcp.json');
 
@@ -44,6 +45,7 @@ describe('S-413.1 external MCP client renderer', () => {
       httpUrl: url,
       headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
     });
+    expect(gemini.command).toContain('--scope user');
     expect(gemini.command).toContain("'Authorization: Bearer ${KB_MCP_TOKEN}'");
     expect(gemini.configPathHint).toBe('.gemini/settings.json');
 

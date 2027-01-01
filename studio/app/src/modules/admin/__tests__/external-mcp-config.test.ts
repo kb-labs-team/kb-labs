@@ -23,7 +23,9 @@ describe('external-mcp-config (S-413.1 / S-413.2 / S-413.8)', () => {
 
     expect(buildExternalMcpEnvVarName('prj_demo', 'Demo', 'shared')).toBe('KB_MCP_TOKEN');
     const isoEnv = buildExternalMcpEnvVarName('prj_demo', 'Very Long Project Name That Exceeds Twenty Four Chars', 'isolated');
-    expect(isoEnv).toMatch(/^KB_MCP_TOKEN_[A-Z0-9_]+_[0-9A-F]{8}$/);
+    const isoEnvRenamed = buildExternalMcpEnvVarName('prj_demo', 'Renamed Project', 'isolated');
+    expect(isoEnv).toMatch(/^KB_MCP_TOKEN_[0-9A-F]{8}$/);
+    expect(isoEnv).toBe(isoEnvRenamed);
     expect(isoEnv.length).toBeLessThanOrEqual(48);
   });
 

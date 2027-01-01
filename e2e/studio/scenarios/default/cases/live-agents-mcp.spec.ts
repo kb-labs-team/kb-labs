@@ -412,3 +412,77 @@ test('scaffold preview explains invalid generator arguments and accepts valid la
     }
   });
 });
+
+test('external agent connect tab switches clients, enforces shared/isolated token mint without persistence, and guards local CLI routes @S-413.2', async ({ page, request }) => {
+  const projectId = requireActiveProjectId();
+  await connectToInstalledStudio(request);
+  const gatewayBase = GATEWAY.replace(/\/+$/, '');
+  const uniqueTokenName = `e2e-mcp-connect-${Date.now()}`;
+
+  // Probe host-owned local CLI clients route directly when in local mode.
+  if (process.env.KB_ACCESS_MODE !== 'secured') {
+    const okRes = await request.get(`${gatewayBase}/api/v1/platform/mcp/clients?projectId=${encodeURIComponent(projectId)}&tokenMode=shared`);
+    expect(okRes.status()).toBe(200);
+    const fwdRes = await request.get(`${gatewayBase}/api/v1/platform/mcp/clients?projectId=${encodeURIComponent(projectId)}&tokenMode=shared`, {
+      headers: { 'x-forwarded-for': '10.0.0.1' },
+    });
+    expect(fwdRes.status()).toBe(403);
+  }
+
+  let mintedTokenId: string | undefined;
+  try {
+    await openInstalledStudio(page, '/account/connections?tab=connect');
+    await expect(page.getByText('External coding agent setup')).toBeVisible();
+
+    await page.getByText('AGY', { exact: true }).click();
+    await expect(page.getByText('~/.gemini/config/mcp_config.json').first()).toBeVisible();
+
+    await page.getByText('Codex CLI', { exact: true }).click();
+    await expect(page.getByText('~/.codex/config.toml').first()).toBeVisible();
+
+    await page.getByText('Cursor', { exact: true }).click();
+    await expect(page.getByText('.cursor/mcp.json').first()).toBeVisible();
+
+    await page.getByText('This project', { exact: true }).click();
+    await expect(page.getByText(/Project-isolated MCP token/i)).toBeVisible();
+    await page.getByText('Shared', { exact: true }).click();
+    await expect(page.getByText(/Shared MCP token/i)).toBeVisible();
+
+    await page.getByLabel('Token name').fill(uniqueTokenName);
+    await page.getByText('Full access', { exact: true }).click();
+    await page.getByRole('button', { name: 'Create MCP token' }).click();
+    await expect(page.getByText(/export KB_MCP_TOKEN=/)).toBeVisible();
+
+    // Locate minted token ID for clean revocation (handles both direct Gateway `/auth/tokens` and dev proxy `/api/auth/tokens`).
+    let authTokensBase = `${gatewayBase}/auth/tokens`;
+    let listRes = await request.get(authTokensBase);
+    if (!(listRes.headers()['content-type'] ?? '').includes('application/json')) {
+      authTokensBase = `${gatewayBase}/api/auth/tokens`;
+      listRes = await request.get(authTokensBase);
+    }
+    expect(listRes.ok(), 'Listing /auth/tokens must succeed to confirm minted token persistence').toBe(true);
+    const listBody = await listRes.json() as {
+      data?: { tokens?: Array<{ tokenId: string; name: string; allowedProjectIds: string[] | null; purpose?: string }> };
+      tokens?: Array<{ tokenId: string; name: string; allowedProjectIds: string[] | null; purpose?: string }>;
+    };
+    const tokens = listBody.data?.tokens ?? listBody.tokens ?? [];
+    const minted = tokens.find(t => t.name === uniqueTokenName);
+    expect(minted, 'Minted shared MCP token must persist on backend').toBeTruthy();
+    expect(minted!.allowedProjectIds).toBeNull();
+    expect(minted!.purpose).toBe('mcp');
+    mintedTokenId = minted!.tokenId;
+
+    // Reloading must NOT persist the revealed secret in browser storage or DOM.
+    await page.reload();
+    await expect(page.getByText('External coding agent setup')).toBeVisible();
+    await expect(page.getByText(/export KB_MCP_TOKEN=/)).toHaveCount(0);
+  } finally {
+    if (mintedTokenId) {
+      let revokeRes = await request.post(`${gatewayBase}/auth/tokens/${encodeURIComponent(mintedTokenId)}/revoke`);
+      if (!(revokeRes.headers()['content-type'] ?? '').includes('application/json')) {
+        revokeRes = await request.post(`${gatewayBase}/api/auth/tokens/${encodeURIComponent(mintedTokenId)}/revoke`);
+      }
+      expect(revokeRes.ok()).toBe(true);
+    }
+  }
+});

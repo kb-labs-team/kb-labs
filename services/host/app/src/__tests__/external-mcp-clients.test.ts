@@ -209,7 +209,9 @@ describe("external MCP CLI clients (S-413.8)", () => {
 
     expect(buildExternalMcpEnvVarName(PROJ_ALPHA, "Alpha Service", "shared")).toBe("KB_MCP_TOKEN");
     const iso = buildExternalMcpEnvVarName(PROJ_ALPHA, "Very Long Project Name That Exceeds Twenty Four Chars", "isolated");
-    expect(iso).toMatch(/^KB_MCP_TOKEN_[A-Z0-9_]+_[0-9A-F]{8}$/);
+    const isoRenamed = buildExternalMcpEnvVarName(PROJ_ALPHA, "Completely Different Name", "isolated");
+    expect(iso).toMatch(/^KB_MCP_TOKEN_[0-9A-F]{8}$/);
+    expect(iso).toBe(isoRenamed);
     expect(iso.length).toBeLessThanOrEqual(48);
   });
 
@@ -229,7 +231,8 @@ url = 'https://example.com/mcp' # comment
 bearer_token_env_var = 'MY_TOKEN'
 
 [mcp_servers.'single-slot']
-url = "https://single.example.com/mcp"
+"url" = "https://single.example.com/mcp"
+'bearer_token_env_var' = "QUOTED_KEY_TOKEN"
 
 [mcp_servers.kb-labs-alpha-12345678.env]
 url = "should-be-ignored"
@@ -244,7 +247,7 @@ url = "should-be-ignored"
     });
     expect(parsed.get("single-slot")).toEqual({
       url: "https://single.example.com/mcp",
-      envVar: null,
+      envVar: "QUOTED_KEY_TOKEN",
     });
   });
 
@@ -532,5 +535,169 @@ url = "should-be-ignored"
       await otherMachine.app.close();
       await delegated.app.close();
     }
+  });
+
+  // case: S-413.8
+  it("detects token-mode drift both ways, survives project rename, caps oversized config reads, and rolls back failed reconfigure", async () => {
+    const homeDir = await makeTempDir("kb-mcp-home-edge-");
+    const binDir = await makeTempDir("kb-mcp-bin-edge-");
+    const logFile = path.join(binDir, "edge.jsonl");
+    const failOnceMarker = path.join(binDir, "fail-next-add");
+
+    // Mock Codex CLI that can optionally fail the next non-rollback `add` once.
+    const codexBin = path.join(binDir, "mock-codex-edge");
+    writeFileSync(
+      codexBin,
+      `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const home = process.env.HOME;
+const cfgPath = path.join(home, '.codex', 'config.toml');
+fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ args }) + '\\n');
+let text = '';
+try { text = fs.readFileSync(cfgPath, 'utf8'); } catch {}
+if (args[0] === 'mcp' && args[1] === 'add') {
+  if (fs.existsSync(${JSON.stringify(failOnceMarker)})) {
+    fs.unlinkSync(${JSON.stringify(failOnceMarker)});
+    process.stderr.write('simulated add failure');
+    process.exit(2);
+  }
+  const slot = args[2];
+  const url = args[args.indexOf('--url') + 1];
+  const envIdx = args.indexOf('--bearer-token-env-var');
+  const envVar = envIdx >= 0 ? args[envIdx + 1] : null;
+  const block = ['[mcp_servers.' + slot + ']', 'url = ' + JSON.stringify(url), ...(envVar ? ['bearer_token_env_var = ' + JSON.stringify(envVar)] : [])].join('\\n') + '\\n';
+  fs.writeFileSync(cfgPath, text + '\\n' + block);
+} else if (args[0] === 'mcp' && args[1] === 'remove') {
+  const slot = args[2];
+  const re = new RegExp('\\\\[mcp_servers\\\\.' + slot.replace(/[.*+?^$()|[\\]\\\\]/g, '\\\\$&') + '\\\\][\\\\s\\\\S]*?(?=\\\\n\\\\[|$)', 'g');
+  fs.writeFileSync(cfgPath, text.replace(re, '').trim() + '\\n');
+}
+`,
+      "utf8",
+    );
+    chmodSync(codexBin, 0o755);
+
+    const { installExternalMcpClient, inspectSingleExternalMcpClient, removeExternalMcpClient } =
+      await import("../external-mcp-clients.js");
+
+    const builtinUrl = `http://127.0.0.1:4040/api/v1/projects/${PROJ_ALPHA}/mcp`;
+    const sharedEnv = { PATH: "/usr/bin:/bin", KB_MCP_TOKEN: "present-shared" };
+    const options = { homeDir, binaryOverrides: { codex: codexBin, claude: null, gemini: null, agy: null }, env: sharedEnv };
+
+    // 1. Install in shared mode -> configured (KB_MCP_TOKEN is present).
+    const installed = await installExternalMcpClient({
+      client: "codex",
+      projectId: PROJ_ALPHA,
+      projectName: "Alpha Original",
+      builtinUrl,
+      authRequired: true,
+      tokenMode: "shared",
+      options,
+    });
+    expect(installed.status).toBe("configured");
+    expect(installed.installCommandPreview).toContain("\n");
+
+    // 2. Switch to isolated mode -> MUST report configured_drift (not configured!).
+    const isoInspect = await inspectSingleExternalMcpClient({
+      client: "codex",
+      projectId: PROJ_ALPHA,
+      projectName: "Alpha Original",
+      builtinUrl,
+      authRequired: true,
+      tokenMode: "isolated",
+      options,
+    });
+    expect(isoInspect.status).toBe("configured_drift");
+    expect(isoInspect.configuredEnvVar).toBe("KB_MCP_TOKEN");
+    expect(isoInspect.envVarName).toBe(buildExternalMcpEnvVarName(PROJ_ALPHA, undefined, "isolated"));
+
+    // 3. Failed reconfigure MUST restore the previous registration!
+    writeFileSync(failOnceMarker, "1", "utf8");
+    await expect(
+      installExternalMcpClient({
+        client: "codex",
+        projectId: PROJ_ALPHA,
+        projectName: "Alpha Original",
+        builtinUrl,
+        authRequired: true,
+        tokenMode: "isolated",
+        options,
+      }),
+    ).rejects.toThrow(/restored/);
+
+    const afterRollback = await inspectSingleExternalMcpClient({
+      client: "codex",
+      projectId: PROJ_ALPHA,
+      projectName: "Alpha Original",
+      builtinUrl,
+      authRequired: true,
+      tokenMode: "shared",
+      options,
+    });
+    expect(afterRollback.status).toBe("configured");
+    expect(afterRollback.configuredEnvVar).toBe("KB_MCP_TOKEN");
+
+    // 4. Rename project: existing slot stays matched and removable!
+    const renamedInspect = await inspectSingleExternalMcpClient({
+      client: "codex",
+      projectId: PROJ_ALPHA,
+      projectName: "Completely Renamed Project",
+      builtinUrl,
+      authRequired: true,
+      tokenMode: "shared",
+      options,
+    });
+    expect(renamedInspect.status).toBe("configured");
+    expect(renamedInspect.matchedSlot).toBe(buildExternalMcpSlotName(PROJ_ALPHA, "Alpha Original"));
+
+    // Reconfigure under isolated mode with renamed project, then verify shared->drift too.
+    await installExternalMcpClient({
+      client: "codex",
+      projectId: PROJ_ALPHA,
+      projectName: "Completely Renamed Project",
+      builtinUrl,
+      authRequired: true,
+      tokenMode: "isolated",
+      options,
+    });
+    const backToShared = await inspectSingleExternalMcpClient({
+      client: "codex",
+      projectId: PROJ_ALPHA,
+      projectName: "Completely Renamed Project",
+      builtinUrl,
+      authRequired: true,
+      tokenMode: "shared",
+      options,
+    });
+    expect(backToShared.status).toBe("configured_drift");
+
+    const removed = await removeExternalMcpClient({
+      client: "codex",
+      projectId: PROJ_ALPHA,
+      projectName: "Completely Renamed Project",
+      builtinUrl,
+      authRequired: true,
+      tokenMode: "isolated",
+      options,
+    });
+    expect(removed.removed).toBe(true);
+    expect(removed.client.status).toBe("not_configured");
+
+    // 5. Oversized (> 1 MB) config file returns configWarning safely via capped read.
+    const cfgPath = path.join(homeDir, ".codex", "config.toml");
+    writeFileSync(cfgPath, "a".repeat(1_048_576 + 1024), "utf8");
+    const oversized = await inspectSingleExternalMcpClient({
+      client: "codex",
+      projectId: PROJ_ALPHA,
+      projectName: "Alpha Original",
+      builtinUrl,
+      authRequired: true,
+      tokenMode: "shared",
+      options,
+    });
+    expect(oversized.configWarning).toMatch(/exceeds 1024 KB/i);
   });
 });

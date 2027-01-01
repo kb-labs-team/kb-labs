@@ -193,9 +193,16 @@ export function ExternalMcpConnectPanel({
   const mintGenerationRef = React.useRef(0);
 
   const [pendingAction, setPendingAction] = React.useState<
-    { kind: 'install' | 'remove'; item: ExternalMcpClientStatusItem } | null
+    {
+      kind: 'install' | 'remove';
+      item: ExternalMcpClientStatusItem;
+      projectId: string;
+      tokenMode: ExternalMcpTokenMode;
+    } | null
   >(null);
   const [cliActionError, setCliActionError] = React.useState<string | null>(null);
+  const currentProfilesKey = `${tokenMode}:${tokenMode === 'isolated' ? (projectId ?? '') : 'all'}`;
+  const [loadedProfilesKey, setLoadedProfilesKey] = React.useState<string | null>(null);
 
   const cliInspectEnabled = Boolean(
     !securedMode && projectId && resolvedPlatformSource?.getExternalMcpClients,
@@ -249,9 +256,11 @@ export function ExternalMcpConnectPanel({
 
   React.useEffect(() => {
     mintGenerationRef.current += 1;
+    setMintingToken(false);
     setRevealedToken(null);
     setMintError(null);
     setCliActionError(null);
+    setPendingAction(null);
   }, [projectId, tokenMode]);
 
   React.useEffect(() => {
@@ -259,6 +268,13 @@ export function ExternalMcpConnectPanel({
       return;
     }
     let cancelled = false;
+    setLoadedProfilesKey(null);
+    setTokenRoles([]);
+    setSelectedRoleId('');
+    setRawCatalog(null);
+    setSelectedPermissions([]);
+    setCatalogFromFallback(false);
+    setCatalogUnavailable(false);
     const query = tokenMode === 'isolated' && projectId
       ? `?projectId=${encodeURIComponent(projectId)}`
       : '';
@@ -274,9 +290,7 @@ export function ExternalMcpConnectPanel({
           setTokenRoles(roles);
           if (roles.length > 0) {
             const firstRoleId = roles[0]!.roleId || roles[0]!.id;
-            setSelectedRoleId((prev) =>
-              prev && roles.some((r) => (r.roleId || r.id) === prev) ? prev : firstRoleId,
-            );
+            setSelectedRoleId(firstRoleId);
           }
         }
         if (profiles.catalog) {
@@ -285,6 +299,7 @@ export function ExternalMcpConnectPanel({
           setCatalogFromFallback(false);
           setCatalogUnavailable(false);
         }
+        setLoadedProfilesKey(currentProfilesKey);
       } catch {
         // Optional in local setups lacking profiles endpoint.
       }
@@ -295,6 +310,7 @@ export function ExternalMcpConnectPanel({
             setRawCatalog(catalog);
             setCatalogFromFallback(true);
             setCatalogUnavailable(false);
+            setLoadedProfilesKey(currentProfilesKey);
           }
         } catch {
           if (!cancelled) {
@@ -306,7 +322,7 @@ export function ExternalMcpConnectPanel({
     return () => {
       cancelled = true;
     };
-  }, [canMintTokens, projectId, tokenMode]);
+  }, [canMintTokens, projectId, tokenMode, currentProfilesKey]);
 
   React.useEffect(() => {
     const allowed = new Set(catalogPermissions.map((opt) => opt.value));
@@ -331,12 +347,13 @@ export function ExternalMcpConnectPanel({
     activeClientStatus?.status === 'configured'
     || activeClientStatus?.status === 'configured_needs_token';
 
+  const profilesReady = loadedProfilesKey === currentProfilesKey;
   const canSubmitMint =
     Boolean(projectId)
     && (
       tokenScopeMode === 'all'
-      || (tokenScopeMode === 'role' && Boolean(selectedRoleId))
-      || (tokenScopeMode === 'permissions' && selectedPermissions.length > 0)
+      || (profilesReady && tokenScopeMode === 'role' && Boolean(selectedRoleId))
+      || (profilesReady && tokenScopeMode === 'permissions' && selectedPermissions.length > 0)
     );
 
   const handleMintToken = async (e: React.FormEvent) => {
@@ -380,31 +397,48 @@ export function ExternalMcpConnectPanel({
   };
 
   const handleConfirmCliAction = async () => {
-    if (!pendingAction || !projectId) {
+    if (!pendingAction) {
       return;
     }
-    const { kind, item } = pendingAction;
+    const { kind, item, projectId: targetProjectId, tokenMode: targetTokenMode } = pendingAction;
     setPendingAction(null);
     setCliActionError(null);
     try {
       if (kind === 'install') {
-        await installMutation.mutateAsync({
-          projectId,
+        const res = await installMutation.mutateAsync({
+          projectId: targetProjectId,
           client: item.client,
-          tokenMode,
+          tokenMode: targetTokenMode,
         });
-        UIMessage.success(
-          t('admin.mcp.cliInstallSuccess', { client: item.label }, `Connected KB Labs MCP in ${item.label}.`),
-        );
+        if (res.client.status === 'configured' || res.client.status === 'configured_needs_token') {
+          UIMessage.success(
+            t('admin.mcp.cliInstallSuccess', { client: item.label }, `Connected KB Labs MCP in ${item.label}.`),
+          );
+        } else {
+          const msg = res.client.configWarning
+            ?? t(
+              'admin.mcp.cliInstallIncomplete',
+              { client: item.label, status: statusMeta(res.client.status, t).label },
+              `Command ran for ${item.label}, but status is still ${statusMeta(res.client.status, t).label}.`,
+            );
+          setCliActionError(msg);
+          UIMessage.warning(msg);
+        }
       } else {
-        await removeMutation.mutateAsync({
-          projectId,
+        const res = await removeMutation.mutateAsync({
+          projectId: targetProjectId,
           client: item.client,
-          tokenMode,
+          tokenMode: targetTokenMode,
         });
-        UIMessage.success(
-          t('admin.mcp.cliRemoveSuccess', { client: item.label }, `Disconnected KB Labs MCP from ${item.label}.`),
-        );
+        if (res.removed) {
+          UIMessage.success(
+            t('admin.mcp.cliRemoveSuccess', { client: item.label }, `Disconnected KB Labs MCP from ${item.label}.`),
+          );
+        } else {
+          UIMessage.info(
+            t('admin.mcp.cliAlreadyDisconnected', { client: item.label }, `Slot was already absent in ${item.label}.`),
+          );
+        }
       }
     } catch (err) {
       setCliActionError(
@@ -569,6 +603,7 @@ export function ExternalMcpConnectPanel({
                   <div className={styles.segmentedScroll}>
                     <UISegmented
                       aria-label={t('admin.mcp.tokenModeLabel', undefined, 'Token variable scope')}
+                      disabled={mintingToken}
                       value={tokenMode}
                       onChange={(val) => setTokenMode(val as ExternalMcpTokenMode)}
                       options={[
@@ -625,13 +660,13 @@ export function ExternalMcpConnectPanel({
                           <span className={styles.fieldHint}>{activeClientStatus.configWarning}</span>
                         )}
                       </div>
-                      {activeClientStatus.installed && (
+                      {activeClientStatus.installed && projectId && (
                         <div className={styles.cliStatusActions}>
                           {activeClientStatus.status === 'not_configured' ? (
                             <UIButton
                               variant="primary"
                               loading={installMutation.isPending}
-                              onClick={() => setPendingAction({ kind: 'install', item: activeClientStatus })}
+                              onClick={() => setPendingAction({ kind: 'install', item: activeClientStatus, projectId, tokenMode })}
                             >
                               {t('admin.mcp.cliConnectAction', { client: activeClientStatus.label }, `Connect in ${activeClientStatus.label}`)}
                             </UIButton>
@@ -640,15 +675,15 @@ export function ExternalMcpConnectPanel({
                               <UIButton
                                 variant="primary"
                                 loading={installMutation.isPending}
-                                onClick={() => setPendingAction({ kind: 'install', item: activeClientStatus })}
+                                onClick={() => setPendingAction({ kind: 'install', item: activeClientStatus, projectId, tokenMode })}
                               >
-                                {t('admin.mcp.cliUpdateAction', undefined, 'Update endpoint')}
+                                {t('admin.mcp.cliUpdateAction', undefined, 'Update setup')}
                               </UIButton>
                               <UIButton
                                 variant="text"
                                 className={styles.quietDangerBtn}
                                 loading={removeMutation.isPending}
-                                onClick={() => setPendingAction({ kind: 'remove', item: activeClientStatus })}
+                                onClick={() => setPendingAction({ kind: 'remove', item: activeClientStatus, projectId, tokenMode })}
                               >
                                 {t('admin.mcp.cliDisconnectAction', undefined, 'Disconnect')}
                               </UIButton>
@@ -658,7 +693,7 @@ export function ExternalMcpConnectPanel({
                               <UIButton
                                 variant="default"
                                 loading={installMutation.isPending}
-                                onClick={() => setPendingAction({ kind: 'install', item: activeClientStatus })}
+                                onClick={() => setPendingAction({ kind: 'install', item: activeClientStatus, projectId, tokenMode })}
                               >
                                 {t('admin.mcp.cliReconfigureAction', undefined, 'Reconfigure')}
                               </UIButton>
@@ -666,7 +701,7 @@ export function ExternalMcpConnectPanel({
                                 variant="text"
                                 className={styles.quietDangerBtn}
                                 loading={removeMutation.isPending}
-                                onClick={() => setPendingAction({ kind: 'remove', item: activeClientStatus })}
+                                onClick={() => setPendingAction({ kind: 'remove', item: activeClientStatus, projectId, tokenMode })}
                               >
                                 {t('admin.mcp.cliDisconnectAction', undefined, 'Disconnect')}
                               </UIButton>
@@ -850,6 +885,7 @@ export function ExternalMcpConnectPanel({
       <UIModal
         open={Boolean(pendingAction)}
         centered
+        destroyOnHidden
         width={560}
         closable={!installMutation.isPending && !removeMutation.isPending}
         maskClosable={false}

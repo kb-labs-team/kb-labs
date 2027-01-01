@@ -19,7 +19,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -176,26 +176,19 @@ export function buildExternalMcpSlotName(projectId: string, projectName?: string
 }
 
 /**
- * Deterministic token env var name:
+ * Deterministic token env var name derived strictly from immutable `projectId`:
  *   - shared:   `KB_MCP_TOKEN`
- *   - isolated: `KB_MCP_TOKEN_<SLUG>_<HASH8>` (<= 46 chars <= 48)
+ *   - isolated: `KB_MCP_TOKEN_<HASH8>` (21 chars <= 48, survives project renames)
  */
 export function buildExternalMcpEnvVarName(
   projectId: string,
-  projectName?: string,
+  _projectName?: string,
   tokenMode: ExternalMcpTokenMode = "shared",
 ): string {
   if (tokenMode === "shared") {
     return "KB_MCP_TOKEN";
   }
-  const slugUpper =
-    (projectName || projectId)
-      .toUpperCase()
-      .replace(/[^A-Z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "")
-      .slice(0, 24)
-      .replace(/_+$/g, "") || "PROJECT";
-  return `KB_MCP_TOKEN_${slugUpper}_${sha256Hex8(projectId).toUpperCase()}`;
+  return `KB_MCP_TOKEN_${sha256Hex8(projectId).toUpperCase()}`;
 }
 
 function shellQuote(value: string): string {
@@ -408,7 +401,10 @@ export function parseCodexConfigToml(content: string): Map<string, ParsedMcpEntr
     if (eqIdx <= 0) {
       continue;
     }
-    const key = line.slice(0, eqIdx).trim();
+    const key = parseTomlQuotedOrBareKey(line.slice(0, eqIdx));
+    if (!key) {
+      continue;
+    }
     const val = parseTomlStringValue(line.slice(eqIdx + 1));
     if (val === null) {
       continue;
@@ -424,6 +420,31 @@ export function parseCodexConfigToml(content: string): Map<string, ParsedMcpEntr
   return entries;
 }
 
+async function readFileBoundedUtf8(filePath: string, maxBytes: number): Promise<string | "too_large"> {
+  const handle = await open(filePath, "r");
+  try {
+    const limit = maxBytes + 1;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
+      const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, remaining));
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) {
+        break;
+      }
+      total += bytesRead;
+      if (total > maxBytes) {
+        return "too_large";
+      }
+      chunks.push(bytesRead === chunk.length ? chunk : chunk.subarray(0, bytesRead));
+    }
+    return Buffer.concat(chunks, total).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
 async function readClientConfigEntries(
   client: ManagedExternalMcpClient,
   homeDir: string,
@@ -432,14 +453,14 @@ async function readClientConfigEntries(
   const filePath = path.join(homeDir, ...descriptor.relativeConfigPath);
   let raw: string;
   try {
-    const buf = await readFile(filePath);
-    if (buf.byteLength > MAX_CONFIG_BYTES) {
+    const readResult = await readFileBoundedUtf8(filePath, MAX_CONFIG_BYTES);
+    if (readResult === "too_large") {
       return {
         entries: new Map(),
         warning: `Config file exceeds ${Math.round(MAX_CONFIG_BYTES / 1024)} KB limit.`,
       };
     }
-    raw = buf.toString("utf8");
+    raw = readResult;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === "ENOENT") {
@@ -603,11 +624,19 @@ async function withClientLock<T>(key: string, fn: () => Promise<T>): Promise<T> 
 function resolveMatchedSlot(
   entries: Map<string, ParsedMcpEntry>,
   slotName: string,
+  projectId: string,
   builtinUrl: string,
 ): { matchedSlot: string | null; entry: ParsedMcpEntry | null } {
   const exact = entries.get(slotName);
   if (exact) {
     return { matchedSlot: slotName, entry: exact };
+  }
+  // Survive project renames: match any managed slot carrying this project's immutable hash8 suffix.
+  const hashSuffix = `-${sha256Hex8(projectId)}`;
+  for (const [key, value] of entries.entries()) {
+    if (key.startsWith("kb-labs-") && key.endsWith(hashSuffix)) {
+      return { matchedSlot: key, entry: value };
+    }
   }
   const legacy = entries.get(LEGACY_SLOT_NAME);
   if (legacy && legacy.url === builtinUrl) {
@@ -622,6 +651,7 @@ function classifyStatus(input: {
   readonly configuredUrl: string | null;
   readonly builtinUrl: string;
   readonly authRequired: boolean;
+  readonly expectedEnvVar: string;
   readonly configuredEnvVar: string | null;
   readonly tokenEnvPresent: boolean;
 }): ExternalMcpClientConnectionStatus {
@@ -634,7 +664,10 @@ function classifyStatus(input: {
   if (input.configuredUrl !== input.builtinUrl) {
     return "configured_drift";
   }
-  if (input.authRequired && (!input.configuredEnvVar || !input.tokenEnvPresent)) {
+  if (input.authRequired && input.configuredEnvVar !== input.expectedEnvVar) {
+    return "configured_drift";
+  }
+  if (input.authRequired && !input.tokenEnvPresent) {
     return "configured_needs_token";
   }
   return "configured";
@@ -657,17 +690,17 @@ export async function inspectSingleExternalMcpClient(input: {
   const binaryPath = detectCliBinary(input.client, env, homeDir, input.options?.binaryOverrides);
   const installed = binaryPath !== null;
   const { entries, warning } = await readClientConfigEntries(input.client, homeDir);
-  const { matchedSlot, entry } = resolveMatchedSlot(entries, slotName, input.builtinUrl);
+  const { matchedSlot, entry } = resolveMatchedSlot(entries, slotName, input.projectId, input.builtinUrl);
   const configuredUrl = entry?.url ?? null;
   const configuredEnvVar = entry?.envVar ?? null;
-  const effectiveEnvVar = configuredEnvVar ?? envVarName;
-  const tokenEnvPresent = Boolean(env[effectiveEnvVar]?.trim());
+  const tokenEnvPresent = Boolean(env[envVarName]?.trim());
   const status = classifyStatus({
     installed,
     matchedSlot,
     configuredUrl,
     builtinUrl: input.builtinUrl,
     authRequired: input.authRequired,
+    expectedEnvVar: envVarName,
     configuredEnvVar,
     tokenEnvPresent,
   });
@@ -681,6 +714,8 @@ export async function inspectSingleExternalMcpClient(input: {
   );
   const removeSlot = matchedSlot ?? slotName;
   const removeArgs = buildRemoveArgs(input.client, removeSlot);
+  const addPreview = formatCommandPreview(descriptor.binaryName, installArgs);
+  const removePreview = formatCommandPreview(descriptor.binaryName, removeArgs);
 
   return {
     client: input.client,
@@ -694,8 +729,8 @@ export async function inspectSingleExternalMcpClient(input: {
     tokenEnvPresent,
     configPathHint: descriptor.configPathHint,
     configuredUrl,
-    installCommandPreview: formatCommandPreview(descriptor.binaryName, installArgs),
-    removeCommandPreview: formatCommandPreview(descriptor.binaryName, removeArgs),
+    installCommandPreview: matchedSlot ? `${removePreview}\n${addPreview}` : addPreview,
+    removeCommandPreview: removePreview,
     ...(warning ? { configWarning: warning } : {}),
   };
 }
@@ -769,10 +804,19 @@ export async function installExternalMcpClient(input: {
     const envVarName = buildExternalMcpEnvVarName(input.projectId, input.projectName, input.tokenMode);
     const { entries } = await readClientConfigEntries(input.client, homeDir);
 
-    // If this project's slot (or a matching legacy `kb-labs` entry) already exists, remove it first.
-    const { matchedSlot } = resolveMatchedSlot(entries, slotName, input.builtinUrl);
+    // Snapshot existing registration so reconfigure can fail cleanly on remove or roll back if add fails.
+    const { matchedSlot, entry } = resolveMatchedSlot(entries, slotName, input.projectId, input.builtinUrl);
+    const previous = matchedSlot && entry?.url
+      ? { slot: matchedSlot, url: entry.url, envVar: entry.envVar }
+      : null;
     if (matchedSlot) {
-      await runVendorCli(binaryPath, buildRemoveArgs(input.client, matchedSlot), env, homeDir, timeoutMs);
+      const removeResult = await runVendorCli(binaryPath, buildRemoveArgs(input.client, matchedSlot), env, homeDir, timeoutMs);
+      if (!removeResult.ok) {
+        throw new ExternalMcpClientError(
+          "KB_RUNTIME_EXECUTION_FAILED",
+          `Failed to replace existing KB Labs MCP slot "${matchedSlot}" in ${CLIENT_DESCRIPTORS[input.client].label}: ${removeResult.stderr}`,
+        );
+      }
     }
 
     const addArgs = buildInstallArgs(
@@ -784,9 +828,23 @@ export async function installExternalMcpClient(input: {
     );
     const result = await runVendorCli(binaryPath, addArgs, env, homeDir, timeoutMs);
     if (!result.ok) {
+      let rollbackNote = "";
+      if (previous) {
+        const rbArgs = buildInstallArgs(
+          input.client,
+          previous.slot,
+          previous.url,
+          previous.envVar ?? "KB_MCP_TOKEN",
+          Boolean(previous.envVar),
+        );
+        const rbResult = await runVendorCli(binaryPath, rbArgs, env, homeDir, timeoutMs);
+        rollbackNote = rbResult.ok
+          ? ` Previous slot "${previous.slot}" was restored.`
+          : ` Rollback of previous slot "${previous.slot}" also failed: ${rbResult.stderr}`;
+      }
       throw new ExternalMcpClientError(
         "KB_RUNTIME_EXECUTION_FAILED",
-        `Failed to register KB Labs MCP in ${CLIENT_DESCRIPTORS[input.client].label}: ${result.stderr}`,
+        `Failed to register KB Labs MCP in ${CLIENT_DESCRIPTORS[input.client].label}: ${result.stderr}.${rollbackNote}`,
       );
     }
 
@@ -818,7 +876,7 @@ export async function removeExternalMcpClient(input: {
     }
     const slotName = buildExternalMcpSlotName(input.projectId, input.projectName);
     const { entries } = await readClientConfigEntries(input.client, homeDir);
-    const { matchedSlot } = resolveMatchedSlot(entries, slotName, input.builtinUrl);
+    const { matchedSlot } = resolveMatchedSlot(entries, slotName, input.projectId, input.builtinUrl);
     if (!matchedSlot) {
       const fresh = await inspectSingleExternalMcpClient(input);
       return { removed: false, client: fresh };

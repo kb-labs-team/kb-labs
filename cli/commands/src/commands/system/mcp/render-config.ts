@@ -101,8 +101,8 @@ export function renderExternalMcpSetup(
         configPathHint: '.mcp.json',
         config,
         command: secured
-          ? `claude mcp add --transport http --header ${quotedAuthHeader} kb-labs ${quotedUrl}`
-          : `claude mcp add --transport http kb-labs ${quotedUrl}`,
+          ? `claude mcp add --scope user --transport http --header ${quotedAuthHeader} kb-labs ${quotedUrl}`
+          : `claude mcp add --scope user --transport http kb-labs ${quotedUrl}`,
         auth,
       };
     case 'codex':
@@ -123,8 +123,8 @@ export function renderExternalMcpSetup(
         configPathHint: '.gemini/settings.json',
         config,
         command: secured
-          ? `gemini mcp add --transport http --header ${quotedAuthHeader} kb-labs ${quotedUrl}`
-          : `gemini mcp add --transport http kb-labs ${quotedUrl}`,
+          ? `gemini mcp add --scope user --transport http --header ${quotedAuthHeader} kb-labs ${quotedUrl}`
+          : `gemini mcp add --scope user --transport http kb-labs ${quotedUrl}`,
         auth,
       };
     case 'agy':

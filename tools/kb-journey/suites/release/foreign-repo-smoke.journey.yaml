@@ -670,6 +670,24 @@ scenarios:
           contains:
             - KB_MCP_TOKEN
           noSecret: true
+      - id: cli-mcp-config-agy
+        name: Render AGY external MCP config referencing ~/.gemini/config/mcp_config.json and KB_MCP_TOKEN
+        cases:
+          - S-413.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mcp
+            - config
+            - agy
+            - --json
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - KB_MCP_TOKEN
+            - .gemini/config/mcp_config.json
+          noSecret: true
 
   - id: wow5-commit-release-workflows-and-logs
     name: WOW-5 Verify Commit preview, Release dry-run workflow discovery and execution, and redacted logs

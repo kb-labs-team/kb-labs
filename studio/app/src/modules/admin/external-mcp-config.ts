@@ -116,23 +116,16 @@ export function buildExternalMcpSlotName(projectId: string, projectName?: string
   return `kb-labs-${slug}-${sha256Hex8(projectId)}`;
 }
 
-/** Deterministic token env var name matching Host (`KB_MCP_TOKEN` or `KB_MCP_TOKEN_<SLUG>_<HASH8>`). */
+/** Deterministic immutable token env var name matching Host (`KB_MCP_TOKEN` or `KB_MCP_TOKEN_<HASH8>`). */
 export function buildExternalMcpEnvVarName(
   projectId: string,
-  projectName?: string,
+  _projectName?: string,
   tokenMode: ExternalMcpTokenMode = 'shared',
 ): string {
   if (tokenMode === 'shared') {
     return 'KB_MCP_TOKEN';
   }
-  const slugUpper =
-    (projectName || projectId)
-      .toUpperCase()
-      .replace(/[^A-Z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, 24)
-      .replace(/_+$/g, '') || 'PROJECT';
-  return `KB_MCP_TOKEN_${slugUpper}_${sha256Hex8(projectId).toUpperCase()}`;
+  return `KB_MCP_TOKEN_${sha256Hex8(projectId).toUpperCase()}`;
 }
 
 export function generateExternalMcpConfig(
