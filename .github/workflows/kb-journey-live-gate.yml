@@ -229,13 +229,8 @@ jobs:
             cand_dir="$RUNNER_TEMP/candidate-bin-probe"
             rm -rf "$cand_dir"
             mkdir -p "$cand_dir"
-            dl_args=(--name "$CANDIDATE_ARTIFACT" --dir "$cand_dir")
-            if [[ -n "$CANDIDATE_RUN_ID" ]]; then
-              dl_args+=(--run "$CANDIDATE_RUN_ID")
-            else
-              dl_args+=(--run "$GITHUB_RUN_ID")
-            fi
-            gh run download "${dl_args[@]}"
+            dl_run_id="${CANDIDATE_RUN_ID:-$GITHUB_RUN_ID}"
+            gh run download "$dl_run_id" --name "$CANDIDATE_ARTIFACT" --dir "$cand_dir"
             found_linux="$(find "$cand_dir" -type f \( -name 'kb-create-linux-amd64' -o -path '*/kb-create_linux_amd64*/kb-create' \) | head -n1 || true)"
             if [[ -n "$found_linux" && -s "$found_linux" ]]; then
               cp "$found_linux" "$OUT_DIR/linux/kb-create"
