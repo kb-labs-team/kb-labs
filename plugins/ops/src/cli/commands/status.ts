@@ -1,5 +1,5 @@
 import { getStatus } from '../../core/service.js';
-import { defineCommand, extractOverrides, formatOpsFailure, type PluginContextV3 } from './helpers.js';
+import { defineCommand, extractOverrides, formatOpsFailure, trackOpsEvent, type PluginContextV3 } from './helpers.js';
 
 export default defineCommand({
   id: 'ops.status',
@@ -12,6 +12,12 @@ export default defineCommand({
           hostId: overrides.hostId,
           fresh: Boolean(input.flags['fresh']),
           overrides,
+        });
+        await trackOpsEvent(ctx, 'ops.status.checked', {
+          overall: summary.overall,
+          anomalyCount: summary.anomalies.length,
+          hostCount: summary.hosts.length,
+          fresh: Boolean(input.flags['fresh']),
         });
         return { exitCode: 0, result: summary };
       } catch (err) {

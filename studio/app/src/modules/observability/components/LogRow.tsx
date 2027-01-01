@@ -126,7 +126,7 @@ export function LogRow({ log, active = false, onInspect }: LogRowProps) {
             copyable={{ text: jsonString }}
             className={styles.jsonPre}
           >
-            {jsonString}
+            <pre className={styles.jsonCode}>{jsonString}</pre>
           </UITypographyParagraph>
         </div>
       )}

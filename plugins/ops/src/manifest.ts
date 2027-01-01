@@ -44,6 +44,7 @@ const permissions = combinePermissions()
     },
     notifier: { emit: true },
     activity: { publish: true },
+    analytics: true,
   })
   .withQuotas({ timeoutMs: 60_000, memoryMb: 256 })
   .build();
@@ -197,6 +198,7 @@ export const manifest = {
   },
   platform: {
     requires: ['documentDatabase'],
+    optional: ['analytics'],
   },
   permissions,
   cli: {
