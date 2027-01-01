@@ -48,6 +48,7 @@ function ToolApproval({ request, hidden, setHidden }: {
     <AgentGateCard
       title={command ? t('approvals.allowCommand', undefined, 'Allow this command?') : t('approvals.allowOperation', undefined, 'Allow this operation?')}
       risk={request.risk}
+      statusLabel={t('approvals.waiting', undefined, 'Waiting for approval')}
       expiresAt={request.expiresAt}
       busy={mutation.isLoading}
       error={failed ? t('approvals.sendError', undefined, 'Could not send the decision. Try again.') : undefined}

@@ -44,13 +44,14 @@ function isContextSettings(value: unknown): value is ContextSettings {
 const isProposal = (p: Proposal | undefined): p is Proposal => !!p && typeof p.proposalId === 'string' &&
   typeof p.summary === 'string' && Number.isFinite(p.beforeTokens) && Number.isFinite(p.afterTokens);
 
-export function ContextInspector({ sessionId, refreshKey, request: openRequest, compactionDisabled, supportsCompaction = true, runnerLabel, fallbackWindowTokens }: {
+export function ContextInspector({ sessionId, refreshKey, request: openRequest, compactionDisabled, supportsCompaction = true, runnerLabel, fallbackWindowTokens, onInspect }: {
   sessionId: string; onBranch: (id: string) => void; refreshKey?: unknown;
   request?: { mode: 'context' | 'compact'; instructions?: string; id: number };
   compactionDisabled?: boolean;
   supportsCompaction?: boolean;
   runnerLabel?: string;
   fallbackWindowTokens?: number;
+  onInspect?: () => void;
 }) {
   const { token } = useUITheme();
   const { t, locale } = usePluginI18n('@kb-labs/agents');
@@ -67,9 +68,13 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
     if (openRequest) {
       setSummaryOpen(false);
       setInstructions(openRequest.mode === 'compact' ? openRequest.instructions ?? '' : '');
-      setOpen(true);
+      if (onInspect && openRequest.mode === 'context') {
+        onInspect();
+      } else {
+        setOpen(true);
+      }
     }
-  }, [openRequest]);
+  }, [openRequest, onInspect]);
   const [messageApi, holder] = useUIMessage();
   const base = `/v1/plugins/agents/sessions/${sessionId}`;
   const context = useData<ContextReport>(base + '/context');
@@ -178,7 +183,7 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
       content={<div role="dialog" aria-label={t('context.summaryAria', undefined, 'Context summary')} className={styles.popoverBody}>
         {summary}
         <UITypographyText type="secondary" className={styles.metaSm}>{windowSize ? t('context.ringModelWindow', undefined, 'Ring shows estimated input relative to the model window.') : threshold ? t('context.ringThreshold', undefined, 'Ring shows progress to the compaction trigger.') : t('context.ringUnavailable', undefined, 'Capacity and trigger unavailable.')}</UITypographyText>
-        <UIButton onClick={() => { setSummaryOpen(false); setOpen(true); }}>{t('context.inspect', undefined, 'Inspect context')}</UIButton>
+        <UIButton onClick={() => { setSummaryOpen(false); if (onInspect) { onInspect(); } else { setOpen(true); } }}>{t('context.inspect', undefined, 'Inspect context')}</UIButton>
       </div>}>
       <UITooltip title={indicatorLabel} trigger={['hover', 'focus']} open={summaryOpen ? false : undefined}>
         <div className={styles.triggerWrap}>

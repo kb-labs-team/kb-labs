@@ -45,10 +45,10 @@ export function WorkflowDraftCard({
     <section className={styles.card} style={{ background: token.colorBgElevated, borderColor: token.colorBorderSecondary }}>
       <div className={styles.header}>
         <div className={styles.titleRow}>
-          <UIIcon name="ApartmentOutlined" size="sm" color="secondary" />
+          <UIIcon name="workflow" size="sm" color="secondary" />
           <UITypographyText strong>{title}</UITypographyText>
         </div>
-        <UITag>{approved ? t('workflow.approved', undefined, 'Approved digest') : t('workflow.draft', undefined, 'Draft')}</UITag>
+        <UITag color={approved ? 'success' : undefined}>{approved ? t('workflow.approved', undefined, 'Approved digest') : t('workflow.draft', undefined, 'Draft')}</UITag>
       </div>
       <ol className={styles.spine}>
         {steps.map((step) => (
@@ -133,7 +133,7 @@ export function WorkflowRunCard({
     <section className={styles.card} style={{ background: token.colorBgElevated, borderColor: token.colorBorderSecondary }}>
       <div className={styles.header}>
         <UITypographyText strong>{workflowName}</UITypographyText>
-        <UITag>{status}</UITag>
+        <UITag color={status === 'failed' || status === 'error' ? 'error' : status === 'completed' || status === 'success' ? 'success' : undefined}>{status}</UITag>
       </div>
       <UITypographyText type="secondary" className={styles.meta}>
         {runId}
@@ -210,7 +210,7 @@ export function LogSummaryCard({
     <section className={styles.card} style={{ background: token.colorBgElevated, borderColor: token.colorBorderSecondary }}>
       <div className={styles.header}>
         <UITypographyText strong>{t('logs.summaryTitle', undefined, 'Log summary')}</UITypographyText>
-        {truncated && <UITag>{t('logs.truncated', undefined, 'Partial window')}</UITag>}
+        {truncated && <UITag color="warning">{t('logs.truncated', undefined, 'Partial window')}</UITag>}
       </div>
       {windowStartUtc && windowEndUtc && (
         <UITypographyText type="secondary" className={styles.hashLine}>
@@ -260,7 +260,7 @@ export function AdapterSetupCard({ adapterName, stage, consumerVerified, onBind,
     <section className={styles.card} style={{ background: token.colorBgElevated, borderColor: token.colorBorderSecondary }}>
       <div className={styles.header}>
         <UITypographyText strong>{adapterName}</UITypographyText>
-        <UITag>{stage === 'active' ? t('adapter.active', undefined, 'active') : t('adapter.staged', undefined, 'staged')}</UITag>
+        <UITag color={stage === 'active' ? 'success' : 'warning'}>{stage === 'active' ? t('adapter.active', undefined, 'active') : t('adapter.staged', undefined, 'staged')}</UITag>
       </div>
       <UITypographyText type="secondary" className={styles.meta}>
         {stage === 'staged'

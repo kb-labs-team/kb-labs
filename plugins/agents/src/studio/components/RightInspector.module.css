@@ -190,6 +190,200 @@
   padding: 0;
 }
 
+.planPhaseCard {
+  padding: 8px 10px;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.planStepList {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.specSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.approvedPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: var(--success-text);
+  background: color-mix(in srgb, var(--success-text) 12%, transparent);
+}
+
+/* Swarm / Orchestration tree inside Runs tab */
+.filterRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(128, 128, 128, 0.12);
+}
+
+.filterPill {
+  flex: 1 1 0;
+  border: none;
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.filterPillActive {
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), inset 0 0 0 1px var(--border-primary);
+}
+
+.runTreeList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.runTreeChildren {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-left: 11px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-primary);
+}
+
+.runNodeCard {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.runNodeHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.runNodeButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0;
+  height: auto;
+  min-width: 0;
+  flex: 1 1 0;
+  text-align: left;
+}
+
+.runNodeButton > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runNodeStatus {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+}
+
+.runNodeStatus[data-status='failed'] {
+  color: var(--error-text);
+  background: color-mix(in srgb, var(--error-text) 12%, transparent);
+}
+
+.runNodeStatus[data-status='running'],
+.runNodeStatus[data-status='interrupted'] {
+  color: var(--warning-text);
+  background: color-mix(in srgb, var(--warning-text) 12%, transparent);
+}
+
+.runNodeMeta {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  padding-left: 20px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detailNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.evidenceBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.evidenceList {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.dividerSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.usageRowText {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .fileCard {
   border: 1px solid var(--border-primary);
   border-radius: 8px;

@@ -205,7 +205,7 @@ describe('RightInspector', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText('Fix bug')).toBeInTheDocument();
-    expect(screen.getByText('completed')).toBeInTheDocument();
+    expect(screen.getByText('Completed')).toBeInTheDocument();
     expect(screen.getByText('All green')).toBeInTheDocument();
   });
 

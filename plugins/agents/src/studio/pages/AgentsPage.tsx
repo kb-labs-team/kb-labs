@@ -17,9 +17,7 @@ import { ContextInspector } from '../components/ContextInspector';
 import { SLASH_COMMANDS, resolveSlashCommand, parseSlashCommand, type SlashCommandDescriptor } from '../../shared/slash-commands';
 import { WorkspaceControls, WorkspaceChoice, type WorkspaceOptions, type ToolAccess, type ThreadAccessProfileOption } from '../components/WorkspaceControls';
 import { ModelControls, type ModelSettings } from '../components/ModelControls';
-import { PlanReview } from '../components/PlanReview';
 import { ToolApprovals } from '../components/ToolApprovals';
-import { RunActivity } from '../components/RunActivity';
 import { ConversationView } from '../components/ConversationView';
 import { AgentProjectSettings, useProjectSkills } from '../components/AgentProjectSettings';
 import { McpProposals } from '../components/McpProposals';
@@ -281,6 +279,7 @@ function AgentsPage() {
   const setAddMenuOpen = useCallback((open: boolean) => popovers.setOpen('add', open), [popovers]);
   const [contextRequest, setContextRequest] = useState<{ mode: 'context' | 'compact'; instructions?: string; id: number }>();
   const [branchOpen, setBranchOpen] = useState(false);
+  const [selectedInspectorRunId, setSelectedInspectorRunId] = useState<string | null>(null);
   const inspector = useAgentInspector();
   const [openSurfaces, setOpenSurfaces] = useState<StudioSurfaceDescriptor[]>([]);
   const [activeSurfaceId, setActiveSurfaceId] = useState<string | null>(null);
@@ -687,6 +686,7 @@ function AgentsPage() {
   const resetSession = useCallback((sessionId: string | null) => {
     setContextRequest(undefined);
     setBranchOpen(false);
+    setSelectedInspectorRunId(null);
     popovers.closeAll();
     setCurrentSessionId(sessionId);
     setLoadedSessionId(null);
@@ -1047,6 +1047,28 @@ function AgentsPage() {
     }
     return Array.from(map.values());
   }, [turns]);
+  const swarmSummary = useMemo(() => {
+    let total = 0;
+    let done = 0;
+    let running = 0;
+    let failed = 0;
+    for (const turn of turns) {
+      for (const step of turn.steps) {
+        if (step.type === 'subagent') {
+          total++;
+          if (step.status === 'completed') { done++; }
+          else if (step.status === 'failed') { failed++; }
+          else if (step.status === 'running' && turn.status === 'streaming') { running++; }
+        }
+      }
+    }
+    return { total, done, running, failed };
+  }, [turns]);
+  const handleInspectRun = useCallback((runId: string) => {
+    setActiveSurfaceId(null);
+    setSelectedInspectorRunId(runId);
+    inspector.openTab('runs');
+  }, [inspector]);
   const offeredPlugin = !isRunning && !isSwitchingSession && workspace.mode === 'local' && backendsQuery.data?.securedMode === false ? changedPlugin(lastTurn) : undefined;
   const isLoading = isSwitchingSession || (turnsFetching && turns.length === 0 && !!currentSessionId);
   const llmUnconfigured = Boolean(
@@ -1159,22 +1181,49 @@ function AgentsPage() {
               </UIButton>
             </UITooltip>
           )}
-          <UITooltip title={t('inspector.tabChanges', undefined, 'Changes')}>
+          {swarmSummary.total > 0 && (
+            <UIButton
+              size="small"
+              variant="text"
+              className={styles.swarmHeaderButton}
+              icon={<UIIcon name="git-fork" size="sm" />}
+              onClick={() => {
+                setActiveSurfaceId(null);
+                setSelectedInspectorRunId(null);
+                inspector.openTab('runs');
+              }}
+              style={inspector.isOpen && inspector.activeTab === 'runs' && !activeSurfaceId ? { background: token.colorFillSecondary, color: token.colorText } : undefined}
+            >
+              <span className={styles.surfaceBadgeInner}>
+                <span className={styles.inspectorLabelText}>
+                  {t('page.swarmHeaderPill', { done: swarmSummary.done, total: swarmSummary.total }, `Swarm · ${swarmSummary.done}/${swarmSummary.total}`)}
+                </span>
+                {(swarmSummary.failed > 0 || swarmSummary.running > 0) && (
+                  <span
+                    className={styles.surfaceAttentionDot}
+                    data-tone={swarmSummary.failed > 0 ? 'failed' : 'running'}
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
+            </UIButton>
+          )}
+          <UITooltip title={t('inspector.title', undefined, 'Inspector')}>
             <UIButton
               size="small"
               variant="text"
               aria-label={t('inspector.toggleAria', undefined, 'Toggle inspector')}
               aria-expanded={inspector.isOpen}
-              icon={<UIIcon name="BranchesOutlined" size="sm" />}
+              icon={<UIIcon name="panel-right" size="sm" />}
               onClick={() => {
                 setActiveSurfaceId(null);
                 inspector.toggle('changes');
               }}
               style={inspector.isOpen && !activeSurfaceId ? { background: token.colorFillSecondary, color: token.colorText } : undefined}
-            />
+            >
+              <span className={styles.inspectorLabelText}>{t('inspector.title', undefined, 'Inspector')}</span>
+            </UIButton>
           </UITooltip>
-          <PlanReview key={'plan-' + currentSessionId} sessionId={currentSessionId} disabled={isRunning} access={toolAccess} model={modelSettings} onStarted={runId => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })} />
-          <RunActivity key={currentSessionId} sessionId={currentSessionId} />
         </div>
       </header>}
       {currentSessionId || turnsWithThinkingLoader.length > 0 ? <div className={styles.transcriptOuter}>
@@ -1184,6 +1233,7 @@ function AgentsPage() {
             onRetry={() => void refetchTurns()} onRetryTurn={handleRetryTurn}
             onInsertDraft={handleInsertDraft}
             onOpenSurface={handleOpenSurface}
+            onInspectRun={handleInspectRun}
             sessionId={currentSessionId} onBranch={handleSessionChange} />
         </div>
         </div>
@@ -1549,7 +1599,8 @@ function AgentsPage() {
                 {currentSessionId && <ContextInspector key={currentSessionId} sessionId={currentSessionId}
                   onBranch={handleSessionChange} refreshKey={runStatus} request={contextRequest} compactionDisabled={isRunning}
                   supportsCompaction={runnerSupportsCompaction} runnerLabel={activeRunnerCaps?.label}
-                  fallbackWindowTokens={fallbackWindowTokens} />}
+                  fallbackWindowTokens={fallbackWindowTokens}
+                  onInspect={() => { setActiveSurfaceId(null); inspector.openTab('context'); }} />}
                 {isRunning ? (
                   <UITooltip title={t('page.stop', undefined, 'Stop')}>
                     <span>
@@ -1682,16 +1733,24 @@ function AgentsPage() {
           activeTab={inspector.activeTab}
           onSelectTab={(tab) => {
             setActiveSurfaceId(null);
+            if (tab !== 'runs') { setSelectedInspectorRunId(null); }
             inspector.openTab(tab);
           }}
           onClose={() => {
             setActiveSurfaceId(null);
+            setSelectedInspectorRunId(null);
             inspector.close();
           }}
           isWorktree={selectedChat?.workspace?.mode === 'worktree' || workspace.mode === 'worktree'}
           supportsCompaction={runnerSupportsCompaction}
           runnerLabel={activeRunnerCaps?.label}
           fallbackWindowTokens={fallbackWindowTokens}
+          selectedRunId={selectedInspectorRunId}
+          onSelectRunId={setSelectedInspectorRunId}
+          planDisabled={isRunning}
+          toolAccess={toolAccess}
+          modelSettings={modelSettings}
+          onPlanRunStarted={(runId) => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })}
           surfaces={openSurfaces}
           activeSurfaceId={activeSurfaceId}
           surfaceAttention={surfaceAttention}

@@ -5,6 +5,7 @@ import styles from './AgentGateCard.module.css';
 interface AgentGateCardProps {
   title: React.ReactNode;
   risk?: string;
+  statusLabel?: string;
   expiresAt?: string;
   children?: React.ReactNode;
   footerLeft?: React.ReactNode;
@@ -26,6 +27,7 @@ interface AgentGateCardProps {
 export function AgentGateCard({
   title,
   risk,
+  statusLabel,
   expiresAt,
   children,
   footerLeft,
@@ -75,7 +77,12 @@ export function AgentGateCard({
           <UIIcon name="SafetyCertificateOutlined" size="sm" style={{ color: token.colorWarning }} />
           <span className={styles.title}>{title}</span>
         </div>
-        <div className={styles.metaRow}>
+        <div className={styles.metaRow} role="status">
+          {!expired && statusLabel && (
+            <span className={styles.countdown} style={{ color: token.colorTextSecondary }}>
+              {statusLabel}
+            </span>
+          )}
           {risk && (
             <UITag>{t('gate.riskLabel', { risk }, `${risk} risk`)}</UITag>
           )}

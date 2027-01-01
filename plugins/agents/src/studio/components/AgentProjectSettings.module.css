@@ -45,10 +45,9 @@
 .runnerList {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border-primary);
-  border-radius: 10px;
-  background: var(--bg-primary);
-  overflow: hidden;
+  border-top: 1px solid var(--border-primary);
+  border-bottom: 1px solid var(--border-primary);
+  margin-inline: -2px;
 }
 
 .runnerRow {
@@ -110,9 +109,9 @@
   font-size: 11px;
   line-height: 16px;
   font-weight: 500;
-  color: var(--success-text);
-  background: color-mix(in srgb, var(--success-text) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--success-text) 24%, transparent);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-secondary);
 }
 
 .runnerMetaRow {

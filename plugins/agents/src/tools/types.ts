@@ -25,11 +25,19 @@ import type { IWorkspaceProvider } from './workspace-provider.js';
 export type ToolExecutor = (input: Record<string, unknown>, scope?: ToolRunScope) => Promise<ToolResult> | ToolResult;
 
 /**
+ * Visibility tier for Studio transcript presentation.
+ * Internal bookkeeping tools are folded behind a quiet toggle by default.
+ */
+export type ToolVisibilityTier = 'primary' | 'internal';
+
+/**
  * Tool registration
  */
 export interface Tool {
   definition: ToolDefinition;
   executor: ToolExecutor;
+  /** Optional UI presentation hint (`primary` by default). */
+  visibility?: ToolVisibilityTier;
 }
 
 export interface ToolPolicy {

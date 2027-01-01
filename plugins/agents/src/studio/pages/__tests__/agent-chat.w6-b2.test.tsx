@@ -129,13 +129,14 @@ it('drills down from a parent run to its failed child and returns to the chat', 
     children: [child, { id: 'other', task: 'Review files', status: 'completed', children: [] }] }] });
   data.set(base + '/runs/child', { run: { ...child, summary: 'Type check failed' }, events: [] });
   const { user } = openChat();
-  await user.click(button('Run activity'));
+  await user.click(button('Toggle inspector'));
+  await user.click(screen.getByRole('tab', { name: 'Runs' }));
   await waitFor(() => expect(screen.getByText('Parent task')).toBeVisible(), { timeout: 5000 });
   expect(screen.getByText('Review files')).toBeVisible();
   await user.click(button('Inspect Check types'));
   expect(screen.getByText('Type check failed')).toBeVisible();
   await user.click(button('Return to conversation'));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull(), { timeout: 5000 });
   expect(composer()).toBeVisible();
 });
 
@@ -427,14 +428,16 @@ it('invalidates approval on revision changes and executes only the approved revi
   data.set(base + '/plan', plan);
   mutate.mockResolvedValue({ runId });
   const { user } = openChat();
-  await user.click(button('Review plan'));
+  await user.click(button('Toggle inspector'));
+  await user.click(screen.getByRole('tab', { name: 'Plan' }));
   await waitFor(() => expect(screen.getByText('Change src/value.ts exactly.')).toBeVisible(), { timeout: 5000 });
   expect(screen.getByText('Review changes')).toBeVisible();
   expect(button('Execute approved plan')).toBeDisabled();
   await user.click(button('Decline plan'));
   expect(mutate.mock.calls).toEqual([['POST', base + '/plan/decline', { revision: 'rev-1' }]]);
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
-  await user.click(button('Review plan'));
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull(), { timeout: 5000 });
+  await user.click(button('Toggle inspector'));
+  await user.click(screen.getByRole('tab', { name: 'Plan' }));
   await waitFor(() => expect(button('Approve plan')).toBeVisible(), { timeout: 5000 });
   await user.click(button('Approve plan'));
   expect(button('Execute approved plan')).toBeEnabled();
@@ -444,7 +447,7 @@ it('invalidates approval on revision changes and executes only the approved revi
   await user.click(button('Approve plan'));
   await user.click(button('Execute approved plan'));
   expect(mutate).toHaveBeenLastCalledWith('POST', base + '/plan/execute', expect.objectContaining({ revision: 'rev-2' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull(), { timeout: 5000 });
   expect(button('Stop')).toBeVisible();
 });
 
