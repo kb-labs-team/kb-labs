@@ -59,20 +59,20 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 
 	suite.Step("preserve dirty workflow task worktree across daemon restart", []string{"S-198.8"}, func(ctx *cases.Context) error {
 		checkPreserved := func() (bool, error) {
-			res, err := runCLI(ctx, resolved, "logs", "query", "--json")
+			res, err := runCLI(ctx, resolved, "logs", "query", "--level", "warn", "--limit", "100", "--json")
 			if err != nil {
 				return false, err
 			}
 			if res.exitCode != 0 {
-				return false, fmt.Errorf("kb logs query --json exited %d: %s", res.exitCode, truncateOutput(res.stdout))
+				return false, fmt.Errorf("kb logs query --level warn --limit 100 --json exited %d: %s", res.exitCode, truncateOutput(res.stdout))
 			}
-			env, err := decodeEnvelope(res.stdout, "kb logs query --json")
+			env, err := decodeEnvelope(res.stdout, "kb logs query --level warn --limit 100 --json")
 			if err != nil {
 				return false, err
 			}
 			records := extractLogsArray(env)
 			if records == nil {
-				return false, errors.New("kb logs query --json omitted data.data.logs array")
+				return false, errors.New("kb logs query --level warn --limit 100 --json omitted data.data.logs array")
 			}
 			for _, raw := range records {
 				ws, _ := raw.(map[string]any)
@@ -83,12 +83,25 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 				if !strings.Contains(msg, "Preserved workflow worktree for recovery") {
 					continue
 				}
-				wsID := stringField(ws, "workspaceId")
+				fields, _ := ws["fields"].(map[string]any)
+				wsID := stringField(fields, "workspaceId")
+				if wsID == "" {
+					wsID = stringField(ws, "workspaceId")
+				}
+				if wsID == "" {
+					wsID = stringField(fields, "id")
+				}
 				if wsID == "" {
 					wsID = stringField(ws, "id")
 				}
-				wsStatus := stringField(ws, "status")
-				wsPath := stringField(ws, "path")
+				wsStatus := stringField(fields, "status")
+				if wsStatus == "" {
+					wsStatus = stringField(ws, "status")
+				}
+				wsPath := stringField(fields, "path")
+				if wsPath == "" {
+					wsPath = stringField(ws, "path")
+				}
 				if wsID == "" || wsStatus != "preserved" || !filepath.IsAbs(wsPath) {
 					return false, fmt.Errorf("invalid preserved workspace log record: id=%q status=%q path=%q", wsID, wsStatus, wsPath)
 				}
@@ -101,10 +114,36 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 		} else if found {
 			return nil
 		}
-		// Seed a dirty linked worktree and restart the platform host so the real
-		// workflow daemon emits "Preserved workflow worktree for recovery" on startup.
+		// Install and bind @kb-labs/adapters-workspace-worktree, seed a dirty linked worktree,
+		// restart the host, and wake the project runtime so the real workflow daemon emits
+		// "Preserved workflow worktree for recovery" on startup.
 		if strings.TrimSpace(resolved.PlatformRoot) != "" && strings.TrimSpace(resolved.ProjectDir) != "" {
-			wtDir := filepath.Join(resolved.ProjectDir, ".kb", "worktrees", "journey-dirty-recovery")
+			var prevWorkspaceAdapter string
+			if getRes, gErr := runCLI(ctx, resolved, "config", "get", "--scope", "platform", "platform.adapters.workspace", "--json"); gErr == nil && getRes.exitCode == 0 {
+				if env, dErr := decodeEnvelope(getRes.stdout, "config get platform.adapters.workspace"); dErr == nil {
+					if data, ok := env["data"].(map[string]any); ok {
+						prevWorkspaceAdapter = stringField(data, "value")
+					}
+				}
+			}
+			if instRes, err := runCLI(ctx, resolved, "marketplace", "install", "@kb-labs/adapters-workspace-worktree", "--scope", "platform", "--json"); err != nil {
+				return fmt.Errorf("install @kb-labs/adapters-workspace-worktree for S-198.8: %w", err)
+			} else if instRes.exitCode != 0 {
+				return fmt.Errorf("install @kb-labs/adapters-workspace-worktree exited %d: %s", instRes.exitCode, truncateOutput(instRes.stdout+instRes.stderr))
+			}
+			if bindRes, err := runCLI(ctx, resolved, "marketplace", "bind", "workspace", "@kb-labs/adapters-workspace-worktree"); err != nil {
+				return fmt.Errorf("bind workspace adapter for S-198.8: %w", err)
+			} else if bindRes.exitCode != 0 {
+				return fmt.Errorf("bind workspace adapter exited %d: %s", bindRes.exitCode, truncateOutput(bindRes.stdout+bindRes.stderr))
+			}
+			defer func() {
+				if prevWorkspaceAdapter != "" {
+					_, _ = runCLI(ctx, resolved, "config", "set", "--scope", "platform", "platform.adapters.workspace", prevWorkspaceAdapter, "--json")
+				} else {
+					_, _ = runCLI(ctx, resolved, "config", "unset", "--scope", "platform", "platform.adapters.workspace", "--json")
+				}
+			}()
+			wtDir := filepath.Join(resolved.ProjectDir, ".worktrees", "journey-dirty-recovery")
 			if err := seedDirtyWorktreeFixture(ctx, resolved.ProjectDir, wtDir); err != nil {
 				return fmt.Errorf("seed dirty worktree for S-198.8: %w", err)
 			}
@@ -113,6 +152,7 @@ func NewWorkflowResilienceSuite(cfg Config) *cases.Suite {
 			if out, err := restartCmd.CombinedOutput(); err != nil {
 				return fmt.Errorf("kb-create restart for S-198.8 failed: %w (%s)", err, truncateOutput(string(out)))
 			}
+			_, _ = runCLI(ctx, resolved, "workflow", "runs", "list", "--json")
 			deadline := time.Now().Add(30 * time.Second)
 			for time.Now().Before(deadline) {
 				if found, err := checkPreserved(); err == nil && found {

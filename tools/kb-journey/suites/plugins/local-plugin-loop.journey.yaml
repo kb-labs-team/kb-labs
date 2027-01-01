@@ -190,8 +190,8 @@ scenarios:
           - S-003.5
         fs:
           action: write
-          path: "${{ vars.scaffoldPluginDir }}/src/core/greeting.ts"
-          content: "export function formatGreeting(): string { return 'Hello, Updated demo loop!'; }\n"
+          path: "${{ vars.scaffoldPluginDir }}/src/core/hello.ts"
+          content: "import type { HelloInput, HelloResult } from '../contracts/index.js';\nexport function hello(_input: HelloInput): HelloResult { return { greeting: 'Hello, Updated demo loop!' }; }\n"
       - id: rebuild-demo
         name: Rebuild edited demo plugin
         cli:

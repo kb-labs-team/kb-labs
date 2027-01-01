@@ -60,6 +60,7 @@ scenarios:
           args:
             - "${{ vars.unknownCommand }}"
             - --json
+          cwd: "${{ env.KB_JOURNEY_EMPTY_HOME }}"
         expect:
           contains:
             - KB_RUNTIME_UNKNOWN_COMMAND

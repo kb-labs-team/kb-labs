@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"os/exec"
@@ -41,9 +42,11 @@ type Config struct {
 	ProjectDir   string
 	PlatformRoot string
 	RepoRoot     string
-	CLIBin       string
-	AdminToken   string
-	HomeDir      string
+	CLIBin        string
+	AdminToken    string
+	AdminEmail    string
+	AdminPassword string
+	HomeDir       string
 	Env          map[string]string
 	HTTPClient   *http.Client
 	CronWait     time.Duration
@@ -465,8 +468,23 @@ func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error
 	if strings.TrimSpace(cfg.ProjectID) == "" {
 		return errors.New("project ID is required for project MCP session checks")
 	}
-	if strings.TrimSpace(cfg.AdminToken) == "" {
-		return errors.New("admin bearer token is required for disposable MCP member checks")
+	if strings.TrimSpace(cfg.AdminToken) == "" && (strings.TrimSpace(cfg.AdminEmail) == "" || strings.TrimSpace(cfg.AdminPassword) == "") {
+		return errors.New("admin credentials or bearer token are required for disposable MCP member checks")
+	}
+
+	var adminSession *adminCookieSession
+	adminDo := func(reqCtx context.Context, method, path string, payload any) (int, map[string]any, error) {
+		if adminSession != nil {
+			return adminSession.doJSON(reqCtx, method, path, payload)
+		}
+		return gatewayJSON(reqCtx, cfg, method, path, cfg.AdminToken, payload)
+	}
+	if strings.TrimSpace(cfg.AdminEmail) != "" && strings.TrimSpace(cfg.AdminPassword) != "" {
+		sess, err := loginAdminCookieSession(baseContext(ctx.Ctx), cfg)
+		if err != nil {
+			return fmt.Errorf("authenticate admin cookie session for S-045.7: %w", err)
+		}
+		adminSession = sess
 	}
 
 	nonceBytes := make([]byte, 16)
@@ -484,14 +502,14 @@ func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
 		defer cancel()
 		if activationAttempted && memberID == "" {
-			status, users, _ := gatewayJSON(cleanupCtx, cfg, http.MethodGet, "/auth/users", cfg.AdminToken, nil)
+			status, users, _ := adminDo(cleanupCtx, http.MethodGet, "/auth/users", nil)
 			if status == http.StatusOK {
 				memberID = findUserIDByEmail(users, memberEmail)
 			}
 		}
 		if memberID != "" {
 			disablePath := "/auth/users/" + url.PathEscape(memberID) + "/disable"
-			status, _, err := gatewayJSON(cleanupCtx, cfg, http.MethodPost, disablePath, cfg.AdminToken, map[string]any{})
+			status, _, err := adminDo(cleanupCtx, http.MethodPost, disablePath, map[string]any{})
 			if (err != nil || status != http.StatusOK) && stepErr == nil {
 				stepErr = fmt.Errorf("could not disable disposable MCP member during cleanup (HTTP %d)", status)
 			}
@@ -499,7 +517,7 @@ func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error
 	}()
 
 	parent := baseContext(ctx.Ctx)
-	status, invite, err := gatewayJSON(parent, cfg, http.MethodPost, "/auth/invites", cfg.AdminToken, map[string]any{
+	status, invite, err := adminDo(parent, http.MethodPost, "/auth/invites", map[string]any{
 		"email": memberEmail,
 		"role":  "member",
 	})
@@ -529,7 +547,7 @@ func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error
 		return errors.New("disposable MCP member activation did not report ok=true")
 	}
 
-	status, users, err := gatewayJSON(parent, cfg, http.MethodGet, "/auth/users", cfg.AdminToken, nil)
+	status, users, err := adminDo(parent, http.MethodGet, "/auth/users", nil)
 	if err != nil || status != http.StatusOK {
 		return fmt.Errorf("list users returned HTTP %d", status)
 	}
@@ -555,7 +573,7 @@ func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error
 	}
 
 	disablePath := "/auth/users/" + url.PathEscape(memberID) + "/disable"
-	status, _, err = gatewayJSON(parent, cfg, http.MethodPost, disablePath, cfg.AdminToken, map[string]any{})
+	status, _, err = adminDo(parent, http.MethodPost, disablePath, map[string]any{})
 	if err != nil || status != http.StatusOK {
 		return fmt.Errorf("disposable MCP member disable returned HTTP %d", status)
 	}
@@ -574,7 +592,7 @@ func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error
 	}
 
 	enablePath := "/auth/users/" + url.PathEscape(memberID) + "/enable"
-	status, _, err = gatewayJSON(parent, cfg, http.MethodPost, enablePath, cfg.AdminToken, map[string]any{})
+	status, _, err = adminDo(parent, http.MethodPost, enablePath, map[string]any{})
 	if err != nil || status != http.StatusOK {
 		return fmt.Errorf("disposable MCP member re-enable returned HTTP %d", status)
 	}
@@ -1230,6 +1248,97 @@ func findUserIDByEmail(usersBody map[string]any, email string) string {
 		}
 	}
 	return ""
+}
+
+type adminCookieSession struct {
+	baseURL string
+	origin  string
+	client  *http.Client
+	csrf    string
+}
+
+func loginAdminCookieSession(ctx context.Context, cfg Config) (*adminCookieSession, error) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return nil, err
+	}
+	baseURL := strings.TrimRight(cfg.BaseURL, "/")
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	origin := parsed.Scheme + "://" + parsed.Host
+	client := &http.Client{Timeout: defaultHTTPTimeout, Jar: jar}
+	if cfg.HTTPClient != nil && cfg.HTTPClient.Transport != nil {
+		client.Transport = cfg.HTTPClient.Transport
+	}
+	sess := &adminCookieSession{
+		baseURL: baseURL,
+		origin:  origin,
+		client:  client,
+	}
+	status, body, err := sess.doJSON(ctx, http.MethodPost, "/auth/login", map[string]string{
+		"email":    cfg.AdminEmail,
+		"password": cfg.AdminPassword,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if status >= 400 {
+		return nil, fmt.Errorf("POST /auth/login returned HTTP %d: %v", status, body)
+	}
+	for _, c := range jar.Cookies(parsed) {
+		if c.Name == "kb_csrf" && strings.TrimSpace(c.Value) != "" {
+			sess.csrf = strings.TrimSpace(c.Value)
+			break
+		}
+	}
+	return sess, nil
+}
+
+func (s *adminCookieSession) doJSON(ctx context.Context, method, path string, payload any) (int, map[string]any, error) {
+	urlStr := s.baseURL + path
+	var bodyReader io.Reader
+	if payload != nil {
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return 0, nil, err
+		}
+		bodyReader = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, urlStr, bodyReader)
+	if err != nil {
+		return 0, nil, err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Origin", s.origin)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if s.csrf != "" && method != http.MethodGet && method != http.MethodHead {
+		req.Header.Set("X-CSRF-Token", s.csrf)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	var parsed map[string]any
+	_ = json.Unmarshal(raw, &parsed)
+	if parsedURL, pErr := url.Parse(s.baseURL); pErr == nil && s.client.Jar != nil {
+		for _, c := range s.client.Jar.Cookies(parsedURL) {
+			if c.Name == "kb_csrf" && strings.TrimSpace(c.Value) != "" {
+				s.csrf = strings.TrimSpace(c.Value)
+				break
+			}
+		}
+	}
+	return resp.StatusCode, parsed, nil
 }
 
 func gatewayJSON(ctx context.Context, cfg Config, method, path, token string, payload any) (int, map[string]any, error) {

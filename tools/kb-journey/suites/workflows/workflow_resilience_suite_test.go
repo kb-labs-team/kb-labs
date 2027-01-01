@@ -38,7 +38,7 @@ case "$*" in
       echo '{"ok":true,"data":[{"id":"run-proj-a-1","status":"success"}]}'
     fi
     ;;
-  "logs query --json")
+  "logs query --json"|"logs query --level warn --limit 100 --json")
     echo '{"ok":true,"data":{"data":{"logs":[{"msg":"Preserved workflow worktree for recovery","workspaceId":"ws-1","status":"preserved","path":"/tmp/preserved-ws","reason":"dirty"}]}}}'
     ;;
   "project list --json")

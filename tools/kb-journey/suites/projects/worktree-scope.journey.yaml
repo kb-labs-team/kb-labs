@@ -10,7 +10,9 @@ cases:
   - S-198.7
 vars:
   kbBin: kb
+  kbCreateBin: kb-create
   gitBin: git
+  platformRoot: "${{ env.KB_PLATFORM_ROOT }}"
   baseUrl: "http://127.0.0.1:4000"
   workRoot: worktree-scope-fixture
   projectAPath: worktree-scope-fixture/project-a
@@ -395,6 +397,47 @@ scenarios:
           cwd: "${{ vars.worktreeAPath }}"
           env:
             KB_PROJECT_ID: "${{ steps.lookup-b.out.projectId }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: install-worktree-adapter
+        name: Install @kb-labs/adapters-workspace-worktree at platform scope for worktree probe
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/adapters-workspace-worktree"
+            - --scope
+            - platform
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: bind-worktree-adapter
+        name: Bind platform.adapters.workspace to @kb-labs/adapters-workspace-worktree
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - bind
+            - workspace
+            - "@kb-labs/adapters-workspace-worktree"
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: restart-platform-for-worktree
+        name: Restart platform host to activate worktree workspace adapter
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - restart
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --json
+          cwd: "${{ vars.platformRoot }}"
         expect:
           exitCode: 0
           noSecret: true

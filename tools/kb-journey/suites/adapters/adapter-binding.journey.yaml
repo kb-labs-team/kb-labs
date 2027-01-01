@@ -513,7 +513,7 @@ scenarios:
             - --scope
             - platform
             - --link
-            - "${{ vars.adapterDir }}"
+            - "adapters/demo-adapter"
             - --json
           cwd: "${{ vars.platformRoot }}"
         expect:

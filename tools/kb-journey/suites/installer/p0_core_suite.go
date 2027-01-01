@@ -223,7 +223,12 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 			indexPath = strings.TrimSpace(v)
 		}
 		if indexPath != "" {
-			inheritRes, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "plan", "--json", "--platform-root", resolved.PlatformRoot, "--index", indexPath)
+			channel := string(readActiveReceiptChannel(resolved.PlatformRoot))
+			inheritArgs := []string{"plan", "--json", "--platform-root", resolved.PlatformRoot, "--index", indexPath}
+			if channel != "" {
+				inheritArgs = append(inheritArgs, "--platform-channel", channel)
+			}
+			inheritRes, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, inheritArgs...)
 			if err != nil {
 				return err
 			}
@@ -459,7 +464,15 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 	suite.Step("resolve platform root precedence strictly across flag, env, and default", []string{"S-348.9"}, func(ctx *cases.Context) error {
 		rootA := filepath.Join(resolved.PlatformRoot, "explicit-a")
 		rootB := filepath.Join(resolved.PlatformRoot, "env-b")
-		flagRes, err := runP0CLIWithEnv(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, []string{"KB_PLATFORM_ROOT=" + rootB}, "plan", "--platform-root", rootA, "--json")
+		channel := string(readActiveReceiptChannel(resolved.PlatformRoot))
+		baseArgs := func(extra ...string) []string {
+			args := append([]string{"plan"}, extra...)
+			if channel != "" {
+				args = append(args, "--platform-channel", channel)
+			}
+			return append(args, "--json")
+		}
+		flagRes, err := runP0CLIWithEnv(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, []string{"KB_PLATFORM_ROOT=" + rootB}, baseArgs("--platform-root", rootA)...)
 		if err != nil {
 			return err
 		}
@@ -467,7 +480,7 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 		if err != nil {
 			return err
 		}
-		envRes, err := runP0CLIWithEnv(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, []string{"KB_PLATFORM_ROOT=" + rootB}, "plan", "--json")
+		envRes, err := runP0CLIWithEnv(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, []string{"KB_PLATFORM_ROOT=" + rootB}, baseArgs()...)
 		if err != nil {
 			return err
 		}
@@ -475,7 +488,7 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 		if err != nil {
 			return err
 		}
-		defaultRes, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "plan", "--json")
+		defaultRes, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, baseArgs()...)
 		if err != nil {
 			return err
 		}
@@ -665,16 +678,26 @@ func readActiveReceiptChannel(platformRoot string) contracts.Channel {
 		}
 		var doc struct {
 			Plan struct {
-				Request struct {
+				PlatformChannel string `json:"platformChannel"`
+				Request         struct {
 					PlatformChannel string `json:"platformChannel"`
 					Channel         string `json:"channel"`
+					Platform        struct {
+						Channel string `json:"channel"`
+					} `json:"platform"`
 				} `json:"request"`
 			} `json:"plan"`
 		}
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			continue
 		}
-		ch := strings.TrimSpace(doc.Plan.Request.PlatformChannel)
+		ch := strings.TrimSpace(doc.Plan.PlatformChannel)
+		if ch == "" {
+			ch = strings.TrimSpace(doc.Plan.Request.Platform.Channel)
+		}
+		if ch == "" {
+			ch = strings.TrimSpace(doc.Plan.Request.PlatformChannel)
+		}
 		if ch == "" {
 			ch = strings.TrimSpace(doc.Plan.Request.Channel)
 		}

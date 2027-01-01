@@ -2,6 +2,8 @@ package host
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -292,8 +294,9 @@ func (f *LLMFixture) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Model string `json:"model"`
-		Input any    `json:"input"`
+		Model          string `json:"model"`
+		Input          any    `json:"input"`
+		EncodingFormat string `json:"encoding_format"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	model := strings.TrimSpace(req.Model)
@@ -301,12 +304,22 @@ func (f *LLMFixture) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 		model = f.Model
 	}
 	inputs := normalizeEmbeddingInputs(req.Input)
+	useBase64 := strings.EqualFold(strings.TrimSpace(req.EncodingFormat), "base64")
 	data := make([]map[string]any, 0, len(inputs))
 	for i, text := range inputs {
+		vec := deterministicEmbedding(text, 32)
+		var emb any = vec
+		if useBase64 {
+			buf := make([]byte, len(vec)*4)
+			for j, v := range vec {
+				binary.LittleEndian.PutUint32(buf[j*4:(j+1)*4], math.Float32bits(float32(v)))
+			}
+			emb = base64.StdEncoding.EncodeToString(buf)
+		}
 		data = append(data, map[string]any{
 			"object":    "embedding",
 			"index":     i,
-			"embedding": deterministicEmbedding(text, 32),
+			"embedding": emb,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -372,6 +385,9 @@ func synthesizeFixtureReply(messages []struct {
 		return "Completed tool inspection: " + toolSummary
 	}
 	lower := strings.ToLower(joined.String())
+	if strings.Contains(lower, "journey marker") {
+		return "OPENAI_MOCK_RESPONSE: deterministic loopback completion for journey marker."
+	}
 	if strings.Contains(lower, "src/plugins.ts") || strings.Contains(lower, "plugin") {
 		return "The plugin system loads plugins declared in src/plugins.ts and exposes their commands and routes through the platform runtime."
 	}

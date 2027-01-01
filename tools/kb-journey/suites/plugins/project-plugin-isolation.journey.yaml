@@ -284,6 +284,7 @@ scenarios:
         cases:
           - S-197.5
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - ops
@@ -300,6 +301,7 @@ scenarios:
         cases:
           - S-197.5
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - commit
@@ -451,12 +453,27 @@ scenarios:
         expect:
           exitCode: 0
       - id: install-deterministic-llm
-        name: Install @kb-labs/e2e-llm-deterministic adapter at platform scope
+        name: Install @kb-labs/e2e-llm-deterministic adapter at platform scope from staged local fixture
         cli:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
             - install
+            - "${{ env.KB_PLATFORM_ROOT }}/fixtures/llm-deterministic"
+            - --scope
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: trust-deterministic-llm
+        name: Trust grant @kb-labs/e2e-llm-deterministic adapter at platform scope
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - trust
+            - grant
             - "@kb-labs/e2e-llm-deterministic"
             - --scope
             - platform
