@@ -433,6 +433,109 @@ func TestGrantProjectPluginAccessRoleReportsPluginIDsWhenMissing(t *testing.T) {
 	}
 }
 
+func TestRegistryFixturesUpstreamProxyMode(t *testing.T) {
+	var upstream *LoopbackFixture
+	upstream, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, ".tgz"):
+			w.Header().Set("Content-Type", "application/gzip")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "clean-tarball-bytes:"+r.URL.Path)
+		default:
+			pkg := strings.TrimPrefix(r.URL.Path, "/")
+			writeJSON(w, http.StatusOK, map[string]any{
+				"name": pkg,
+				"dist": map[string]any{
+					"tarball": upstream.URL + "/" + pkg + "/-/pkg-1.0.0.tgz",
+				},
+			})
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = upstream.Close() }()
+
+	// Missing fixture: 404 only for @kb-labs/adapters-openai; proxy + rewrite for others.
+	missing, err := StartMissingRegistryFixture(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = missing.Close() }()
+
+	rMiss, err := http.Get(missing.URL + "/@kb-labs/adapters-openai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rMiss.Body.Close()
+	if rMiss.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing fixture adapters-openai metadata status = %d, want 404", rMiss.StatusCode)
+	}
+	rMissEnc, err := http.Get(missing.URL + "/%40kb-labs%2Fadapters-openai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rMissEnc.Body.Close()
+	if rMissEnc.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing fixture encoded adapters-openai metadata status = %d, want 404", rMissEnc.StatusCode)
+	}
+	rMissTgz, err := http.Get(missing.URL + "/@kb-labs/adapters-openai/-/adapters-openai-1.0.0.tgz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rMissTgz.Body.Close()
+	if rMissTgz.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing fixture adapters-openai tgz status = %d, want 404", rMissTgz.StatusCode)
+	}
+	rOther, err := http.Get(missing.URL + "/@kb-labs/core-runtime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherBody, _ := io.ReadAll(rOther.Body)
+	rOther.Body.Close()
+	if rOther.StatusCode != http.StatusOK {
+		t.Fatalf("missing fixture core-runtime status = %d, want 200", rOther.StatusCode)
+	}
+	if !strings.Contains(string(otherBody), missing.URL) || strings.Contains(string(otherBody), upstream.URL) {
+		t.Fatalf("expected metadata tarball URL rewritten to %s, got: %s", missing.URL, string(otherBody))
+	}
+
+	// Tampered fixture: corrupt only @kb-labs/adapters-openai .tgz; proxy others cleanly.
+	tampered, err := StartTamperedRegistryFixture(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tampered.Close() }()
+
+	rTampMeta, err := http.Get(tampered.URL + "/@kb-labs/adapters-openai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampMetaBody, _ := io.ReadAll(rTampMeta.Body)
+	rTampMeta.Body.Close()
+	if rTampMeta.StatusCode != http.StatusOK || !strings.Contains(string(tampMetaBody), tampered.URL) {
+		t.Fatalf("tampered fixture metadata status=%d body=%s", rTampMeta.StatusCode, string(tampMetaBody))
+	}
+	rTampTgz, err := http.Get(tampered.URL + "/@kb-labs/adapters-openai/-/adapters-openai-1.0.0.tgz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampTgzBody, _ := io.ReadAll(rTampTgz.Body)
+	rTampTgz.Body.Close()
+	if rTampTgz.StatusCode != http.StatusOK || string(tampTgzBody) != "tampered-archive-bytes-mismatching-integrity" {
+		t.Fatalf("tampered fixture adapters-openai tgz status=%d body=%q", rTampTgz.StatusCode, string(tampTgzBody))
+	}
+	rCleanTgz, err := http.Get(tampered.URL + "/@kb-labs/core-runtime/-/core-runtime-1.0.0.tgz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanTgzBody, _ := io.ReadAll(rCleanTgz.Body)
+	rCleanTgz.Body.Close()
+	if rCleanTgz.StatusCode != http.StatusOK || !strings.HasPrefix(string(cleanTgzBody), "clean-tarball-bytes:") {
+		t.Fatalf("tampered fixture core-runtime tgz status=%d body=%q", rCleanTgz.StatusCode, string(cleanTgzBody))
+	}
+}
+
 func TestCreateJourneyWorkflowCommandPluginEnvelopeFields(t *testing.T) {
 	pluginDir, _, err := CreateJourneyWorkflowCommandPlugin(t.TempDir())
 	if err != nil {

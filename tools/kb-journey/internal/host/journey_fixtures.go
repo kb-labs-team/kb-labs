@@ -85,22 +85,119 @@ func StartStageFixture(candidateID, sourceCommit string) (*LoopbackFixture, erro
 	return startLoopbackHTTP(mux)
 }
 
-// StartMissingRegistryFixture starts a loopback HTTP server returning 404 for all
-// release index and package requests (KB_MISSING_DEFAULT_REGISTRY).
-func StartMissingRegistryFixture() (*LoopbackFixture, error) {
-	return startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusNotFound, map[string]any{
-			"error": "Not found: default registry fixture intentionally missing",
-		})
-	}))
+// defaultTamperedMarketplaceAdapter is a Marketplace-only default package from
+// tools/kb-create/config/platform-release.jsonc (not a platform core adapter),
+// so platform download succeeds while Marketplace install/integrity fails closed.
+const defaultTargetMarketplaceAdapter = "@kb-labs/adapters-openai"
+
+func isTargetMarketplaceAdapterPath(r *http.Request) bool {
+	candidates := []string{r.URL.RawPath, r.URL.Path}
+	for _, raw := range candidates {
+		if raw == "" {
+			continue
+		}
+		lower := strings.ToLower(raw)
+		if unescaped, err := url.PathUnescape(raw); err == nil {
+			lower = strings.ToLower(unescaped)
+		}
+		if strings.Contains(lower, defaultTargetMarketplaceAdapter) || strings.Contains(lower, "adapters-openai-") {
+			return true
+		}
+	}
+	return false
+}
+
+func proxyRegistryRequest(w http.ResponseWriter, r *http.Request, upstreamBase, fixtureBase string) {
+	targetURL := strings.TrimRight(upstreamBase, "/") + r.URL.RequestURI()
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, nil)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": fmt.Sprintf("build upstream registry request: %v", err)})
+		return
+	}
+	for _, hdr := range []string{"Accept", "Authorization", "User-Agent"} {
+		if v := r.Header.Get(hdr); v != "" {
+			req.Header.Set(hdr, v)
+		}
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": fmt.Sprintf("upstream registry request failed: %v", err)})
+		return
+	}
+	defer resp.Body.Close()
+	ct := resp.Header.Get("Content-Type")
+	if ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	if r.Method == http.MethodHead {
+		w.WriteHeader(resp.StatusCode)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": fmt.Sprintf("read upstream registry response: %v", err)})
+		return
+	}
+	normUpstream := strings.TrimRight(upstreamBase, "/")
+	if !strings.HasSuffix(strings.ToLower(r.URL.Path), ".tgz") && strings.Contains(strings.ToLower(ct), "json") && normUpstream != "" && fixtureBase != "" {
+		body = bytes.ReplaceAll(body, []byte(normUpstream), []byte(fixtureBase))
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(body)
+}
+
+func firstNonEmptyURL(urls []string) string {
+	for _, u := range urls {
+		if trimmed := strings.TrimRight(strings.TrimSpace(u), "/"); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+// StartMissingRegistryFixture starts a loopback HTTP server returning 404 for
+// missing default-adapter requests (KB_MISSING_DEFAULT_REGISTRY). When an
+// upstreamURL is provided, only requests targeting defaultTargetMarketplaceAdapter
+// return 404 and all other requests are reverse-proxied to upstreamURL with
+// metadata tarball URLs rewritten to this fixture.
+func StartMissingRegistryFixture(upstreamURL ...string) (*LoopbackFixture, error) {
+	upstream := firstNonEmptyURL(upstreamURL)
+	var fx *LoopbackFixture
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if upstream == "" || isTargetMarketplaceAdapterPath(r) {
+			writeJSON(w, http.StatusNotFound, map[string]any{
+				"error": "Not found: default registry fixture intentionally missing",
+			})
+			return
+		}
+		proxyRegistryRequest(w, r, upstream, fx.URL)
+	})
+	var err error
+	fx, err = startLoopbackHTTP(handler)
+	return fx, err
 }
 
 // StartTamperedRegistryFixture starts a loopback npm/release registry whose
 // tarball integrity SHA-512 intentionally mismatches the served bytes so
-// integrity checks fail closed (KB_TAMPERED_DEFAULT_REGISTRY).
-func StartTamperedRegistryFixture() (*LoopbackFixture, error) {
+// integrity checks fail closed (KB_TAMPERED_DEFAULT_REGISTRY). When an
+// upstreamURL is provided, only .tgz requests for defaultTargetMarketplaceAdapter
+// are corrupted and all other requests are reverse-proxied to upstreamURL with
+// metadata tarball URLs rewritten to this fixture.
+func StartTamperedRegistryFixture(upstreamURL ...string) (*LoopbackFixture, error) {
+	upstream := firstNonEmptyURL(upstreamURL)
 	var fx *LoopbackFixture
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if upstream != "" {
+			if strings.HasSuffix(strings.ToLower(r.URL.Path), ".tgz") && isTargetMarketplaceAdapterPath(r) {
+				w.Header().Set("Content-Type", "application/gzip")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("tampered-archive-bytes-mismatching-integrity"))
+				return
+			}
+			proxyRegistryRequest(w, r, upstream, fx.URL)
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, ".tgz") {
 			w.Header().Set("Content-Type", "application/gzip")
 			w.WriteHeader(http.StatusOK)

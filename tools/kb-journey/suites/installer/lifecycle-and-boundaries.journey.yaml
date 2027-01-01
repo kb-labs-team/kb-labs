@@ -89,6 +89,8 @@ scenarios:
             - "${{ vars.secondaryPlatformRoot }}"
             - --gateway-url
             - "${{ vars.secondaryBaseUrl }}"
+            - --registry
+            - "${{ vars.registryUrl }}"
             - --binary-source
             - "${{ vars.binarySourceUrl }}"
         expect:
@@ -455,6 +457,8 @@ scenarios:
             - "${{ vars.installConfigYaml }}"
             - --index
             - "${{ vars.releaseIndexPath }}"
+            - --registry
+            - "${{ vars.registryUrl }}"
             - --binary-source
             - "${{ vars.binarySourceUrl }}"
             - --json
@@ -475,6 +479,8 @@ scenarios:
             - "${{ vars.installRequestJson }}"
             - --index
             - "${{ vars.releaseIndexPath }}"
+            - --registry
+            - "${{ vars.registryUrl }}"
             - --binary-source
             - "${{ vars.binarySourceUrl }}"
             - --json

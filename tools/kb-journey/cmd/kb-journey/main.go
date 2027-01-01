@@ -1644,11 +1644,15 @@ func runShardSpecIsolated(
 			defer func() { _ = stageFx.Close() }()
 			extraFixtureEnv["KB_STAGE_URL"] = stageFx.URL
 		}
-		if missingFx, err := host.StartMissingRegistryFixture(); err == nil {
+		upstreamReg := lookupSuiteEnv(provisionEnv, "KB_TEST_REGISTRY_URL")
+		if upstreamReg == "" {
+			upstreamReg = strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL"))
+		}
+		if missingFx, err := host.StartMissingRegistryFixture(upstreamReg); err == nil {
 			defer func() { _ = missingFx.Close() }()
 			extraFixtureEnv["KB_MISSING_DEFAULT_REGISTRY"] = missingFx.URL
 		}
-		if tamperedFx, err := host.StartTamperedRegistryFixture(); err == nil {
+		if tamperedFx, err := host.StartTamperedRegistryFixture(upstreamReg); err == nil {
 			defer func() { _ = tamperedFx.Close() }()
 			extraFixtureEnv["KB_TAMPERED_DEFAULT_REGISTRY"] = tamperedFx.URL
 		}
@@ -1684,11 +1688,6 @@ func runShardSpecIsolated(
 		timing.TeardownMs += time.Since(teardownStart).Milliseconds()
 	}()
 
-	if loadedSpec.Name == "auth-audit-and-actor-logs" && specManaged.CanStart() {
-		if err := installAuditDemoFixture(ctx, specManaged, specManaged.EnvMap(), ""); err != nil {
-			return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install @acme/audit-demo fixture for spec %q (S-479.4..6).", loadedSpec.Name), diag.WithCause(err.Error()))
-		}
-	}
 	if needsSecured {
 		if err := enableSecuredHostConfig(specManaged.PlatformRoot); err != nil {
 			return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to enable secured host config for spec %q.", loadedSpec.Name))
@@ -2009,6 +2008,9 @@ func runShardSpecIsolated(
 					return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to build/stage @kb-labs/e2e-llm-deterministic fixture for spec %q (S-350).", loadedSpec.Name))
 				}
 			case "auth-audit-and-actor-logs":
+				if err := installAuditDemoFixture(ctx, specManaged, specEnv, projADir); err != nil {
+					return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install @acme/audit-demo fixture for spec %q (S-479.4..6): %v", loadedSpec.Name, err), diag.WithCause(err.Error()))
+				}
 				if vasyaUID := specEnv["KB_JOURNEY_VASYA_USER_ID"]; vasyaUID != "" && specBaseURL != "" {
 					if gErr := host.GrantProjectPluginAccessRole(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, projAID, vasyaUID, "audit-demo-access", "@acme/audit-demo"); gErr != nil {
 						return nil, diag.Wrap(gErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to grant vasya @acme/audit-demo access role on %s: %v", projAID, gErr), diag.WithCause(gErr.Error()))
@@ -2744,10 +2746,14 @@ func installAuditDemoFixture(ctx context.Context, managed *host.ManagedHost, hos
 	if err != nil {
 		return err
 	}
-	if _, err := runManagedCLI(ctx, managed, hostEnv, managed.PlatformRoot, "marketplace", "install", pluginDir, "--scope", "platform", "--json"); err != nil {
+	activeRoot := filepath.Join(managed.PlatformRoot, "current")
+	if info, statErr := os.Stat(activeRoot); statErr != nil || !info.IsDir() {
+		activeRoot = managed.PlatformRoot
+	}
+	if _, err := runManagedCLI(ctx, managed, hostEnv, activeRoot, "marketplace", "install", pluginDir, "--scope", "platform", "--json"); err != nil {
 		return err
 	}
-	if _, err := runManagedCLI(ctx, managed, hostEnv, managed.PlatformRoot, "marketplace", "trust", "grant", pluginID, "--scope", "platform", "--json"); err != nil {
+	if _, err := runManagedCLI(ctx, managed, hostEnv, activeRoot, "marketplace", "trust", "grant", pluginID, "--scope", "platform", "--json"); err != nil {
 		return err
 	}
 	return nil
