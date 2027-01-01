@@ -89,6 +89,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
+            "data.key": platform.adapters.llm
+            "data.scope": platform
           noSecret: true
       - id: set-llm-api-key-ref
         name: Store literal OPENAI_API_KEY env reference at platform scope
@@ -109,6 +111,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
+            "data.key": platform.adapterOptions.llm.apiKey
+            "data.scope": platform
           noSecret: true
       - id: set-llm-base-url-from-project
         name: Set platform baseURL from inside registered project A and verify platform config scope
@@ -160,6 +164,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
+            "data.key": platform.adapterOptions.llm.baseURL
+            "data.scope": platform
           noSecret: true
       - id: set-llm-model
         name: Configure platform LLM model for mock provider verification
@@ -180,6 +186,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
+            "data.key": platform.adapterOptions.llm.model
+            "data.scope": platform
           noSecret: true
       - id: inspect-api-key-ref
         name: Confirm config get returns literal env reference without resolved secret

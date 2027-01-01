@@ -1693,6 +1693,67 @@ func uniqueSorted(in []string) []string {
 	return out
 }
 
+func scanDeadExecCommandRefs(suitesDir string) ([]string, error) {
+	var findings []string
+	err := filepath.WalkDir(suitesDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") {
+			return nil
+		}
+		fset := token.NewFileSet()
+		fileNode, parseErr := parser.ParseFile(fset, path, nil, 0)
+		if parseErr != nil {
+			return fmt.Errorf("parse %s: %w", path, parseErr)
+		}
+		rel, _ := filepath.Rel(suitesDir, path)
+		relSlash := filepath.ToSlash(rel)
+		ast.Inspect(fileNode, func(n ast.Node) bool {
+			assign, ok := n.(*ast.AssignStmt)
+			if !ok {
+				return true
+			}
+			for i, lhs := range assign.Lhs {
+				ident, ok := lhs.(*ast.Ident)
+				if !ok || ident.Name != "_" || i >= len(assign.Rhs) {
+					continue
+				}
+				rhs := unwrapParens(assign.Rhs[i])
+				var sel *ast.SelectorExpr
+				switch r := rhs.(type) {
+				case *ast.SelectorExpr:
+					sel = r
+				case *ast.CallExpr:
+					if s, ok := unwrapParens(r.Fun).(*ast.SelectorExpr); ok {
+						sel = s
+					}
+				}
+				if sel == nil {
+					continue
+				}
+				pkg, ok := sel.X.(*ast.Ident)
+				if ok && pkg.Name == "exec" && (sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext") {
+					findings = append(findings, fmt.Sprintf("%s:%d: dead `_ = exec.%s` marker", relSlash, fset.Position(assign.Pos()).Line, sel.Sel.Name))
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	return findings, err
+}
+
+func TestNoDeadExecCommandRefsInSuites(t *testing.T) {
+	findings, err := scanDeadExecCommandRefs(suitesRootDir(t))
+	if err != nil {
+		t.Fatalf("scanDeadExecCommandRefs failed: %v", err)
+	}
+	if len(findings) > 0 {
+		t.Fatalf("detected dead `_ = exec.Command*` bypass marker(s) in tools/kb-journey/suites/:\n  - %s", strings.Join(findings, "\n  - "))
+	}
+}
+
 func TestNoFakeSimulatorsClaimingCasesInSuites(t *testing.T) {
 	findings, err := scanFakeSimulators(suitesRootDir(t))
 	if err != nil {
@@ -2534,6 +2595,28 @@ func NewV8ScopeSuite(cond bool) {
 			if got[claim] != "NewV8ScopeSuite.Step" {
 				t.Fatalf("expected %s flagged as NewV8ScopeSuite.Step, got %+v", claim, got)
 			}
+		}
+	})
+
+	t.Run("rejects dead _ = exec.Command and _ = exec.CommandContext markers", func(t *testing.T) {
+		dir := t.TempDir()
+		bad := `package bad
+import "os/exec"
+func TestDeadMarker() {
+	_ = exec.Command
+	_ = exec.CommandContext
+	_ = exec.Command("echo", "never-run")
+}
+`
+		if err := os.WriteFile(filepath.Join(dir, "dead_marker_test.go"), []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		findings, err := scanDeadExecCommandRefs(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(findings) != 3 {
+			t.Fatalf("expected 3 dead exec.Command findings, got %+v", findings)
 		}
 	})
 }

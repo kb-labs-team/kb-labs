@@ -378,6 +378,7 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
+            "data.key": plugins.commit.scope.scopes
           noSecret: true
       - id: config-set-platform-unregistered
         name: Confirm platform-scoped config set succeeds outside registered projects
@@ -398,6 +399,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
+            "data.key": plugins.commit.scope.scopes
+            "data.scope": platform
           noSecret: true
       - id: config-get-project-unregistered
         name: Confirm unscoped config get fails with KB_PROJECT_UNKNOWN outside registered projects
@@ -705,8 +708,14 @@ scenarios:
             name: missing__tool_xyz
             arguments: {}
         expect:
+          status: 200
           contains:
-            - error
+            - KB_RUNTIME_MCP_UNKNOWN_TOOL
+            - missing__tool_xyz
+          jsonPath:
+            result.isError: true
+            result.structuredContent.ok: false
+            result.structuredContent.error.code: KB_RUNTIME_MCP_UNKNOWN_TOOL
           notContains:
             - KB_RUNTIME_UNEXPECTED
             - KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION
@@ -725,8 +734,9 @@ scenarios:
           body: '{"jsonrpc":"2.0",'
         expect:
           status: 400
-          contains:
-            - error
+          jsonPath:
+            ok: false
+            "error.code": KB_RUNTIME_INPUT_INVALID
           notContains:
             - KB_RUNTIME_UNEXPECTED
             - KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION

@@ -6,7 +6,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { MindServices } from './services';
+import { toMindCollection, type MindServices } from './services';
 import type { Chunk, IndexManifest } from './types';
 import { hashContent } from './types';
 import { type ChunkOptions } from './ingest/chunk';
@@ -38,7 +38,7 @@ async function removePaths(
 ): Promise<number> {
   const removedIds = manifest.chunks.filter((c) => paths.has(c.path)).map((c) => c.id);
   if (removedIds.length > 0) {
-    await services.vectorStore.delete(removedIds, indexId);
+    await services.vectorStore.delete(removedIds, toMindCollection(indexId));
   }
   manifest.chunks = manifest.chunks.filter((c) => !paths.has(c.path));
   for (const p of paths) {
@@ -72,7 +72,7 @@ async function addPaths(
 
   if (newChunks.length > 0) {
     const records = await embedChunks(newChunks, services.embeddings);
-    await services.vectorStore.upsert(records, opts.indexId);
+    await services.vectorStore.upsert(records, toMindCollection(opts.indexId));
     manifest.chunks.push(...newChunks);
   }
   return newChunks.length;

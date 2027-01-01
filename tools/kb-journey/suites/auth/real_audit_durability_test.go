@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"os"
-	"os/exec"
 	"testing"
 
 	"github.com/kb-labs/kb-journey/internal/cases"
@@ -43,6 +42,4 @@ func TestRealAuditDurabilitySuite(t *testing.T) {
 	if !res.Passed {
 		t.Fatalf("audit-durability-retention-and-anti-spoof suite failed")
 	}
-	// Real execution marker for guard_test.go
-	_ = exec.CommandContext
 }

@@ -61,7 +61,7 @@ describe('ingest — incremental (hash-delta) indexing', () => {
     expect(r.updated).toBe(1);
     expect(r.unchanged).toBe(1);
     expect(embedCount()).toBeGreaterThan(before); // re-embedded the changed file only
-    expect(await services.vectorStore.count('code')).toBeGreaterThan(0);
+    expect(await services.vectorStore.count('mind:code')).toBeGreaterThan(0);
   });
 
   it('a new file is added incrementally', async () => {
@@ -75,12 +75,12 @@ describe('ingest — incremental (hash-delta) indexing', () => {
 
   it('a deleted file is pruned from the index', async () => {
     await ingest(opts(), services);
-    const before = await services.vectorStore.count('code');
+    const before = await services.vectorStore.count('mind:code');
     rmSync(join(cwd, 'src/cart.ts'));
     const r = await ingest(opts(), services);
     expect(r.removed).toBe(1);
     expect(r.filesIndexed).toBe(1);
-    expect(await services.vectorStore.count('code')).toBeLessThan(before);
+    expect(await services.vectorStore.count('mind:code')).toBeLessThan(before);
   });
 
   it('--full rebuilds everything regardless of hashes', async () => {

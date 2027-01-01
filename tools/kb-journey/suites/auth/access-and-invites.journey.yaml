@@ -59,6 +59,9 @@ scenarios:
           useAuth: false
         expect:
           status: 401
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_REQUIRED
           noSecret: true
       - id: admin-login
         name: Sign in as configured secured administrator
@@ -300,7 +303,11 @@ scenarios:
         expect:
           status: 201
           contains:
-            - url
+            - '"resetUrl"'
+            - '/reset-password/'
+            - '"expiresAt"'
+          jsonPath:
+            ok: true
           noSecret: true
       - id: member-login-before-disable
         name: Acquire active member session before disabling user
@@ -354,6 +361,9 @@ scenarios:
             Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
         expect:
           status: 401
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_USER_INACTIVE
           noSecret: true
       - id: enable-member
         name: Re-enable member account via POST /auth/users/:id/enable
