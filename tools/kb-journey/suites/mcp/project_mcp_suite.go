@@ -524,7 +524,8 @@ func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error
 	if err != nil {
 		return fmt.Errorf("invite disposable MCP auth member: %w", err)
 	}
-	activationURL, _ := invite["activationUrl"].(string)
+	inviteData := unwrapGatewayData(invite)
+	activationURL, _ := inviteData["activationUrl"].(string)
 	parsedAct, parseErr := url.Parse(activationURL)
 	if status != http.StatusCreated || parseErr != nil || !strings.Contains(parsedAct.Path, "/activate/") {
 		return fmt.Errorf("disposable MCP member invite returned HTTP %d without a valid activation link", status)
@@ -543,7 +544,12 @@ func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error
 	if err != nil || (status != http.StatusOK && status != http.StatusCreated) {
 		return fmt.Errorf("disposable MCP member activation returned HTTP %d", status)
 	}
-	if okVal, _ := activation["ok"].(bool); !okVal {
+	activationData := unwrapGatewayData(activation)
+	okVal, _ := activation["ok"].(bool)
+	if !okVal {
+		okVal, _ = activationData["ok"].(bool)
+	}
+	if !okVal {
 		return errors.New("disposable MCP member activation did not report ok=true")
 	}
 
@@ -565,7 +571,11 @@ func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error
 		if err != nil || (status != http.StatusOK && status != http.StatusCreated) {
 			return fmt.Errorf("disposable MCP member login #%d returned HTTP %d", i+1, status)
 		}
-		tok, _ := login["accessToken"].(string)
+		loginData := unwrapGatewayData(login)
+		tok, _ := loginData["accessToken"].(string)
+		if tok == "" {
+			tok, _ = login["accessToken"].(string)
+		}
 		if tok == "" {
 			return fmt.Errorf("disposable MCP member login #%d returned no accessToken", i+1)
 		}
@@ -1234,8 +1244,18 @@ func assertHTTPErrorCode(status int, body map[string]any, wantStatus int, wantCo
 	return nil
 }
 
+func unwrapGatewayData(body map[string]any) map[string]any {
+	if data, ok := body["data"].(map[string]any); ok {
+		return data
+	}
+	return body
+}
+
 func findUserIDByEmail(usersBody map[string]any, email string) string {
 	rawUsers, _ := usersBody["users"].([]any)
+	if len(rawUsers) == 0 {
+		rawUsers, _ = unwrapGatewayData(usersBody)["users"].([]any)
+	}
 	for _, raw := range rawUsers {
 		u, ok := raw.(map[string]any)
 		if !ok {

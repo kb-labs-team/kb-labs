@@ -149,7 +149,7 @@ describe("LocalBuiltinAccess", () => {
     const otherPrincipals: AuthenticatedPrincipal[] = [
       { kind: "local", principalId: "other", tenantId: "tenant-2", userId: "local-admin" },
       { kind: "local", principalId: "other", tenantId: "local", userId: "someone-else" },
-      { kind: "human", userId: "local-admin", tenantId: "local", assurance: "password" },
+      { kind: "human", userId: "local-admin", tenantId: "local", assurance: "human-session" },
     ];
     for (const principal of otherPrincipals) {
       expect(await access.token(principal, PROJECT_ID, currentServer)).toBeNull();

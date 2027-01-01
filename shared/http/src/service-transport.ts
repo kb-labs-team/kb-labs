@@ -153,10 +153,17 @@ export class HttpServiceTransport implements IServiceTransport {
 
   async call(serviceId: string, req: ServiceTransportRequest): Promise<ServiceTransportResponse> {
     const { statusCode, headers, body } = await this._request(serviceId, req);
-    const payload = await body.json().catch(async () => {
-      const text = await body.text().catch(() => undefined);
-      return text ?? undefined;
-    });
+    const text = await body.text().catch(() => undefined);
+    let payload: unknown;
+    if (text === undefined || text.length === 0) {
+      payload = undefined;
+    } else {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = text;
+      }
+    }
     return { ok: statusCode < 400, statusCode, payload, metadata: headers as Record<string, string> };
   }
 

@@ -17,12 +17,12 @@ describe('OpenAI embedding usage', () => {
 
     expect(await adapter.embedWithUsage('one')).toEqual({ vectors: [[1, 2]], model: 'text-embedding-3-small', totalTokens: 7 });
     expect(create).toHaveBeenCalledTimes(1);
-    expect(create).toHaveBeenLastCalledWith({ model: 'text-embedding-3-small', input: 'one' });
+    expect(create).toHaveBeenLastCalledWith({ model: 'text-embedding-3-small', input: 'one', encoding_format: 'float' });
     expect(await adapter.embedBatchWithUsage(['one', 'two'])).toEqual({
       vectors: [[1, 2], [3, 4]], model: 'text-embedding-3-small', totalTokens: 11,
     });
     expect(create).toHaveBeenCalledTimes(2);
-    expect(create).toHaveBeenLastCalledWith({ model: 'text-embedding-3-small', input: ['one', 'two'] });
+    expect(create).toHaveBeenLastCalledWith({ model: 'text-embedding-3-small', input: ['one', 'two'], encoding_format: 'float' });
     expect(await adapter.embed('three')).toEqual([5, 6]);
     expect(await adapter.embedBatch(['three'])).toEqual([[5, 6]]);
     expect(await adapter.embedBatchWithUsage([])).toEqual({ vectors: [], model: 'text-embedding-3-small', totalTokens: 0 });
@@ -51,8 +51,8 @@ describe('OpenAI embedding usage', () => {
     const result = await adapter.embedBatchWithUsage(inputs);
 
     expect(create).toHaveBeenCalledTimes(2);
-    expect(create).toHaveBeenNthCalledWith(1, { model: 'text-embedding-3-small', input: inputs.slice(0, 512), dimensions: 256 });
-    expect(create).toHaveBeenNthCalledWith(2, { model: 'text-embedding-3-small', input: inputs.slice(512), dimensions: 256 });
+    expect(create).toHaveBeenNthCalledWith(1, { model: 'text-embedding-3-small', input: inputs.slice(0, 512), encoding_format: 'float', dimensions: 256 });
+    expect(create).toHaveBeenNthCalledWith(2, { model: 'text-embedding-3-small', input: inputs.slice(512), encoding_format: 'float', dimensions: 256 });
     expect(batch1.map((item) => item.index)).toEqual(batch1OrderBefore);
     expect(result.vectors).toHaveLength(514);
     expect(result.vectors[0]).toEqual(Array.from({ length: 256 }, () => 0));

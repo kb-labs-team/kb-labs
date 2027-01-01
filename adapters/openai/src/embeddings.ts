@@ -64,6 +64,7 @@ export class OpenAIEmbeddings implements IEmbeddings {
     return {
       model: this.model,
       input,
+      encoding_format: "float" as const,
       ...(this.configuredDimensions !== undefined ? { dimensions: this.configuredDimensions } : {}),
     };
   }

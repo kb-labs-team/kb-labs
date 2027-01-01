@@ -8,7 +8,7 @@
 
 import type { ICache } from '@kb-labs/core-platform';
 import type { TenantQuotas, TenantTier } from './types.js';
-import { DEFAULT_QUOTAS } from './types.js';
+import { DEFAULT_QUOTAS, getQuotasForTier } from './types.js';
 
 /**
  * Rate limit check result
@@ -51,7 +51,8 @@ export type RateLimitResource = 'requests' | 'workflows' | 'plugins';
 export class TenantRateLimiter {
   constructor(
     private cache: ICache,
-    private quotas: Map<string, TenantQuotas> = new Map()
+    private quotas: Map<string, TenantQuotas> = new Map(),
+    private defaultTier: TenantTier = 'free',
   ) {}
 
   /**
@@ -65,7 +66,7 @@ export class TenantRateLimiter {
     tenantId: string,
     resource: RateLimitResource
   ): Promise<RateLimitResult> {
-    const quota = this.quotas.get(tenantId) ?? DEFAULT_QUOTAS.free;
+    const quota = this.quotas.get(tenantId) ?? getQuotasForTier(this.defaultTier);
     const limit = this.getLimit(quota, resource);
     const window = this.getMinuteWindow();
     // key: ratelimit:tenant:<id>:<resource>:<YYYY-MM-DDTHH:MM>
@@ -105,7 +106,7 @@ export class TenantRateLimiter {
    * @param tokens    - Number of tokens consumed in this request (prompt + completion)
    */
   async trackTokens(tenantId: string, tokens: number): Promise<TokenLimitResult> {
-    const quota = this.quotas.get(tenantId) ?? DEFAULT_QUOTAS.free;
+    const quota = this.quotas.get(tenantId) ?? getQuotasForTier(this.defaultTier);
     const limit = quota.tokensPerDay;
     const day = this.getDayWindow();
     // key: ratelimit:tenant:<id>:tokens:<YYYY-MM-DD>
@@ -132,7 +133,7 @@ export class TenantRateLimiter {
    * Read current token consumption without incrementing.
    */
   async getTokenUsage(tenantId: string): Promise<TokenLimitResult> {
-    const quota = this.quotas.get(tenantId) ?? DEFAULT_QUOTAS.free;
+    const quota = this.quotas.get(tenantId) ?? getQuotasForTier(this.defaultTier);
     const limit = quota.tokensPerDay;
     const day = this.getDayWindow();
     const key = `ratelimit:tenant:${tenantId}:tokens:${day}`;

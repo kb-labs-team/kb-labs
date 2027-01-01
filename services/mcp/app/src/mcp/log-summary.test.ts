@@ -15,10 +15,14 @@ function createLogReader(queryImpl: ILogReader['query']): ILogReader {
     subscribe: vi.fn(() => () => undefined),
     getStats: vi.fn(async () => ({
       buffer: { size: 0, maxSize: 0, oldestTimestamp: null, newestTimestamp: null },
-      persistence: { available: false, count: 0, sizeBytes: 0 },
+      persistence: { totalLogs: 0, oldestTimestamp: 0, newestTimestamp: 0, sizeBytes: 0 },
     })),
-    isPersistenceAvailable: vi.fn(() => false),
-    isBufferAvailable: vi.fn(() => true),
+    getCapabilities: vi.fn(() => ({
+      hasBuffer: true,
+      hasPersistence: false,
+      hasSearch: false,
+      hasStreaming: false,
+    })),
   };
 }
 

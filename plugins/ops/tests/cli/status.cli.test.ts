@@ -138,7 +138,7 @@ describe('ops.status CLI', () => {
 
   // audit: ops-status-unknown-host
   it('returns OPS_HOST_NOT_FOUND when --host does not exist', async () => {
-    const { ctx } = makeCtx();
+    const { ctx, track } = makeCtx();
     const res = (await statusCmd.execute(ctx, { flags: { host: 'unknown', json: true } })) as {
       exitCode: number;
       result: { ok: boolean; error: { code: string } };
@@ -147,5 +147,8 @@ describe('ops.status CLI', () => {
     expect(res.exitCode).toBe(1);
     expect(res.result.ok).toBe(false);
     expect(res.result.error.code).toBe('OPS_HOST_NOT_FOUND');
+    expect(track).toHaveBeenCalledWith('ops.status.failed', {
+      errorCode: 'OPS_HOST_NOT_FOUND',
+    });
   });
 });

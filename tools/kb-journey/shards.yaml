@@ -46,13 +46,17 @@ shards:
       - suites/workflows/async-automation.journey.yaml
       - suites/workflows/workflow-controls.journey.yaml
       - suites/workflows/workflow-lifecycle.journey.yaml
-  - name: studio-live
+  - name: studio-live-agents
     tier: core
-    description: Studio agent chat experience, visuals, navigation, responsive routes, live i18n, release train UI, and parity
+    description: Studio agent chat experience
     specs:
-      - suites/studio/admin-and-settings-local.journey.yaml
       - suites/studio/agent-chat-experience.journey.yaml
       - suites/studio/agent-rethink-experience.journey.yaml
+  - name: studio-live-ui
+    tier: core
+    description: Studio visuals, navigation, responsive routes, live i18n, release train UI, and parity
+    specs:
+      - suites/studio/admin-and-settings-local.journey.yaml
       - suites/studio/marketplace-ux-and-adapters.journey.yaml
       - suites/studio/release-train-and-parity.journey.yaml
       - suites/studio/responsive-i18n-and-plugins.journey.yaml

@@ -80,14 +80,38 @@ function resolveDefaultSocketPath(configPath: string, explicitConfig: boolean): 
 const AGENT_CONFIG_PATH = agentConfigPath();
 const AGENT_VERSION = '0.1.0';
 
-async function parseTokenResponse(res: Response, context: string): Promise<TokenPair> {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function unwrapGatewayEnvelope(body: unknown, context: string): unknown {
+  if (!isPlainObject(body) || typeof body.ok !== 'boolean') {
+    return body;
+  }
+  if (body.ok === false) {
+    const errObj = isPlainObject(body.error) ? body.error : undefined;
+    const code = typeof errObj?.code === 'string' && errObj.code.length > 0 ? errObj.code : undefined;
+    const message = typeof errObj?.message === 'string' && errObj.message.length > 0 ? errObj.message : undefined;
+    const detail = code && message
+      ? `${code}: ${message}`
+      : (code ?? message ?? 'unknown error');
+    throw new Error(`${context}: gateway error envelope: ${detail}`);
+  }
+  if ('data' in body) {
+    return body.data;
+  }
+  return body;
+}
+
+export async function parseTokenResponse(res: Response, context: string): Promise<TokenPair> {
   if (!res.ok) { throw new Error(`${context}: HTTP ${res.status}`); }
   const ct = res.headers.get('content-type') ?? '';
   if (!ct.includes('application/json')) {
     throw new Error(`${context}: unexpected content-type: ${ct}`);
   }
   const body: unknown = await res.json();
-  const parsed = TokenPairSchema.safeParse(body);
+  const payload = unwrapGatewayEnvelope(body, context);
+  const parsed = TokenPairSchema.safeParse(payload);
   if (!parsed.success) {
     throw new Error(`${context}: invalid token response: ${parsed.error.message}`);
   }

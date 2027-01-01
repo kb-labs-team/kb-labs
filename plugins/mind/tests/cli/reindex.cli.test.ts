@@ -48,7 +48,7 @@ describe('@kb-labs/mind reindex CLI command', () => {
       chunks: expect.any(Number),
       durationMs: expect.any(Number),
     });
-    expect(await ws.services.vectorStore.count('code')).toBeGreaterThan(0);
+    expect(await ws.services.vectorStore.count('mind:code')).toBeGreaterThan(0);
     expect(ctx.ui.success).not.toHaveBeenCalled();
 
     const newFile = join(ws.cwd, 'src/orders.ts');

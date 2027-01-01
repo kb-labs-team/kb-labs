@@ -564,6 +564,9 @@ it.each(['current', 'unwritten', 'failed', 'missing', 'ambiguous'])('settles an 
     {name: 'fs_replace', input: {path, match, replacement: match}},
     {name: 'fs_read', input: {path}},
     {name: 'report', input: {answer: 'Saved', status: 'complete'}},
+    ...(kind === 'failed' || kind === 'missing' || kind === 'ambiguous'
+      ? [{name: 'report', input: {answer: 'Saved', status: 'complete'}}]
+      : []),
   );
   const events: AgentEvent[] = [];
   const result = await new SDKAgentRunner({

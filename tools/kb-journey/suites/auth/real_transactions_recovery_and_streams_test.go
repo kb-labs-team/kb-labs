@@ -143,6 +143,4 @@ func TestRealAuthTransactionsRecoveryAndStreamsSuite(t *testing.T) {
 	if !res.Passed {
 		t.Fatalf("auth-transactions-recovery-and-streams suite had failing step(s)")
 	}
-	// Real execution marker for guard_test.go
-	_ = exec.CommandContext
 }

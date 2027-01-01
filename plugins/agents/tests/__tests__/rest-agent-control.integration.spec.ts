@@ -35,7 +35,13 @@ vi.mock('@kb-labs/sdk', async importOriginal => {
       } : (messages: unknown, options: unknown) => new Promise(resolve => {
         provider.calls.push({ messages, options, resolve });
       }),
-      complete: async () => {
+      complete: async (_prompt: string, options?: { systemPrompt?: string }) => {
+        if (options?.systemPrompt?.includes('plan quality evaluator')) {
+          return {
+            content: 'SCORE: 0.90\nSPECIFICITY: 0.90\nACTIONABILITY: 0.90\nCOMPLETENESS: 0.90\nVERIFICATION: 0.90\nFEEDBACK:\nPlan meets quality threshold.',
+            usage: { promptTokens: 1, completionTokens: 1 },
+          };
+        }
         return { content: '{"risk":"low","verdict":"allow","rationale":"Supported"}', usage: { promptTokens: 1, completionTokens: 1 } };
       },
     }),
@@ -296,7 +302,9 @@ describe('real REST agent control and session stream', () => {
       await vi.waitFor(() => expect(provider.calls).toHaveLength(2));
       provider.calls[1]!.resolve(response('plan_write', { content: markdown }));
       await vi.waitFor(() => expect(provider.calls).toHaveLength(3));
-      provider.calls[2]!.resolve(response('report', { answer: markdown, confidence: 0.9 }));
+      provider.calls[2]!.resolve(response('plan_validate', {}));
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(4));
+      provider.calls[3]!.resolve(response('report', { answer: markdown, confidence: 0.9 }));
       await vi.waitFor(() => expect(events.some(event => event.kind === 'run:completed')).toBe(true));
       const manager = new SessionManager(dir);
       expect(events.find(event => event.kind === 'run:completed')).toMatchObject({ success: true });
@@ -376,16 +384,17 @@ it('keeps the same owned worktree through queue, plan approval, execution and lo
   const markdown = '# Plan\n\n## Task\nImprove value handling.\nKeep existing behavior compatible.\n\n## Phase 1\n- Update src/value.ts to handle the new value.\n- Add coverage in tests/value.test.ts.\n\n## Verification\n- Run `pnpm test value`.\n- Check the test results.';
   await reply(4, 'fs_read', { path: 'src/value.ts' });
   await reply(5, 'plan_write', { content: markdown });
-  await reply(6, 'report', { answer: markdown, confidence: 0.9 });
-  await idle(7);
+  await reply(6, 'plan_validate', {});
+  await reply(7, 'report', { answer: markdown, confidence: 0.9 });
+  await idle(8);
   const review = await getPlan.execute(ctx, { params: { sessionId } } as Parameters<typeof getPlan.execute>[1]);
   expect(review.plan?.executionOptions?.workspace?.sourceRef).toBe(checkout!.baseCommit);
   const input = { params: { sessionId }, body: { revision: review.revision } };
   await approve.execute(ctx, input as Parameters<typeof approve.execute>[1]);
   const execution = await executePlan.execute(ctx, input as Parameters<typeof executePlan.execute>[1]);
   expect(await getAgentWorkspace(execution.runId, dir)).toMatchObject({ rootPath: checkout!.rootPath });
-  await reply(7, 'report', { answer: 'Done' });
-  await idle(8);
+  await reply(8, 'report', { answer: 'Done' });
+  await idle(9);
   expect(readFileSync(join(dir, 'src/value.ts'), 'utf8')).toBe('original');
   expect(readFileSync(join(checkout!.rootPath, 'src/value.ts'), 'utf8')).toBe('isolated');
   await expect(start({ sessionId, task: 'Switch', workingDir: dir })).rejects.toThrow(/worktree|workspace/i);

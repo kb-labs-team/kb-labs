@@ -1910,7 +1910,7 @@ func TestPnpmUninstallRemovesInstalledArtifactsByPackageName(t *testing.T) {
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Runner: runner})).Uninstall(items); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.minimumReleaseAge=0", "@kb/platform"}
+	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.offline=true", "--config.minimumReleaseAge=0", "@kb/platform"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v", runner.calls)
 	}
@@ -1922,9 +1922,31 @@ func TestPnpmUninstallUsesRegistryConfigWithoutUnsupportedFlag(t *testing.T) {
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Registry: "https://registry.test", Runner: runner})).Uninstall([]contracts.Artifact{{ID: "platform", Package: "@kb/platform", Version: "2.0.0"}}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.minimumReleaseAge=0", "@kb/platform"}
+	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.offline=true", "--config.minimumReleaseAge=0", "@kb/platform"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v, want %q", runner.calls, want)
+	}
+}
+
+func TestPnpmUninstallSurfacesStderrTailInHumanError(t *testing.T) {
+	root := t.TempDir()
+	runner := &fakeRunner{
+		err: &externalCommandFailure{
+			exitCode:   1,
+			stderrTail: "ERR_PNPM_NO_OFFLINE_META missing metadata",
+			cause:      errors.New("exit status 1"),
+		},
+	}
+	err := (mustPnpm(t, PnpmConfig{Root: root, Runner: runner})).Uninstall([]contracts.Artifact{{ID: "platform", Package: "@kb/platform", Version: "2.0.0"}})
+	if err == nil {
+		t.Fatal("expected uninstall error")
+	}
+	var diagnostic *diag.Diag
+	if !errors.As(err, &diagnostic) {
+		t.Fatalf("expected *diag.Diag, got %T: %v", err, err)
+	}
+	if !strings.Contains(diagnostic.Message, "ERR_PNPM_NO_OFFLINE_META") {
+		t.Fatalf("expected stderr tail in diagnostic message, got %q", diagnostic.Message)
 	}
 }
 

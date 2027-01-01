@@ -22,7 +22,7 @@ describe('scaffold preview tool', () => {
 it('advertises generator options and rejects invalid inputs with actionable guidance', async () => {
   const logger = new NoOpLogger();
   const schema = JSON.stringify((await getScaffoldPreviewTool()).inputSchema);
-  expect(schema).toContain('"enum":["in-workspace","standalone"]');
+  expect(schema).toContain('"enum":["standalone","in-workspace"]');
   expect(schema).toContain('"studio"');
   const scope = await executeScaffoldPreview({ name: 'ops-board', scope: 'plugin' }, logger);
   expect(scope.isError).toBe(true);
@@ -42,7 +42,7 @@ it('reports invalid modes and preserves valid default and unscoped previews', as
   const logger = new NoOpLogger();
   const invalid = await executeScaffoldPreview({ name: 'ops-board', mode: 'project' }, logger);
   expect(invalid.isError).toBe(true);
-  expect(JSON.stringify(invalid)).toContain('in-workspace or standalone');
+  expect(JSON.stringify(invalid)).toContain('standalone or in-workspace');
   for (const args of [{ name: 'ops-board' }, { name: 'ops-board', scope: '', blocks: ['base', 'cli'] }]) {
     expect((await executeScaffoldPreview(args, logger)).isError).toBe(false);
   }

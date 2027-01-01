@@ -86,12 +86,11 @@ test('Studio /admin/audit renders calm hierarchy, filters, RBAC diff drawer, EN/
   // 1. Desktop (1440x900) /admin/audit view
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`${GATEWAY_URL}/admin/audit`, { waitUntil: 'domcontentloaded' })
-  await page.waitForTimeout(800)
 
   // Header must be read-only (0 solid primary CTAs) and expose secondary Export JSON.
+  await expect(page.getByRole('button', { name: /export json|экспорт json/i })).toBeVisible({ timeout: 10_000 })
   const header = page.locator('header, [data-testid="page-header"]').first()
   await expect(header.locator('button[data-variant="primary"], button.ant-btn-primary')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /export json|экспорт json/i })).toBeVisible({ timeout: 10_000 })
 
   // Table displays canonical dot-separated event codes and targetLabel.
   const firstAuditRow = page.locator('[data-testid="audit-row"], tbody tr').filter({ hasText: title }).first()
@@ -130,7 +129,6 @@ test('Studio /admin/audit renders calm hierarchy, filters, RBAC diff drawer, EN/
   await expect(ruOption).toBeVisible({ timeout: 10_000 })
   await ruOption.click()
   await page.goto(`${GATEWAY_URL}/admin/audit`, { waitUntil: 'domcontentloaded' })
-  await page.waitForTimeout(500)
   await expect(page.getByRole('heading', { name: 'Аудит' })).toBeVisible({ timeout: 10_000 })
   await expect(page.getByRole('button', { name: /экспорт json/i })).toBeVisible()
 
@@ -143,13 +141,13 @@ test('Studio /admin/audit renders calm hierarchy, filters, RBAC diff drawer, EN/
 
   // 2. Tablet (834x900) layout check — no horizontal overflow.
   await page.setViewportSize({ width: 834, height: 900 })
-  await page.waitForTimeout(400)
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   const tabletOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
   expect(tabletOverflow).toBe(false)
 
   // 3. Mobile (390x844) layout check — inset list with zero horizontal table scroll.
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.waitForTimeout(400)
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
   expect(mobileOverflow).toBe(false)
   await expect(page.locator('[data-testid="audit-mobile-list"]').first()).toBeVisible({ timeout: 10_000 })
