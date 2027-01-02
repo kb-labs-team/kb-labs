@@ -5,7 +5,7 @@ import {
   useLocale,
   type StudioSurfaceSlotProps,
 } from '@kb-labs/studio-hooks';
-import { UISkeleton, UITypographyText } from '@kb-labs/studio-ui-kit';
+import { UIIcon, UISkeleton, UITypographyText } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '../auth/auth-provider';
 import { useProjectContext } from './project-context-provider';
 import { useRegistryV2 } from './registry-v2-provider';
@@ -16,17 +16,30 @@ import styles from './surface-host-provider.module.css';
  * Data-free fallback rendered when a plugin surface is missing, forbidden,
  * version-incompatible, or crashes at runtime (`ADR-0075 §4`, `S-495.4`–`S-495.6`).
  * Intentionally omits `descriptor.props` and `descriptor.fallback.summary`.
+ * Optional `title` is passed ONLY for non-security states (`unavailable` / `failed` / `versionMismatch`).
  */
-function SurfaceFallbackCard({ label }: { label: string }) {
+function SurfaceFallbackCard({ label, title, icon = 'info-circle' }: {
+  label: string;
+  title?: string;
+  icon?: 'info-circle' | 'lock' | 'alert-circle';
+}) {
   return (
     <div
       role="status"
       data-kb-surface-fallback="true"
       className={styles.fallbackCard}
     >
-      <UITypographyText type="secondary" className={styles.fallbackText}>
-        {label}
-      </UITypographyText>
+      <UIIcon name={icon} size="sm" className={styles.fallbackIcon} />
+      <div className={styles.fallbackBody}>
+        {title && (
+          <UITypographyText className={styles.fallbackTitle}>
+            {title}
+          </UITypographyText>
+        )}
+        <UITypographyText type="secondary" className={styles.fallbackText}>
+          {label}
+        </UITypographyText>
+      </div>
     </div>
   );
 }
@@ -50,6 +63,7 @@ export function StudioSurfaceHostProvider({ children }: { children: React.ReactN
       if (descriptor.schema !== 'kb.studio-surface/1' || descriptor.provider !== 'plugin') {
         return (
           <SurfaceFallbackCard
+            title={descriptor.fallback?.title || undefined}
             label={t('shell.surface.unavailable', undefined, 'Surface unavailable')}
           />
         );
@@ -60,6 +74,7 @@ export function StudioSurfaceHostProvider({ children }: { children: React.ReactN
       if (!plugin || !surface) {
         return (
           <SurfaceFallbackCard
+            title={descriptor.fallback?.title || undefined}
             label={t('shell.surface.unavailable', undefined, 'Surface unavailable')}
           />
         );
@@ -72,6 +87,7 @@ export function StudioSurfaceHostProvider({ children }: { children: React.ReactN
       ) {
         return (
           <SurfaceFallbackCard
+            icon="lock"
             label={t('shell.surface.accessDenied', undefined, 'Access required to view this surface')}
           />
         );
@@ -80,6 +96,8 @@ export function StudioSurfaceHostProvider({ children }: { children: React.ReactN
       if (surface.propsVersion !== descriptor.propsVersion) {
         return (
           <SurfaceFallbackCard
+            icon="alert-circle"
+            title={descriptor.fallback?.title || undefined}
             label={t('shell.surface.versionMismatch', undefined, 'Incompatible surface version')}
           />
         );
@@ -89,6 +107,7 @@ export function StudioSurfaceHostProvider({ children }: { children: React.ReactN
       if (surface.placement !== 'both' && surface.placement !== effectivePlacement) {
         return (
           <SurfaceFallbackCard
+            title={descriptor.fallback?.title || undefined}
             label={t('shell.surface.unavailable', undefined, 'Surface unavailable')}
           />
         );
@@ -109,6 +128,8 @@ export function StudioSurfaceHostProvider({ children }: { children: React.ReactN
           loadingFallback={<UISkeleton active lines={2} />}
           errorFallback={(
             <SurfaceFallbackCard
+              icon="alert-circle"
+              title={descriptor.fallback?.title || undefined}
               label={t('shell.surface.failed', undefined, 'Could not load surface')}
             />
           )}

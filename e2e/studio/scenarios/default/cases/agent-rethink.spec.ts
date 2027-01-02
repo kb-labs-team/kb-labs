@@ -130,7 +130,34 @@ test('surfaces, workflow drafts, outcomes, logs handoff, and automation handoff 
   await expect(page.getByText('/observability/logs?source=worker')).toBeVisible({ timeout: 15_000 });
 });
 
-test('RBAC boundaries, workspace craft, CLI parity, resilience, i18n, and a11y @S-483.1 @S-483.2 @S-483.3 @S-483.4 @S-483.5 @S-483.6 @S-483.7 @S-483.8 @S-483.9 @S-484.1 @S-484.2 @S-484.3 @S-484.4 @S-484.5 @S-484.6 @S-484.7 @S-484.8 @S-484.9 @S-484.10 @S-484.11 @S-484.12 @S-485.1 @S-485.2 @S-485.3 @S-485.4 @S-485.5 @S-485.6 @S-485.7 @S-485.8 @S-485.9 @S-486.1 @S-486.2 @S-486.3 @S-486.4 @S-486.5 @S-486.6 @S-487.1 @S-487.2 @S-487.3 @S-487.4 @S-487.5 @S-487.6', async ({ page }) => {
+test('RBAC boundaries, workspace craft, CLI parity, resilience, i18n, and a11y @S-483.1 @S-483.2 @S-483.3 @S-483.4 @S-483.5 @S-483.6 @S-483.7 @S-483.8 @S-483.9 @S-483.10 @S-483.11 @S-484.1 @S-484.2 @S-484.3 @S-484.4 @S-484.5 @S-484.6 @S-484.7 @S-484.8 @S-484.9 @S-484.10 @S-484.11 @S-484.12 @S-485.1 @S-485.2 @S-485.3 @S-485.4 @S-485.5 @S-485.6 @S-485.7 @S-485.8 @S-485.9 @S-486.1 @S-486.2 @S-486.3 @S-486.4 @S-486.5 @S-486.6 @S-487.1 @S-487.2 @S-487.3 @S-487.4 @S-487.5 @S-487.6', async ({ page }) => {
+  const session = await createSession(page, 'm1a-rbac-errors');
+
+  // S-483.11: legacy pre-ADR-0067 /settings/mcp/servers route removed.
+  const legacyMcpRes = await page.request.get(GATEWAY + projectPath('settings/mcp/servers'));
+  expect(legacyMcpRes.status()).toBe(404);
+
+  // S-483.11: valid vendor run node IDs with dots/colons return 404 (not 500/400).
+  const missingRunRes = await page.request.get(GATEWAY + projectPath(`sessions/${session.id}/runs/worker.sub:123`));
+  expect(missingRunRes.status()).toBe(404);
+  const missingRunBody = await missingRunRes.json() as { error?: { code?: string } };
+  expect(missingRunBody.error?.code).toBe('KB_RUNTIME_RESOURCE_NOT_FOUND');
+
+  // S-483.11: path-traversal run node IDs return structured 400.
+  const invalidRunRes = await page.request.get(GATEWAY + projectPath(`sessions/${session.id}/runs/..%2Fetc%2Fpasswd`));
+  expect(invalidRunRes.status()).toBe(400);
+  const invalidRunBody = await invalidRunRes.json() as { error?: { code?: string } };
+  expect(invalidRunBody.error?.code).toBe('KB_RUNTIME_INPUT_INVALID');
+
+  // S-483.10: empty queue mutation returns structured 400.
+  const emptyQueueRes = await page.request.post(GATEWAY + projectPath(`sessions/${session.id}/queue`), {
+    headers: await buildStudioMutationHeaders(page, GATEWAY),
+    data: { id: 'empty-msg-1', text: '   ' },
+  });
+  expect(emptyQueueRes.status()).toBe(400);
+  const emptyQueueBody = await emptyQueueRes.json() as { error?: { code?: string } };
+  expect(emptyQueueBody.error?.code).toBe('KB_RUNTIME_INPUT_INVALID');
+
   await page.setViewportSize({ width: 1440, height: 900 });
   await openInstalledStudio(page, '/p/agent');
   await expect(page.getByRole('dialog', { name: /Swarm status|Статус роя/i })).toHaveCount(0);

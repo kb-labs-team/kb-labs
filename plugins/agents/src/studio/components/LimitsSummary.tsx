@@ -3,6 +3,7 @@ import {
   UIButton,
   UIIcon,
   UIProgress,
+  UISkeleton,
   UITag,
   UITypographyText,
   usePluginI18n,
@@ -15,6 +16,7 @@ interface LimitsSummaryProps {
   limits: AgentLimitsResponse | null | undefined;
   title?: string;
   variant?: 'compact' | 'section' | 'card';
+  isLoading?: boolean;
   isRefreshing?: boolean;
   refreshError?: string | null;
   onRefresh?: () => void;
@@ -54,6 +56,7 @@ export function LimitsSummary({
   limits,
   title,
   variant = 'compact',
+  isLoading = false,
   isRefreshing = false,
   refreshError = null,
   onRefresh,
@@ -68,17 +71,17 @@ export function LimitsSummary({
   const onlyNotChecked = snapshots.length > 0 && snapshots.every((s) => s.code === 'limits_not_checked');
   const anyStale = withWindows.some((s) => s.stale);
 
-  if (onlyUnsupported && !showWhenUnsupported) {
+  if (onlyUnsupported && !isLoading && !showWhenUnsupported) {
     return null;
   }
-  if (onlyUnsupported && !onRefresh && !refreshError) {
+  if (onlyUnsupported && !isLoading && !onRefresh && !refreshError) {
     return (
       <UITypographyText type="secondary" className={styles.unsupportedInline}>
         {t('limits.unsupported', undefined, 'Provider does not report remaining quota.')}
       </UITypographyText>
     );
   }
-  if (snapshots.length === 0 && !onRefresh && !refreshError) {
+  if (snapshots.length === 0 && !isLoading && !isRefreshing && !onRefresh && !refreshError) {
     return null;
   }
 
@@ -176,6 +179,10 @@ export function LimitsSummary({
               </div>
             </div>
           ))}
+        </div>
+      ) : (isLoading || isRefreshing) ? (
+        <div className={styles.loadingSkeleton} aria-busy="true">
+          <UISkeleton active lines={2} />
         </div>
       ) : onlyUnsupported ? (
         <UITypographyText type="secondary" className={styles.note}>

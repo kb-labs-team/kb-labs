@@ -8,7 +8,7 @@ import { createProjectSessionManager } from '../../core/index.js';
 import { ChangeStore } from '../../history/index.js';
 import { restoreChanges, type RollbackConflict } from '../../history/rollback.js';
 import { agentSessionNotFound } from './session-errors.js';
-import { assertHumanOperator } from './operator-gate.js';
+import { assertAgentCapability, assertHumanOperator } from './operator-gate.js';
 
 interface RollbackRequest {
   runId?: string;
@@ -27,6 +27,8 @@ export default defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput<RollbackRequest>): Promise<RollbackResponse> {
     try {
       assertHumanOperator(ctx);
+      assertAgentCapability(ctx, 'run');
+      assertAgentCapability(ctx, 'fs-write');
       const params = input.params as Record<string, string> | undefined;
       const sessionId = params?.sessionId;
       if (!sessionId) {throw new Error('Session ID is required');}

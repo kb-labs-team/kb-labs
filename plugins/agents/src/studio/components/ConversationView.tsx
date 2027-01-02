@@ -1508,7 +1508,8 @@ function FileChangesBlock({ sessionId, runId, turnId, fileChanges, token, t }: F
           </UIButton>
         </span>
       </div>
-      <UIList size="small" split={false} dataSource={visible} rowKey="changeId" renderItem={(change) => (
+      <ul className={styles.fileChangeList}>
+        {visible.map((change) => (
           <FileChangeRow
             key={change.changeId}
             change={change}
@@ -1518,7 +1519,8 @@ function FileChangesBlock({ sessionId, runId, turnId, fileChanges, token, t }: F
             token={token}
             t={t}
           />
-        )} />
+        ))}
+      </ul>
     </div>
   );
 }
@@ -1572,17 +1574,23 @@ function FileChangeRow({ change, sessionId, turnId, onDismiss, token, t }: FileC
     });
   };
 
-  const opTag = change.isNew
-    ? <UITag variant="success">{t('conversation.tagNew', undefined, 'new')}</UITag>
+  const opLabel = change.isNew
+    ? t('conversation.tagNew', undefined, 'new')
     : change.operation === 'delete'
-    ? <UITag variant="error">{t('conversation.tagDel', undefined, 'del')}</UITag>
-    : <UITag variant="info">{t('conversation.tagMod', undefined, 'mod')}</UITag>;
+      ? t('conversation.tagDel', undefined, 'del')
+      : t('conversation.tagMod', undefined, 'mod');
+  const opShort = change.isNew ? 'A' : change.operation === 'delete' ? 'D' : 'M';
+  const opTag = change.isNew
+    ? <UITag variant="success" className={styles.fileChangeTag}><span className={styles.tagFull}>{opLabel}</span><span className={styles.tagShort} aria-hidden="true">{opShort}</span></UITag>
+    : change.operation === 'delete'
+      ? <UITag variant="error" className={styles.fileChangeTag}><span className={styles.tagFull}>{opLabel}</span><span className={styles.tagShort} aria-hidden="true">{opShort}</span></UITag>
+      : <UITag variant="info" className={styles.fileChangeTag}><span className={styles.tagFull}>{opLabel}</span><span className={styles.tagShort} aria-hidden="true">{opShort}</span></UITag>;
 
   const approveLabel = t('conversation.approve', undefined, 'Approve');
   const rollbackLabel = t('conversation.rollback', undefined, 'Rollback');
 
   return (
-    <UIListItem className={styles.fileChangeItem}>
+    <li className={styles.fileChangeItem}>
       <div
         className={styles.fileChangeRow}
         style={{
@@ -1593,13 +1601,17 @@ function FileChangeRow({ change, sessionId, turnId, onDismiss, token, t }: FileC
         <UIButton variant="text" size="small" aria-expanded={open} aria-label={t('conversation.viewDiffAria', { path: change.filePath }, `View diff for ${change.filePath}`)}
           onClick={() => setOpen(value => !value)}
           className={styles.fileChangeButton}>
-        {opTag}
-        <span className={styles.fileChangeName} style={{ color: token.colorTextSecondary }}>
-          {change.filePath.split('/').pop() ?? change.filePath}
-        </span>
-        <span className={styles.fileChangeDir} style={{ color: token.colorTextTertiary }}>
-          {change.filePath.includes('/') ? change.filePath.slice(0, change.filePath.lastIndexOf('/')) : ''}
-        </span>
+          {opTag}
+          <span className={styles.fileChangeTextStack}>
+            <span className={styles.fileChangeName} style={{ color: token.colorText }}>
+              {change.filePath.split('/').pop() ?? change.filePath}
+            </span>
+            {change.filePath.includes('/') && (
+              <span className={styles.fileChangeDir} style={{ color: token.colorTextTertiary }}>
+                {change.filePath.slice(0, change.filePath.lastIndexOf('/'))}
+              </span>
+            )}
+          </span>
         </UIButton>
         {!change.approved && (
           <div className={styles.fileChangeActions} onClick={(e: React.MouseEvent) => e.stopPropagation()}>
@@ -1617,7 +1629,7 @@ function FileChangeRow({ change, sessionId, turnId, onDismiss, token, t }: FileC
           {diffError && <span className={styles.diffError} style={{ color: token.colorError }}>{t('conversation.diffLoadError', undefined, 'Failed to load diff')} <UIButton size="small" onClick={() => void refetchDiff()}>{t('conversation.retryDiff', undefined, 'Retry diff')}</UIButton></span>}
         </div>
       )}
-    </UIListItem>
+    </li>
   );
 }
 

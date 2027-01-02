@@ -5,8 +5,8 @@
 }
 
 .inspectorPanel > div[class*='header'] {
-  height: 48px;
-  min-height: 48px;
+  height: 44px;
+  min-height: 44px;
   padding: 0 10px 0 14px;
   justify-content: center;
   box-sizing: border-box;
@@ -35,6 +35,10 @@
   flex: 1;
 }
 
+.inspectorDrawer :global(.ant-drawer-header) {
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
 .inspectorDrawer :global(.ant-drawer-header-title) {
   min-width: 0;
   flex: 1 1 0;
@@ -50,20 +54,14 @@
   margin-inline-start: 8px;
 }
 
-@media (max-width: 767px) {
-  .inspectorDrawer :global(.ant-drawer-header) {
-    padding-top: 14px;
-  }
-}
-
 .inspectorTabs {
   width: 100%;
   min-width: 0;
 }
 
 .inspectorTabs :global(.ant-tabs-nav) {
-  margin: 0;
-  height: 47px;
+  margin: 0 !important;
+  height: 43px;
 }
 
 .inspectorTabs :global(.ant-tabs-nav::before) {
@@ -75,7 +73,8 @@
 }
 
 .inspectorTabs :global(.ant-tabs-tab) {
-  padding: 12px 0;
+  padding: 0 !important;
+  height: 43px;
   font-size: 12.5px;
   font-weight: 500;
 }

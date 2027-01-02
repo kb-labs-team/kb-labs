@@ -518,11 +518,22 @@ test.describe('Studio Shell External MCP Connect', () => {
       });
     } finally {
       if (mintedTokenId) {
-        let revokeRes = await request.post(`${gatewayBase}/auth/tokens/${encodeURIComponent(mintedTokenId)}/revoke`);
+        const gatewayHost = new URL(gatewayBase).hostname;
+        const csrfCookie = (await request.storageState()).cookies.find(
+          c => c.name === 'kb_csrf' && (gatewayHost === c.domain.replace(/^\./, '') || gatewayHost.endsWith(`.${c.domain.replace(/^\./, '')}`)),
+        );
+        const revokeHeaders = csrfCookie?.value ? { 'X-CSRF-Token': csrfCookie.value } : undefined;
+        let revokeRes = await request.post(
+          `${gatewayBase}/auth/tokens/${encodeURIComponent(mintedTokenId)}/revoke`,
+          revokeHeaders ? { headers: revokeHeaders } : undefined,
+        );
         if (!(revokeRes.headers()['content-type'] ?? '').includes('application/json')) {
-          revokeRes = await request.post(`${gatewayBase}/api/auth/tokens/${encodeURIComponent(mintedTokenId)}/revoke`);
+          revokeRes = await request.post(
+            `${gatewayBase}/api/auth/tokens/${encodeURIComponent(mintedTokenId)}/revoke`,
+            revokeHeaders ? { headers: revokeHeaders } : undefined,
+          );
         }
-        expect(revokeRes.ok()).toBe(true);
+        expect(revokeRes.ok(), `Revoke minted MCP token failed with HTTP ${revokeRes.status()}`).toBe(true);
       }
     }
   });

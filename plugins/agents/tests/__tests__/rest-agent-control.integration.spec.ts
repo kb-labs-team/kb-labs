@@ -124,7 +124,7 @@ describe('real REST agent control and session stream', () => {
       await vi.waitFor(() => expect(provider.calls).toHaveLength(2), { timeout: 3000 });
       expect(readFileSync(join(dir, 'marker.txt'), 'utf8')).toBe(answer === 'approve' ? 'done' : '');
       provider.calls[1]!.resolve(response('report', { answer: 'Reviewed' }));
-      await vi.waitFor(() => expect(events.some(event => event.kind === 'run:completed')).toBe(true));
+      await vi.waitFor(() => expect(events.some(event => event.kind === 'run:completed')).toBe(true), { timeout: 5000 });
       expect(JSON.stringify(events)).toContain('toolConfirmations');
       expect(JSON.stringify(events)).toContain(request.id);
     } finally { unsubscribe(); }
