@@ -435,9 +435,10 @@ scenarios:
           exitCode: 0
           contains:
             - '"hasPlan"'
-            - '"stale"'
+            - '"@kb-labs/commit"'
           jsonPath:
             ok: true
+            data.hasPlan: false
           noSecret: true
 
   - id: local-component-selection-and-sqlite-probe

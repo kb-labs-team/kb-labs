@@ -585,6 +585,269 @@ func SeedSecuredAuthFixtures(
 	return out, nil
 }
 
+// SecuredQuotaActors holds real multi-actor bearer/PAT/app tokens created via
+// public Gateway auth APIs for secured quota hierarchy Journey suites.
+type SecuredQuotaActors struct {
+	AdminToken        string
+	DeveloperToken    string
+	OrgMemberToken    string
+	ViewerToken       string
+	GuestToken        string
+	ProjectAdminToken string
+	VasyaPATToken     string
+	AppToken          string
+}
+
+// SeedSecuredQuotaActors provisions distinct real users (developer, org-member,
+// viewer, guest, project-admin, vasya+PAT) and a real Platform App (`kbl_app_*`)
+// on a booted secured multi-tenant Gateway, returning real tokens for each actor.
+func SeedSecuredQuotaActors(
+	ctx context.Context,
+	baseURL, adminEmail, adminPass, actorPass, projectAID, projectBID string,
+) (SecuredQuotaActors, error) {
+	var out SecuredQuotaActors
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" || adminEmail == "" || adminPass == "" || actorPass == "" {
+		return out, fmt.Errorf("baseURL, adminEmail, adminPass, and actorPass are required")
+	}
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return out, err
+	}
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	parsedBase, err := url.Parse(baseURL)
+	if err != nil {
+		return out, err
+	}
+	csrfToken := func() string {
+		for _, c := range jar.Cookies(parsedBase) {
+			if strings.Contains(strings.ToLower(c.Name), "csrf") {
+				return c.Value
+			}
+		}
+		return ""
+	}
+	doJSON := func(method, path string, body any) (int, map[string]any, error) {
+		var rdr io.Reader
+		if body != nil {
+			b, mErr := json.Marshal(body)
+			if mErr != nil {
+				return 0, nil, mErr
+			}
+			rdr = bytes.NewReader(b)
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, method, baseURL+path, rdr)
+		if reqErr != nil {
+			return 0, nil, reqErr
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Origin", baseURL)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if tok := csrfToken(); tok != "" {
+			req.Header.Set("X-CSRF-Token", tok)
+		}
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			return 0, nil, doErr
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		var doc map[string]any
+		_ = json.Unmarshal(raw, &doc)
+		return resp.StatusCode, doc, nil
+	}
+	extractActivationToken := func(inv map[string]any) string {
+		if tok := extractNestedString(inv, "activationToken", "data.activationToken", "token", "data.token"); tok != "" {
+			return tok
+		}
+		rawURL := extractNestedString(inv, "activationUrl", "data.activationUrl")
+		if rawURL == "" {
+			return ""
+		}
+		u, parseErr := url.Parse(rawURL)
+		path := rawURL
+		if parseErr == nil {
+			path = u.Path
+		}
+		const prefix = "/activate/"
+		if idx := strings.Index(path, prefix); idx >= 0 {
+			encoded := strings.TrimSpace(path[idx+len(prefix):])
+			if decoded, unescErr := url.PathUnescape(encoded); unescErr == nil && decoded != "" {
+				return decoded
+			}
+			return encoded
+		}
+		return ""
+	}
+	loginCLI := func(email, password string) (string, error) {
+		payload, _ := json.Marshal(map[string]string{"email": email, "password": password})
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/auth/login/cli", bytes.NewReader(payload))
+		if reqErr != nil {
+			return "", reqErr
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, doErr := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+		if doErr != nil {
+			return "", doErr
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode >= 400 {
+			return "", fmt.Errorf("POST /auth/login/cli for %s returned %d: %s", email, resp.StatusCode, strings.TrimSpace(string(raw)))
+		}
+		var doc map[string]any
+		_ = json.Unmarshal(raw, &doc)
+		tok := extractNestedString(doc, "accessToken", "data.accessToken")
+		if tok == "" {
+			return "", fmt.Errorf("POST /auth/login/cli for %s returned no accessToken", email)
+		}
+		return tok, nil
+	}
+	reloginAdmin := func() error {
+		st, doc, lErr := doJSON(http.MethodPost, "/auth/login", map[string]any{
+			"email":    adminEmail,
+			"password": adminPass,
+		})
+		if lErr != nil || st >= 400 {
+			return fmt.Errorf("admin login failed (status=%d code=%s err=%v)", st, extractNestedString(doc, "error.code", "error"), lErr)
+		}
+		return nil
+	}
+	createActivateAndMint := func(email string, orgRoleIds []string, projectPolicies []map[string]any) (string, error) {
+		if err := reloginAdmin(); err != nil {
+			return "", err
+		}
+		body := map[string]any{
+			"email":      email,
+			"orgRoleIds": orgRoleIds,
+		}
+		if len(projectPolicies) > 0 {
+			body["projectPolicies"] = projectPolicies
+		}
+		st, inv, iErr := doJSON(http.MethodPost, "/auth/invites", body)
+		if iErr != nil || st >= 400 {
+			return "", fmt.Errorf("invite %s failed (status=%d code=%s err=%v)", email, st, extractNestedString(inv, "error.code", "error"), iErr)
+		}
+		tok := extractActivationToken(inv)
+		if tok == "" {
+			return "", fmt.Errorf("invite %s returned no activation token", email)
+		}
+		actSt, actDoc, aErr := doJSON(http.MethodPost, "/auth/activate", map[string]any{
+			"token":    tok,
+			"password": actorPass,
+		})
+		if aErr != nil || actSt >= 400 {
+			return "", fmt.Errorf("activate %s failed (status=%d code=%s err=%v)", email, actSt, extractNestedString(actDoc, "error.code", "error"), aErr)
+		}
+		return loginCLI(email, actorPass)
+	}
+
+	adminTok, err := loginCLI(adminEmail, adminPass)
+	if err != nil {
+		return out, fmt.Errorf("admin CLI token: %w", err)
+	}
+	out.AdminToken = adminTok
+
+	var devPolicies []map[string]any
+	var projAdminPolicies []map[string]any
+	var viewerPolicies []map[string]any
+	if projectAID != "" {
+		devPolicies = append(devPolicies, map[string]any{"projectId": projectAID, "roleIds": []string{"developer"}})
+		projAdminPolicies = append(projAdminPolicies, map[string]any{"projectId": projectAID, "roleIds": []string{"project-admin"}})
+		viewerPolicies = append(viewerPolicies, map[string]any{"projectId": projectAID, "roleIds": []string{"viewer"}})
+	}
+	if projectBID != "" {
+		devPolicies = append(devPolicies, map[string]any{"projectId": projectBID, "roleIds": []string{"developer"}})
+	}
+
+	if out.DeveloperToken, err = createActivateAndMint("quota-developer@kb-labs.local", []string{"org-member"}, devPolicies); err != nil {
+		return out, err
+	}
+	if out.OrgMemberToken, err = createActivateAndMint("quota-org-member@kb-labs.local", []string{"org-member"}, nil); err != nil {
+		return out, err
+	}
+	if out.ViewerToken, err = createActivateAndMint("quota-viewer@kb-labs.local", []string{"org-member"}, viewerPolicies); err != nil {
+		return out, err
+	}
+	if out.GuestToken, err = createActivateAndMint("quota-guest@kb-labs.local", []string{"guest"}, nil); err != nil {
+		return out, err
+	}
+	if out.ProjectAdminToken, err = createActivateAndMint("quota-project-admin@kb-labs.local", []string{"org-member"}, projAdminPolicies); err != nil {
+		return out, err
+	}
+
+	// Provision vasya + delegated kbl_pat_* token.
+	if err := reloginAdmin(); err != nil {
+		return out, err
+	}
+	st, inv, iErr := doJSON(http.MethodPost, "/auth/invites", map[string]any{
+		"email":      "quota-vasya@kb-labs.local",
+		"orgRoleIds": []string{"org-member"},
+	})
+	if iErr != nil || st >= 400 {
+		return out, fmt.Errorf("invite quota-vasya failed (status=%d code=%s err=%v)", st, extractNestedString(inv, "error.code", "error"), iErr)
+	}
+	vasyaActTok := extractActivationToken(inv)
+	if vasyaActTok == "" {
+		return out, fmt.Errorf("invite quota-vasya returned no activation token")
+	}
+	if actSt, actDoc, aErr := doJSON(http.MethodPost, "/auth/activate", map[string]any{
+		"token":    vasyaActTok,
+		"password": actorPass,
+	}); aErr != nil || actSt >= 400 {
+		return out, fmt.Errorf("activate quota-vasya failed (status=%d code=%s err=%v)", actSt, extractNestedString(actDoc, "error.code", "error"), aErr)
+	}
+	if lSt, lDoc, lErr := doJSON(http.MethodPost, "/auth/login", map[string]any{
+		"email":    "quota-vasya@kb-labs.local",
+		"password": actorPass,
+	}); lErr != nil || lSt >= 400 {
+		return out, fmt.Errorf("login quota-vasya failed (status=%d code=%s err=%v)", lSt, extractNestedString(lDoc, "error.code", "error"), lErr)
+	}
+	if pSt, pDoc, pErr := doJSON(http.MethodPost, "/auth/tokens", map[string]any{
+		"name":    "journey-quota-vasya-pat",
+		"profile": "all",
+		"purpose": "mcp",
+	}); pErr != nil || pSt >= 400 {
+		return out, fmt.Errorf("create quota-vasya PAT failed (status=%d code=%s err=%v)", pSt, extractNestedString(pDoc, "error.code", "error"), pErr)
+	} else {
+		out.VasyaPATToken = extractNestedString(pDoc, "token", "accessToken", "data.token", "data.accessToken")
+		if out.VasyaPATToken == "" {
+			return out, fmt.Errorf("create quota-vasya PAT returned empty token")
+		}
+	}
+
+	// Provision a real kbl_app_* Platform App token as admin (cookie+CSRF session).
+	if err := reloginAdmin(); err != nil {
+		return out, err
+	}
+	appBody := map[string]any{
+		"name": "journey-quota-app",
+		"permissions": map[string]any{
+			"platform": map[string]any{
+				"llm": map[string]any{
+					"models": []string{"small"},
+				},
+			},
+		},
+	}
+	if projectAID != "" {
+		appBody["projectId"] = projectAID
+	}
+	if aSt, aDoc, aErr := doJSON(http.MethodPost, "/auth/apps", appBody); aErr != nil || aSt >= 400 {
+		return out, fmt.Errorf("create quota Platform App failed (status=%d code=%s err=%v)", aSt, extractNestedString(aDoc, "error.code", "error"), aErr)
+	} else {
+		out.AppToken = extractNestedString(aDoc, "token", "data.token")
+		if out.AppToken == "" {
+			return out, fmt.Errorf("create quota Platform App returned empty token")
+		}
+	}
+
+	return out, nil
+}
+
 // SetProjectVisibility updates a project's visibility ("organization" or
 // "private") via PUT /api/v1/projects/<projectID>/access using an
 // authenticated admin cookie+CSRF session.

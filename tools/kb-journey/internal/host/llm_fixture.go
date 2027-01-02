@@ -115,13 +115,18 @@ func (f *LLMFixture) handleChatCompletions(w http.ResponseWriter, r *http.Reques
 		model = f.Model
 	}
 	hasToolResult := false
+	forbidTools := false
 	for _, m := range req.Messages {
 		if m.Role == "tool" {
 			hasToolResult = true
-			break
+		}
+		if m.Role == "user" {
+			if s, ok := m.Content.(string); ok && strings.Contains(strings.ToLower(s), "do not use tools") {
+				forbidTools = true
+			}
 		}
 	}
-	emitToolCall := len(req.Tools) > 0 && !hasToolResult && strings.TrimSpace(req.Tools[0].Function.Name) != ""
+	emitToolCall := !forbidTools && len(req.Tools) > 0 && !hasToolResult && strings.TrimSpace(req.Tools[0].Function.Name) != ""
 	created := time.Now().UTC().Unix()
 	id := fmt.Sprintf("chatcmpl-journey-%d", created)
 
@@ -385,6 +390,30 @@ func synthesizeFixtureReply(messages []struct {
 		return "Completed tool inspection: " + toolSummary
 	}
 	lower := strings.ToLower(joined.String())
+	if strings.Contains(lower, "50") && strings.Contains(lower, "numbered") && strings.Contains(lower, "line") {
+		var sb strings.Builder
+		for i := 1; i <= 50; i++ {
+			if i > 1 {
+				sb.WriteByte('\n')
+			}
+			fmt.Fprintf(&sb, "%d. Fixture numbered line %d for streaming verification.", i, i)
+		}
+		return sb.String()
+	}
+	if strings.Contains(lower, "heading") && strings.Contains(lower, "150") && strings.Contains(lower, "word") {
+		const seed = "deterministic loopback fixture output provides consistent markdown formatting for live studio rendering verification across desktop and narrow viewports without external network latency"
+		seedWords := strings.Fields(seed)
+		words := make([]string, 0, 150)
+		for len(words) < 150 {
+			for _, w := range seedWords {
+				if len(words) == 150 {
+					break
+				}
+				words = append(words, w)
+			}
+		}
+		return "# Deterministic Fixture Summary\n\n" + strings.Join(words, " ") + "."
+	}
 	if strings.Contains(lower, "journey marker") {
 		return "OPENAI_MOCK_RESPONSE: deterministic loopback completion for journey marker."
 	}

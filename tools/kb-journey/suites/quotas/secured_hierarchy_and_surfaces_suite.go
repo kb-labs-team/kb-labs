@@ -141,7 +141,7 @@ func NewSecuredHierarchyAndSurfacesSuite(cfg Config) *cases.Suite {
 
 		// Exhaust user-1 in project-a ($20/day under user_default).
 		u1Call1, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", user1Tok, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "s484-3-u1-1"}},
 		}, map[string]string{"x-kb-project-id": projectA})
@@ -152,7 +152,7 @@ func NewSecuredHierarchyAndSurfacesSuite(cfg Config) *cases.Suite {
 			return fmt.Errorf("S-501.3: expected HTTP 200 for user-1/project-a first call, got %d (%s)", u1Call1.status, truncateSnippet(string(u1Call1.body), 200))
 		}
 		u1Call2, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", user1Tok, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "s484-3-u1-2"}},
 		}, map[string]string{"x-kb-project-id": projectA})
@@ -165,7 +165,7 @@ func NewSecuredHierarchyAndSurfacesSuite(cfg Config) *cases.Suite {
 
 		// user-2 in project-b MUST NOT be blocked by user-1 / project-a exhaustion.
 		u2Call1, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", user2Tok, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "s484-3-u2-1"}},
 		}, map[string]string{"x-kb-project-id": projectB})
@@ -222,7 +222,7 @@ func NewSecuredHierarchyAndSurfacesSuite(cfg Config) *cases.Suite {
 			return fmt.Errorf("S-501.3: before stats: %w", err)
 		}
 		blockedTenantResp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "s484-3-tenant-blocked"}},
 		}, nil)
@@ -255,7 +255,7 @@ func NewSecuredHierarchyAndSurfacesSuite(cfg Config) *cases.Suite {
 			return fmt.Errorf("S-501.3: tenant +25%% boost: %w", err)
 		}
 		afterBoostResp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "s484-3-tenant-boosted"}},
 		}, nil)
@@ -280,8 +280,11 @@ func NewSecuredHierarchyAndSurfacesSuite(cfg Config) *cases.Suite {
 		if _, err := requireJSONStatus(ctx, resolved, res, 0, "S-501.4"); err != nil {
 			return err
 		}
-		// Forged/missing executionRequestId on /api/v1/internal/adapter-call must fail closed 403.
-		resp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/internal/adapter-call", "", map[string]any{
+		// Forged/missing executionRequestId on project-scoped /rest/internal/adapter-call must fail closed 401/403.
+		if resolved.ProjectID == "" {
+			return fmt.Errorf("S-501.4: KB_PROJECT_ID is required to test /api/v1/projects/<id>/rest/internal/adapter-call")
+		}
+		resp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/projects/"+resolved.ProjectID+"/rest/internal/adapter-call", "", map[string]any{
 			"adapter": "llm",
 			"method":  "complete",
 			"args":    []any{},
@@ -290,7 +293,7 @@ func NewSecuredHierarchyAndSurfacesSuite(cfg Config) *cases.Suite {
 			return err
 		}
 		if resp.status != http.StatusForbidden && resp.status != http.StatusUnauthorized {
-			return fmt.Errorf("S-501.4: expected 401/403 on unauthenticated /api/v1/internal/adapter-call, got %d", resp.status)
+			return fmt.Errorf("S-501.4: expected 401/403 on unauthenticated /api/v1/projects/%s/rest/internal/adapter-call, got %d", resolved.ProjectID, resp.status)
 		}
 		return nil
 	})
@@ -512,7 +515,7 @@ func NewSecuredHierarchyAndSurfacesSuite(cfg Config) *cases.Suite {
 		}
 		if resolved.PATToken != "" {
 			patResp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.PATToken, map[string]any{
-				"model":    "gpt-4o-mini",
+				"model":    "small",
 				"messages": []map[string]string{{"role": "user", "content": "pat check"}},
 			}, nil)
 			if err != nil {
@@ -529,7 +532,7 @@ func NewSecuredHierarchyAndSurfacesSuite(cfg Config) *cases.Suite {
 			"permissions": map[string]any{
 				"platform": map[string]any{
 					"llm": map[string]any{
-						"models": []string{"gpt-4o-mini"},
+						"models": []string{"small"},
 					},
 				},
 			},
@@ -599,7 +602,7 @@ func NewSecuredHierarchyAndSurfacesSuite(cfg Config) *cases.Suite {
 			return fmt.Errorf("S-501.13: before stats: %w", err)
 		}
 		inBudgetResp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", appToken, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "app in-budget call"}},
 		}, nil)
@@ -618,7 +621,7 @@ func NewSecuredHierarchyAndSurfacesSuite(cfg Config) *cases.Suite {
 		}
 
 		exhaustedResp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", appToken, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "app over-budget call"}},
 		}, nil)
