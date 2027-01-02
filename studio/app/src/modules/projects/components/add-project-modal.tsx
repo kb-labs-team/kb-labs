@@ -304,20 +304,7 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
       >
         {formContent}
         {canOpenAdminFromOnboarding && (
-          <div
-            style={{
-              marginTop: 18,
-              paddingTop: 14,
-              borderTop: '1px solid var(--border-primary)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 12,
-              flexWrap: 'wrap',
-              fontSize: 12.5,
-              color: 'var(--text-secondary)',
-            }}
-          >
+          <div className={styles.onboardingAdminBar}>
             <span>
               {t(
                 'admin.auth.onboardingAdminPrompt',
@@ -325,14 +312,7 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
                 'Need to configure SSO, users, or platform adapters first?',
               )}
             </span>
-            <Link
-              to="/admin/authentication"
-              style={{
-                color: 'var(--text-primary)',
-                fontWeight: 500,
-                textDecoration: 'none',
-              }}
-            >
+            <Link to="/admin/authentication" className={styles.onboardingAdminLink}>
               {t('admin.auth.onboardingOpenAdmin', undefined, 'Open Administration →')}
             </Link>
           </div>

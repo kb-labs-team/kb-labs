@@ -1051,6 +1051,30 @@ export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPo
     }
   };
 
+  const observedRevisions = new Map<string, number>();
+
+  const isTenantInitializedInStore = async (
+    tenantId: string,
+    tx?: IDocumentTransaction,
+  ): Promise<boolean> => {
+    if (observedRevisions.has(tenantId)) {
+      return true;
+    }
+    if (await opts.roles.hasPersistedRoles(tenantId, tx)) {
+      return true;
+    }
+    if ((await opts.users.listByTenant(tenantId, tx)).length > 0) {
+      return true;
+    }
+    if (
+      opts.authProviderInstances &&
+      (await opts.authProviderInstances.listByTenant(tenantId, tx)).length > 0
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   const readRequiredPolicyRevision = async (
     tenantId: string,
     tx?: IDocumentTransaction,
@@ -1060,11 +1084,22 @@ export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPo
     }
     const rev = await opts.policyRevisions.getAuthoritativeRevision(tenantId, tx);
     if (rev === null) {
+      if (await isTenantInitializedInStore(tenantId, tx)) {
+        throw new GatewayAuthError(
+          'KB_AUTH_CONFIG_SYNC_FAILED',
+          `Missing authoritative policy revision for tenant "${tenantId}".`,
+        );
+      }
+      return 0;
+    }
+    const prev = observedRevisions.get(tenantId);
+    if (prev !== undefined && rev < prev) {
       throw new GatewayAuthError(
         'KB_AUTH_CONFIG_SYNC_FAILED',
-        `Missing authoritative policy revision for tenant "${tenantId}".`,
+        `Authoritative policy revision regressed for tenant "${tenantId}" (observed=${prev}, current=${rev}).`,
       );
     }
+    observedRevisions.set(tenantId, rev);
     return rev;
   };
 

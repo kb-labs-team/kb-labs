@@ -18,7 +18,6 @@ import { describe, expect, it, afterEach } from 'vitest';
 import Fastify from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import WebSocket from 'ws';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { PlatformAuditStore } from '@kb-labs/core-platform';
 import {
   InMemoryCache,
@@ -54,7 +53,6 @@ import {
   UserIdentitiesStore,
   UsersStore,
   createAuthSecretCipher,
-  createEmailPasswordProvider,
   createPasswordPolicy,
   createPolicyPDP,
   createRateLimiter,
@@ -67,7 +65,6 @@ import type { GatewayConfig } from '@kb-labs/gateway-contracts';
 import { createAuthMiddleware } from '../middleware.js';
 import { INVITE_TX_COOKIE_NAME } from '../oauth-routes.js';
 import { COOKIE_ACCESS, COOKIE_CSRF } from '../user-cookies.js';
-import { createUserAuthMiddleware } from '../user-auth-middleware.js';
 import { registerUserAuthRoutes } from '../user-routes.js';
 import { createStudioStatic } from '../../studio/static.js';
 import { attachGatewayWs } from '../../ws/gateway-ws.js';
@@ -78,19 +75,6 @@ const JWT: JwtConfig = { secret: 'milestone3-route-test-jwt-secret-32-chars!!' }
 const PUBLIC_ISSUER = 'https://idp.example.test/realms/acme';
 const CALLBACK_BASE_URL = 'https://studio.example.test';
 const VAULT_KEY = Buffer.alloc(32, 0x42).toString('base64');
-
-function parseCookies(raw: string | string[] | undefined): Record<string, string> {
-  const arr = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
-  const map: Record<string, string> = {};
-  for (const line of arr) {
-    const first = line.split(';')[0] ?? '';
-    const eq = first.indexOf('=');
-    if (eq > 0) {
-      map[first.slice(0, eq).trim()] = first.slice(eq + 1).trim();
-    }
-  }
-  return map;
-}
 
 function cookieHeader(cookies: Record<string, string>): string {
   return Object.entries(cookies)

@@ -1103,18 +1103,24 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
         },
       },
     });
-    await new Promise<void>((r) => wsServer.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => {
+      wsServer.listen(0, '127.0.0.1', r);
+    });
     try {
       const wsPort = (wsServer.address() as { port: number }).port;
       const wsCode = await new Promise<number>((resolve) => {
         const ws = new WebSocket(`ws://127.0.0.1:${wsPort}/ws/events`);
-        ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+        ws.on('unexpected-response', (_req, res) => {
+          resolve(res.statusCode ?? 0);
+        });
         ws.on('error', () => {});
       });
       expect(wsCode).toBe(503);
     } finally {
       wsServer.closeAllConnections();
-      await new Promise<void>((r) => wsServer.close(() => r()));
+      await new Promise<void>((r) => {
+        wsServer.close(() => r());
+      });
     }
   });
 });

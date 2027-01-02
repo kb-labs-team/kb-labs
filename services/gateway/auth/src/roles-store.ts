@@ -326,6 +326,26 @@ export class RolesStore {
   }
 
   /**
+   * Read-only check whether any persisted role document exists for `tenantId`
+   * without seeding built-in roles.
+   */
+  async hasPersistedRoles(
+    tenantId: string,
+    tx?: IDocumentTransaction,
+  ): Promise<boolean> {
+    if (!tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(tx);
+    const found = await store.find<RoleDoc>(
+      COLLECTION,
+      { tenantId: { $eq: tenantId } },
+      { limit: 1 },
+    );
+    return found.length > 0;
+  }
+
+  /**
    * Idempotently seed all 8 built-in roles for `tenantId`.
    */
   async ensureBuiltInRoles(tenantId: string, tx?: IDocumentTransaction): Promise<void> {

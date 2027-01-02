@@ -73,7 +73,30 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4, 16px);
+  padding: 14px 16px;
+}
+
+.identityRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4, 16px);
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.identityRowLast {
+  border-bottom: none;
+}
+
+.linkProviderRow {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
   padding: 14px 16px;
 }
 

@@ -24,6 +24,7 @@ import type {
   IdentityProviderOperationalState,
 } from '@kb-labs/core-contracts';
 import type {
+  BaseDocument,
   IDocumentDatabase,
   IDocumentTransaction,
 } from '@kb-labs/core-platform/adapters';
@@ -891,10 +892,28 @@ export class RuntimeAuthConfigManager {
     return snapshot;
   }
 
+  private async isTenantInitializedInStore(tenantId: string): Promise<boolean> {
+    if ((await this.opts.providerConfigs.listByTenant(tenantId)).length > 0) {
+      return true;
+    }
+    if ((await this.opts.providerInstances.listByTenant(tenantId)).length > 0) {
+      return true;
+    }
+    if (this.opts.roles && (await this.opts.roles.hasPersistedRoles(tenantId))) {
+      return true;
+    }
+    const existingUsers = await this.opts.docs
+      .find<BaseDocument & { tenantId: string }>('users', { tenantId: { $eq: tenantId } }, { limit: 1 })
+      .catch(() => []);
+    return existingUsers.length > 0;
+  }
+
   /**
    * Ensure local in-memory snapshot matches the authoritative `policyRevision`
    * stored in `IDocumentDatabase`. Fails closed (`503 KB_AUTH_CONFIG_SYNC_FAILED`)
-   * on lookup failure, missing doc, revision regression, or rebuild failure.
+   * on lookup failure, missing doc on an initialized tenant, revision regression,
+   * or rebuild failure. Unknown/uninitialized tenants return an uncached empty
+   * snapshot so downstream auth rejects spoofed `Host` headers with `401`/`404`.
    */
   async ensureFresh(tenantId: string): Promise<RuntimeAuthSnapshot> {
     const current = this.snapshots.get(tenantId);
@@ -910,10 +929,21 @@ export class RuntimeAuthConfigManager {
     }
 
     if (authoritativeRevision === null) {
-      throw new GatewayAuthError(
-        'KB_AUTH_CONFIG_SYNC_FAILED',
-        `Missing authoritative policy revision for tenant "${tenantId}".`,
-      );
+      if (current !== undefined || (await this.isTenantInitializedInStore(tenantId))) {
+        throw new GatewayAuthError(
+          'KB_AUTH_CONFIG_SYNC_FAILED',
+          `Missing authoritative policy revision for tenant "${tenantId}".`,
+        );
+      }
+      return {
+        tenantId,
+        revision: 0,
+        registry: new ProviderRegistry(),
+        settings: createDefaultAuthTenantSettings(tenantId),
+        effectiveProviders: [],
+        conflicts: [],
+        configDigest: 'uninitialized',
+      };
     }
     if (current && authoritativeRevision < current.revision) {
       throw new GatewayAuthError(

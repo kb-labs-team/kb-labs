@@ -14,7 +14,12 @@ export {
 } from "./bootstrap.js";
 export type { HostRoutes } from "./host-routes.js";
 export { loadGatewayConfig } from "./config.js";
-export { resolvePublicUrl, type GatewayPlatformAdminOptions, type UserAuthServerDeps } from "./server.js";
+export {
+  createServer,
+  resolvePublicUrl,
+  type GatewayPlatformAdminOptions,
+  type UserAuthServerDeps,
+} from "./server.js";
 export type { PlatformAdminCapabilities, PlatformAdminMeta } from "./platform/admin-routes.js";
 export {
   PROJECT_ROUTE_PREFIX,

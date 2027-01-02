@@ -7,7 +7,6 @@ import {
   type AuthContext,
 } from '@kb-labs/gateway-contracts';
 import {
-  GatewayAuthError,
   inspectProxyIdentityHeaders,
   isTrustedProxyRemoteAddress,
   stripUntrustedProxyHeaders,

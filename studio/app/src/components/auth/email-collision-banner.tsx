@@ -10,6 +10,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { UIAlert } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '@/auth/auth-provider';
+import styles from './email-collision-banner.module.css';
 
 export function EmailCollisionBanner() {
   const { t } = useLocale();
@@ -27,7 +28,7 @@ export function EmailCollisionBanner() {
   }
 
   return (
-    <div style={{ padding: '8px 16px 0' }} data-testid="email-collision-banner">
+    <div className={styles.bannerWrap} data-testid="email-collision-banner">
       <UIAlert
         variant="warning"
         showIcon

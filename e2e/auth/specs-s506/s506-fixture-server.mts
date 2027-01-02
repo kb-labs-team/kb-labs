@@ -18,15 +18,15 @@ import { fileURLToPath } from 'node:url';
 import { PlatformAuditStore, loadAdapterManifest } from '@kb-labs/core-platform';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
-import { mockServiceTransport } from '../../../shared/testing/dist/index.js';
+import { mockServiceTransport } from '@kb-labs/shared-testing';
 import {
   createSqliteDocumentDatabase,
   createSqliteKVStore,
-} from '../../../adapters/sqlite/dist/index.js';
-import { createProjectRegistry } from '../../../core/project-registry/dist/index.js';
-import * as discovery from '../../../core/discovery/dist/index.js';
-import { createProjectsRoutes, ProjectRuntimeManager } from '../../../services/host/app/dist/index.js';
-import { createIdpServer } from '../../oidc-idp/dist/idp-server.js';
+} from '@kb-labs/adapters-sqlite';
+import { createProjectRegistry } from '@kb-labs/core-project-registry';
+import * as discovery from '@kb-labs/core-discovery';
+import { createProjectsRoutes, ProjectRuntimeManager } from '@kb-labs/host-app';
+import { createIdpServer } from '@kb-labs/e2e-oidc-idp';
 import {
   AccountResolver,
   ApiTokensStore,
@@ -60,9 +60,9 @@ import {
   createUserAuthService,
   type JwtConfig,
   type ProvidersConfig,
-} from '../../../services/gateway/auth/dist/index.js';
-import { createServer } from '../../../services/gateway/app/src/server.ts';
-import bcryptjs from '../../../services/gateway/auth/node_modules/bcryptjs/index.js';
+} from '@kb-labs/gateway-auth';
+import { createServer } from '@kb-labs/gateway-app';
+import bcryptjs from 'bcryptjs';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const WORKTREE = resolve(THIS_DIR, '../../..');

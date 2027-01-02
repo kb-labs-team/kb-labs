@@ -282,15 +282,11 @@ export function AccountIdentitiesPage() {
                   return (
                     <div
                       key={ident.identityId}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 16,
-                        flexWrap: 'wrap',
-                        padding: '14px 16px',
-                        borderBottom: isLastRow ? 'none' : '1px solid var(--border-primary)',
-                      }}
+                      className={
+                        isLastRow
+                          ? `${pageStyles.identityRow} ${pageStyles.identityRowLast}`
+                          : pageStyles.identityRow
+                      }
                     >
                       <div className={pageStyles.providerMeta}>
                         <div className={pageStyles.providerTitleLine}>
@@ -341,7 +337,7 @@ export function AccountIdentitiesPage() {
               {t('auth.identities.addTitle', undefined, 'Link another provider')}
             </h2>
             <div className={pageStyles.panel}>
-              <div className={pageStyles.passwordRow} style={{ flexWrap: 'wrap', justifyContent: 'flex-start', gap: 10 }}>
+              <div className={pageStyles.linkProviderRow}>
                 {availableProviders.map((provider) => (
                   <UIButton
                     key={provider.id}

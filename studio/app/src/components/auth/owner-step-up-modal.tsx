@@ -20,6 +20,7 @@ import {
 } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '@/auth/auth-provider';
 import { authAdminClient, extractGatewayError } from '@/auth/auth-admin-client';
+import styles from './owner-step-up-modal.module.css';
 
 export const PENDING_AUTH_DRAFT_KEY = 'kb.auth.pendingDraft';
 export const PENDING_AUTH_DRAFT_TTL_MS = 10 * 60_000;
@@ -221,7 +222,7 @@ export function OwnerStepUpModal({
       footer={null}
       width={440}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div className={styles.modalStack}>
         <UIText as="p" size="sm" color="secondary" mb={0}>
           {t(
             'admin.auth.stepUp.description',
@@ -237,7 +238,7 @@ export function OwnerStepUpModal({
             onSubmit={(e) => {
               void handlePasswordSubmit(e);
             }}
-            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            className={styles.formStack}
             noValidate
           >
             <UIField
@@ -258,12 +259,12 @@ export function OwnerStepUpModal({
                 htmlType="submit"
                 variant="primary"
                 loading={submitting}
-                style={{ width: '100%' }}
+                className={styles.fullWidthButton}
               >
                 {t('admin.auth.stepUp.verify', undefined, 'Verify session')}
               </UIButton>
             ) : (
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+              <div className={styles.footerActions}>
                 <UIButton onClick={onClose} disabled={submitting}>
                   {t('common.cancel', undefined, 'Cancel')}
                 </UIButton>
@@ -291,7 +292,7 @@ export function OwnerStepUpModal({
                     'Re-verify using your connected SSO provider.',
                   )}
             </UIText>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className={styles.ssoButtons}>
               {ssoProviders.map((p) => (
                 <UIButton
                   key={p.id}
