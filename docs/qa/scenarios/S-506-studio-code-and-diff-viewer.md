@@ -7,7 +7,7 @@ priority: P1
 status: active
 release: true
 modes: [local, secured]
-surfaces: [studio, ui-kit, sdk]
+surfaces: [studio]
 ---
 
 ## Goal
