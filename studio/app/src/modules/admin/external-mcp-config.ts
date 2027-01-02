@@ -104,16 +104,12 @@ export function sha256Hex8(input: string): string {
   return H[0]!.toString(16).padStart(8, '0');
 }
 
-/** Deterministic multi-project MCP server slot name matching Host: `kb-labs-<slug>-<hash8>` (<= 41 chars). */
-export function buildExternalMcpSlotName(projectId: string, projectName?: string): string {
-  const slug =
-    (projectName || projectId)
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 24)
-      .replace(/-+$/g, '') || 'project';
-  return `kb-labs-${slug}-${sha256Hex8(projectId)}`;
+/**
+ * Compact deterministic multi-project MCP server slot name matching Host:
+ * `kb-<hash6>` (9 chars, survives project renames and fits 64-char tool-name APIs).
+ */
+export function buildExternalMcpSlotName(projectId: string): string {
+  return `kb-${sha256Hex8(projectId).slice(0, 6)}`;
 }
 
 /** Deterministic immutable token env var name matching Host (`KB_MCP_TOKEN` or `KB_MCP_TOKEN_<HASH8>`). */
@@ -127,12 +123,18 @@ export function buildExternalMcpEnvVarName(
   return `KB_MCP_TOKEN_${sha256Hex8(projectId).toUpperCase()}`;
 }
 
+function formatTomlServerHeader(serverName: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(serverName)
+    ? `[mcp_servers.${serverName}]`
+    : `[mcp_servers.${JSON.stringify(serverName)}]`;
+}
+
 export function generateExternalMcpConfig(
   client: ExternalMcpClient,
   url: string,
   options?: { authRequired?: boolean; serverName?: string; envVarName?: string },
 ): GeneratedExternalMcpConfig {
-  const serverName = options?.serverName ?? 'kb-labs';
+  const serverName = options?.serverName ?? 'kb';
   const envVarName = options?.envVarName ?? 'KB_MCP_TOKEN';
   const authHeaderValue = `Bearer \${${envVarName}}`;
   const auth = options?.authRequired === false ? 'none' : 'bearer-env';
@@ -140,7 +142,7 @@ export function generateExternalMcpConfig(
 
   if (client === 'codex') {
     const lines = [
-      `[mcp_servers.${serverName}]`,
+      formatTomlServerHeader(serverName),
       `url = ${JSON.stringify(url)}`,
       ...(auth === 'bearer-env' ? [`bearer_token_env_var = ${JSON.stringify(envVarName)}`] : []),
     ];

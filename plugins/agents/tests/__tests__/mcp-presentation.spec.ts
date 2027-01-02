@@ -48,4 +48,12 @@ describe('MCP presentation', () => {
       .toBe('KB Labs · List workflow runs');
     expect(readableSearchResult('fs_read', undefined)).toBe('fs_read');
   });
+
+  it('handles hyphenated and multi-__ MCP tool names cleanly', () => {
+    expect(readableMcpAction('github__create-pull-request')).toBe('Create pull request');
+    expect(readableMcpAction('kb-labs-steward__steward_commitment_done_set')).toBe('Steward commitment done set');
+    expect(mcpPresentation(step('tool_search', { query: 'github__list-issues' }))).toEqual({
+      server: '', action: 'Tool Search', query: 'List issues', kind: 'discovery',
+    });
+  });
 });

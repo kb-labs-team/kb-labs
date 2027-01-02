@@ -14,6 +14,7 @@
 
 import type { IMcpClient } from '@kb-labs/sdk';
 import type { ToolPack, PackedTool, ToolPermissions, ToolConflictPolicy } from '../../contracts/index.js';
+import { redactSecrets } from '../../backends/redactor.js';
 import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -180,8 +181,16 @@ export class MCPToolPack implements ToolPack {
       version: '1.0.0',
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stderrTail = '';
+    const MAX_STDERR_TAIL = 8 * 1024;
     try {
       const transport = this.buildTransport();
+      if (transport instanceof StdioClientTransport && transport.stderr) {
+        transport.stderr.on('data', (chunk: Buffer | string) => {
+          const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+          stderrTail = (stderrTail + text).slice(-MAX_STDERR_TAIL);
+        });
+      }
       const deadline = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('MCP connection timed out')), 6000);
       });
@@ -196,6 +205,10 @@ export class MCPToolPack implements ToolPack {
       this.callbacks.onConnected?.(this.config.name, this._tools.length);
     } catch (error) {
       await this.dispose();
+      const safeStderr = stderrTail.trim() ? redactSecrets(stderrTail.trim()).slice(-600) : '';
+      if (safeStderr && error instanceof Error) {
+        throw new Error(`${error.message} (stderr: ${safeStderr})`, { cause: error });
+      }
       throw error;
     } finally {
       if (timer) { clearTimeout(timer); }
@@ -231,7 +244,7 @@ export class MCPToolPack implements ToolPack {
         args: this.config.args ?? [],
         env: this.config.env ? { ...getDefaultEnvironment(), ...this.config.env } : undefined,
         cwd: this.config.cwd,
-        stderr: 'ignore',
+        stderr: 'pipe',
       });
     }
 

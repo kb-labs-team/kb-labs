@@ -73,7 +73,7 @@ const STUB_CLI_BACKENDS: readonly AgentBackendCapabilities[] = Object.freeze([
 const CLAUDE_STANDARD_MODELS: readonly BackendModelOption[] = Object.freeze([
   { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', contextWindow: 200_000 },
   { id: 'claude-opus-4-1', label: 'Claude Opus 4.1', contextWindow: 200_000 },
-  { id: 'claude-haiku-3-5', label: 'Claude Haiku 3.5', contextWindow: 200_000 },
+  { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', contextWindow: 200_000 },
 ]);
 
 export interface BackendDescriptor extends AgentBackendCapabilities {

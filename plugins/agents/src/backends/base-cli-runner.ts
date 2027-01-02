@@ -14,7 +14,7 @@
 import { turnDelta, type VendorUsage } from './usage.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { constants as fsConstants, accessSync, realpathSync } from 'node:fs';
-import { join, isAbsolute } from 'node:path';
+import { delimiter, join, isAbsolute } from 'node:path';
 import { PluginError } from '@kb-labs/sdk';
 import type { IAgentRunner } from '../sdk/index.js';
 import type { TaskResult, ToolEventMetadata } from '../contracts/index.js';
@@ -41,14 +41,19 @@ export function findExecutableOnPath(binaryName: string, pathEnv = process.env.P
       return null;
     }
   }
-  for (const dir of pathEnv.split(':')) {
+  const extensions = process.platform === 'win32' && !/\.(exe|cmd|bat|com)$/i.test(binaryName)
+    ? ['.exe', '.cmd', '.bat', '']
+    : [''];
+  for (const dir of pathEnv.split(delimiter)) {
     if (!dir) { continue; }
-    const candidate = join(dir, binaryName);
-    try {
-      accessSync(candidate, fsConstants.X_OK);
-      return candidate;
-    } catch {
-      // Keep searching PATH.
+    for (const ext of extensions) {
+      const candidate = join(dir, binaryName + ext);
+      try {
+        accessSync(candidate, fsConstants.X_OK);
+        return candidate;
+      } catch {
+        // Keep searching PATH.
+      }
     }
   }
   return null;
@@ -259,6 +264,8 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
   abstract readonly agentId: string;
   abstract readonly capabilities: AgentBackendCapabilities;
   protected abstract readonly defaultBinaryName: string;
+  /** Only opt in when textDelta represents final response text rather than commentary/progress. */
+  protected readonly allowStreamedTextFallback: boolean = false;
 
   protected child: ChildProcess | null = null;
   protected stopped = false;
@@ -371,6 +378,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     let lineRemainder = '';
     let completed = false;
     let finalSummary = '';
+    let streamedTextFallback = '';
     let lastError = '';
     let vendorError = '';
     let capturedVendorSessionId = validBinding?.vendorSessionId;
@@ -383,7 +391,10 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     };
     const flushTextBuffer = (force = false) => {
       const safeDelta = force ? textDeltaRedactor.flush() : textDeltaRedactor.flushIfSafe();
-      if (safeDelta) { emit('llm:stream', { chunk: safeDelta }); }
+      if (safeDelta) {
+        streamedTextFallback += safeDelta;
+        emit('llm:stream', { chunk: safeDelta });
+      }
     };
     const flushStreamBuffers = (force = false) => {
       if (lastStreamKind === 'thinking') {
@@ -416,6 +427,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
             completed = false;
             cumulativeUsage = undefined;
             finalSummary = '';
+            streamedTextFallback = '';
           }
           if (parsed.vendorSessionId) {
             if (!initialVendorSessionId) {
@@ -436,6 +448,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
             lastStreamKind = 'text';
             const safeDelta = textDeltaRedactor.push(parsed.textDelta);
             if (safeDelta) {
+              streamedTextFallback += safeDelta;
               emit('llm:stream', { chunk: safeDelta });
             }
           }
@@ -552,7 +565,10 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         if (tailOut) { handleRedactedStdout(tailOut + '\n'); }
         else if (lineRemainder.trim()) { handleRedactedStdout('\n'); }
         const tailDelta = textDeltaRedactor.flush();
-        if (tailDelta) { emit('llm:stream', { chunk: tailDelta }); }
+        if (tailDelta) {
+          streamedTextFallback += tailDelta;
+          emit('llm:stream', { chunk: tailDelta });
+        }
         const tailThinking = thinkingRedactor.flush();
         if (tailThinking) { emit('thinking:chunk', { content: tailThinking }); }
         const tailErr = stderrRedactor.flush();
@@ -589,10 +605,13 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           }).catch(() => undefined);
         }
 
+        const resolvedSummary = finalSummary.trim()
+          ? finalSummary
+          : (this.allowStreamedTextFallback ? streamedTextFallback : '');
         const failure = timedOut ? 'CLI backend timed out.'
           : this.stopped ? 'Run stopped.'
           : vendorError || (code !== 0 ? `CLI exited with code ${code ?? signal ?? 'unknown'}. ${lastError.trim()}`.trim()
-          : !finalSummary.trim() ? 'CLI did not return a final answer.'
+          : !resolvedSummary.trim() ? 'CLI did not return a final answer.'
           : !completed ? 'CLI closed without a completion event.' : '');
         const success = !failure;
         const bindingConsistent = !initialVendorSessionId || !capturedVendorSessionId || initialVendorSessionId === capturedVendorSessionId;
@@ -611,7 +630,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
             policyRevision: this.config.policyRevision,
           });
         }
-        const summary = failure || finalSummary;
+        const summary = failure || resolvedSummary;
         emit('agent:end', { success, summary, tokensUsed: totalTokens }, { usage });
         resolve({
           success,

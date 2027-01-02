@@ -31,6 +31,7 @@ export const CLAUDE_BACKEND_CAPABILITIES: AgentBackendCapabilities = Object.free
   supportsCompaction: false,
   supportsModelSelection: true,
   supportsEffortSelection: false,
+  usageSemantics: 'turn',
   supportsExecuteWithPolicy: Object.freeze(['full'] as const),
 });
 
@@ -50,12 +51,23 @@ function extractClaudeToolResultText(content: unknown): string {
   try { return JSON.stringify(content, null, 2); } catch { return String(content); }
 }
 
-function normalizeClaudeMcpName(rawName: string): { name: string; metadata?: ToolEventMetadata } {
-  const match = /^mcp__([a-zA-Z0-9][a-zA-Z0-9_-]*?)__([a-zA-Z0-9_]+)$/.exec(rawName);
-  if (!match) { return { name: rawName }; }
+export function normalizeClaudeMcpName(rawName: string): { name: string; metadata?: ToolEventMetadata } {
+  if (!rawName.startsWith('mcp__')) {
+    return { name: rawName };
+  }
+  const rest = rawName.slice(5);
+  const sep = rest.indexOf('__');
+  if (sep <= 0) {
+    return { name: rawName };
+  }
+  const server = rest.slice(0, sep);
+  const tool = rest.slice(sep + 2);
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(server) || !/^[a-zA-Z0-9_-]+$/.test(tool)) {
+    return { name: rawName };
+  }
   return {
-    name: `mcp.${match[1]}.${match[2]}`,
-    metadata: { mcpServerId: match[1]!, mcpOperation: 'direct' },
+    name: `mcp.${server}.${tool}`,
+    metadata: { mcpServerId: server, mcpOperation: 'direct' },
   };
 }
 
@@ -77,6 +89,8 @@ export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
     const args = ['-p', '--output-format', 'stream-json', '--verbose'];
     if (options.readOnly) {
       args.push('--permission-mode', 'plan');
+    } else {
+      args.push('--permission-mode', 'bypassPermissions');
     }
     if (options.resumeVendorSessionId) {
       args.push('--resume', options.resumeVendorSessionId);

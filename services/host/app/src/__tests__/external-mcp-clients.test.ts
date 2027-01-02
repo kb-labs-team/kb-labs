@@ -200,10 +200,10 @@ async function createTestServer(opts: {
 describe("external MCP CLI clients (S-413.8)", () => {
   // case: S-413.8
   it("computes deterministic bounded slots and env vars for shared vs isolated modes", () => {
-    const slotA = buildExternalMcpSlotName(PROJ_ALPHA, "Very Long Project Name That Exceeds Twenty Four Chars");
-    const slotB = buildExternalMcpSlotName(PROJ_BETA, "Very Long Project Name That Exceeds Twenty Four Chars");
-    expect(slotA).toMatch(/^kb-labs-[a-z0-9-]+-[0-9a-f]{8}$/);
-    expect(slotA.length).toBeLessThanOrEqual(48);
+    const slotA = buildExternalMcpSlotName(PROJ_ALPHA);
+    const slotB = buildExternalMcpSlotName(PROJ_BETA);
+    expect(slotA).toMatch(/^kb-[0-9a-f]{6}$/);
+    expect(slotA.length).toBe(9);
     expect(slotA).not.toBe(slotB);
 
     expect(buildExternalMcpEnvVarName(PROJ_ALPHA, "shared")).toBe("KB_MCP_TOKEN");
@@ -336,7 +336,7 @@ url = "should-be-ignored"
         payload: { projectId: PROJ_BETA, client: "codex", tokenMode: "isolated" },
       });
       expect(installB.statusCode).toBe(200);
-      const slotB = buildExternalMcpSlotName(PROJ_BETA, "Beta Web App");
+      const slotB = buildExternalMcpSlotName(PROJ_BETA);
       const envVarB = buildExternalMcpEnvVarName(PROJ_BETA, "isolated");
       expect(installB.json().data.client.slotName).toBe(slotB);
       expect(installB.json().data.client.configuredEnvVar).toBe(envVarB);
@@ -363,7 +363,7 @@ url = "should-be-ignored"
 
       // 4. Drift detection when config URL changes.
       const agyCfgPath = path.join(homeDir, ".gemini", "config", "mcp_config.json");
-      const agySlot = buildExternalMcpSlotName(PROJ_ALPHA, "Alpha Service");
+      const agySlot = buildExternalMcpSlotName(PROJ_ALPHA);
       writeFileSync(
         agyCfgPath,
         JSON.stringify({
@@ -386,7 +386,7 @@ url = "should-be-ignored"
   // case: S-413.8
   it("reports configured only when token env var is present in host env", async () => {
     const homeDir = await makeTempDir("kb-mcp-home-tok-");
-    const slot = buildExternalMcpSlotName(PROJ_ALPHA, "Alpha Service");
+    const slot = buildExternalMcpSlotName(PROJ_ALPHA);
     mkdirSync(path.join(homeDir, ".gemini", "config"), { recursive: true });
     writeFileSync(
       path.join(homeDir, ".gemini", "config", "mcp_config.json"),
@@ -639,7 +639,7 @@ if (args[0] === 'mcp' && args[1] === 'add') {
     expect(afterRollback.status).toBe("configured");
     expect(afterRollback.configuredEnvVar).toBe("KB_MCP_TOKEN");
 
-    // 4. Rename project: existing slot stays matched and removable!
+    // 4. Rename project: existing compact slot stays matched and removable!
     const renamedInspect = await inspectSingleExternalMcpClient({
       client: "codex",
       projectId: PROJ_ALPHA,
@@ -650,7 +650,40 @@ if (args[0] === 'mcp' && args[1] === 'add') {
       options,
     });
     expect(renamedInspect.status).toBe("configured");
-    expect(renamedInspect.matchedSlot).toBe(buildExternalMcpSlotName(PROJ_ALPHA, "Alpha Original"));
+    expect(renamedInspect.matchedSlot).toBe(buildExternalMcpSlotName(PROJ_ALPHA));
+
+    // 4b. Legacy long slot (`kb-labs-*-<hash8>`) is detected as configured_drift so reconnect replaces it cleanly.
+    const { createHash } = await import("node:crypto");
+    const legacyHash8 = createHash("sha256").update(PROJ_ALPHA, "utf8").digest("hex").slice(0, 8);
+    const legacySlot = `kb-labs-alpha-original-${legacyHash8}`;
+    const codexCfg = path.join(homeDir, ".codex", "config.toml");
+    writeFileSync(
+      codexCfg,
+      `[mcp_servers.${legacySlot}]\nurl = ${JSON.stringify(builtinUrl)}\nbearer_token_env_var = "KB_MCP_TOKEN"\n`,
+      "utf8",
+    );
+    const legacyInspect = await inspectSingleExternalMcpClient({
+      client: "codex",
+      projectId: PROJ_ALPHA,
+      projectName: "Alpha Original",
+      builtinUrl,
+      authRequired: true,
+      tokenMode: "shared",
+      options,
+    });
+    expect(legacyInspect.status).toBe("configured_drift");
+    expect(legacyInspect.matchedSlot).toBe(legacySlot);
+    expect(legacyInspect.slotName).toBe(buildExternalMcpSlotName(PROJ_ALPHA));
+    // Restore canonical slot before step 5.
+    await installExternalMcpClient({
+      client: "codex",
+      projectId: PROJ_ALPHA,
+      projectName: "Completely Renamed Project",
+      builtinUrl,
+      authRequired: true,
+      tokenMode: "shared",
+      options,
+    });
 
     // Reconfigure under isolated mode with renamed project, then verify shared->drift too.
     await installExternalMcpClient({
@@ -700,7 +733,7 @@ if (args[0] === 'mcp' && args[1] === 'add') {
     expect(oversized.configWarning).toMatch(/exceeds 1024 KB/i);
 
     // 6. Unparseable existing slot (missing URL) refuses to remove before reconfigure so rollback is never skipped.
-    const unparseableSlot = buildExternalMcpSlotName(PROJ_ALPHA, "Alpha Original");
+    const unparseableSlot = buildExternalMcpSlotName(PROJ_ALPHA);
     writeFileSync(cfgPath, `[mcp_servers.${unparseableSlot}]\ncommand = "custom-stdio"\n`, "utf8");
     const callsBefore = readFileSync(logFile, "utf8").trim().split("\n").length;
     await expect(

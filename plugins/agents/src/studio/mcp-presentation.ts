@@ -16,8 +16,17 @@ function serverLabel(value: string): string {
   return words.map(word => word.toLowerCase() === 'kb' ? 'KB' : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(' ');
 }
 
-function namespacedName(value: string): RegExpMatchArray | null {
-  return value.match(/^([a-zA-Z0-9][a-zA-Z0-9_-]*?)__([a-zA-Z0-9_]+)$/);
+function namespacedName(value: string): [string, string, string] | null {
+  const sep = value.indexOf('__');
+  if (sep <= 0) {
+    return null;
+  }
+  const left = value.slice(0, sep);
+  const right = value.slice(sep + 2);
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(left) || !/^[a-zA-Z0-9_-]+$/.test(right)) {
+    return null;
+  }
+  return [value, left, right];
 }
 
 /** Turn a remote tool identifier into a short action while preserving its raw ID separately. */

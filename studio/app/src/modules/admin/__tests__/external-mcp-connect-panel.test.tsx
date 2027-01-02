@@ -17,7 +17,7 @@ vi.mock('@/auth/shared-client', () => ({
 }));
 
 function makeClientItem(overrides: Partial<ExternalMcpClientStatusItem> & { client: ExternalMcpClientStatusItem['client'] }): ExternalMcpClientStatusItem {
-  const slotName = buildExternalMcpSlotName('prj_1', 'Demo Project');
+  const slotName = buildExternalMcpSlotName('prj_1');
   return {
     label: overrides.client === 'codex' ? 'Codex CLI' : overrides.client === 'agy' ? 'AGY' : overrides.client,
     installed: true,
