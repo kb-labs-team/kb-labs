@@ -96,6 +96,7 @@ async function createStack(opts: { extraAdapters?: IComposableAuthAdapter[] } = 
   const securityAudit = new SecurityAuditStore(docs);
   const authTransactions = new AuthTransactionStore(kv);
 
+  await policyRevisions.initializeForNewTenant(TENANT_ID);
   await roles.ensureBuiltInRoles(TENANT_ID);
   const passwordPolicy = createPasswordPolicy({ minLength: 8, maxLength: 256, hibpEnabled: false });
   const emailProvider = createEmailPasswordProvider({ users, credentials, tenantId: TENANT_ID, bcryptCost: 4 });
@@ -111,6 +112,7 @@ async function createStack(opts: { extraAdapters?: IComposableAuthAdapter[] } = 
     projectMemberships,
     policyRevisions,
     idpGroupMappings,
+    authProviderInstances,
     pluginCatalog: rbacPluginCatalog,
     userIdentities,
     apiTokens,
@@ -553,7 +555,7 @@ describe('Wave R5-2 Gateway Auth Remediation (R2-C1, R2-C2, R2-C3, R2-H1, R2-H2,
         method: 'POST',
         url: '/auth/invites',
         headers: adminLogin.headers,
-        payload: { email: 'invitee@r52.test', role: 'admin' },
+        payload: { email: 'invitee@r52.test', role: 'admin', authMode: 'password' },
       });
       expect(inviteRes.statusCode).toBe(201);
       const { inviteId, activationUrl } = inviteRes.json() as { inviteId: string; activationUrl: string };
@@ -801,6 +803,7 @@ describe('Wave R5-2 Gateway Auth Remediation (R2-C1, R2-C2, R2-C3, R2-H1, R2-H2,
     const securityAudit = new SecurityAuditStore(docs);
     const authTransactions = new AuthTransactionStore(kv);
 
+    await policyRevisions.initializeForNewTenant(TENANT_ID);
     await roles.ensureBuiltInRoles(TENANT_ID);
     const passwordPolicy = createPasswordPolicy({ minLength: 8, maxLength: 256, hibpEnabled: false });
     const emailProvider = createEmailPasswordProvider({ users, credentials, tenantId: TENANT_ID, bcryptCost: 4 });
@@ -814,6 +817,7 @@ describe('Wave R5-2 Gateway Auth Remediation (R2-C1, R2-C2, R2-C3, R2-H1, R2-H2,
       projectMemberships,
       policyRevisions,
       idpGroupMappings,
+      authProviderInstances,
       pluginCatalog: rbacPluginCatalog,
       userIdentities,
       apiTokens,
@@ -1223,6 +1227,7 @@ describe('Wave R5-2 Gateway Auth Remediation (R2-C1, R2-C2, R2-C3, R2-H1, R2-H2,
           payload: {
             email: 'ghost@r52.test',
             role: 'member',
+            authMode: 'password',
             projectPolicies: [{ projectId: 'proj-nonexistent', roleIds: ['viewer'] }],
           },
         });
@@ -1237,6 +1242,7 @@ describe('Wave R5-2 Gateway Auth Remediation (R2-C1, R2-C2, R2-C3, R2-H1, R2-H2,
           payload: {
             email: 'valid@r52.test',
             role: 'member',
+            authMode: 'password',
             projectPolicies: [{ projectId: 'proj-existing', roleIds: ['viewer'] }],
           },
         });

@@ -6,10 +6,13 @@
     "e2e": "playwright test",
     "e2e:ui": "playwright test --ui",
     "e2e:headed": "playwright test --headed",
-    "e2e:oauth": "playwright test -c playwright.oauth.config.ts"
+    "e2e:oauth": "playwright test -c playwright.oauth.config.ts",
+    "e2e:s507": "playwright test -c playwright.s507.config.ts"
   },
   "devDependencies": {
+    "@kb-labs/adapters-sqlite": "workspace:*",
     "@kb-labs/core-contracts": "workspace:*",
+    "@kb-labs/core-discovery": "workspace:*",
     "@kb-labs/core-platform": "workspace:*",
     "@kb-labs/core-project-registry": "workspace:*",
     "@kb-labs/e2e-shared": "workspace:*",
@@ -18,7 +21,9 @@
     "@kb-labs/host-app": "workspace:*",
     "@kb-labs/plugin-execution": "workspace:*",
     "@kb-labs/shared-http": "workspace:*",
+    "@kb-labs/shared-testing": "workspace:*",
     "@playwright/test": "^1.52.0",
+    "bcryptjs": "^2.4.3",
     "typescript": "^5.4.0"
   }
 }

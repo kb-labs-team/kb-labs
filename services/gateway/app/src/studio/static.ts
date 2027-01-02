@@ -310,22 +310,27 @@ export async function createStudioStatic(
   ]);
   const cspHeader = buildStudioCspHeader({ scriptSha256, connectOrigins });
 
-  const applySecurityHeaders = (reply: FastifyReply): FastifyReply =>
-    reply
+  const applySecurityHeaders = (reply: FastifyReply, pathname?: string): FastifyReply => {
+    const isActivateRoute =
+      pathname !== undefined &&
+      (pathname === "/activate" || pathname.startsWith("/activate/"));
+    return reply
       .header("Content-Security-Policy", cspHeader)
       .header("X-Content-Type-Options", "nosniff")
       .header("X-Frame-Options", "DENY")
-      .header("Referrer-Policy", "strict-origin-when-cross-origin");
+      .header("Referrer-Policy", isActivateRoute ? "no-referrer" : "strict-origin-when-cross-origin");
+  };
 
   const sendIndex = async (
     request: FastifyRequest,
     reply: FastifyReply,
+    pathname?: string,
   ): Promise<FastifyReply> => {
     const html = (await readFile(join(root, "index.html"), "utf-8")).replace(
       "</head>",
       () => `${configScript}</head>`,
     );
-    return applySecurityHeaders(reply)
+    return applySecurityHeaders(reply, pathname)
       .code(200)
       .header("Content-Type", MIME[".html"])
       .header("Cache-Control", "no-cache")
@@ -343,13 +348,13 @@ export async function createStudioStatic(
       const pathname = staticRequestPath(request.method, request.url);
       if (pathname === undefined) {return undefined;}
       if (pathname === "/" || pathname === "/index.html") {
-        return sendIndex(request, reply);
+        return sendIndex(request, reply, pathname);
       }
       const file = await resolveFile(pathname);
       if (file) {
         const { target, real } = file;
         const data = await readFile(real);
-        return applySecurityHeaders(reply)
+        return applySecurityHeaders(reply, pathname)
           .code(200)
           .header(
             "Content-Type",
@@ -366,7 +371,7 @@ export async function createStudioStatic(
       const target = resolveTarget(pathname);
       if (target && extname(target) === "") {
         // SPA route: unknown extension-less path.
-        return sendIndex(request, reply);
+        return sendIndex(request, reply, pathname);
       }
       // Missing file with an extension: fall through to a normal 404.
       return undefined;

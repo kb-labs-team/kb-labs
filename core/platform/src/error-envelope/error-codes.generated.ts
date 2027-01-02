@@ -25,6 +25,9 @@ export type CatalogErrorCode =
   | "KB_ANALYTICS_PERSISTENCE_VOLATILE"
   | "KB_ANALYTICS_STATS_UNSUPPORTED"
   | "KB_AUTH_CLOCK_SKEW"
+  | "KB_AUTH_CONFIG_CONFLICT"
+  | "KB_AUTH_CONFIG_MANAGED"
+  | "KB_AUTH_CONFIG_SYNC_FAILED"
   | "KB_AUTH_FORBIDDEN"
   | "KB_AUTH_GATEWAY_UNREACHABLE"
   | "KB_AUTH_IDENTITY_CONFLICT"
@@ -33,9 +36,11 @@ export type CatalogErrorCode =
   | "KB_AUTH_INVALID_INVITE"
   | "KB_AUTH_INVALID_PASSWORD_RESET"
   | "KB_AUTH_LAST_ADMIN"
+  | "KB_AUTH_LAST_METHOD_LOCKOUT"
   | "KB_AUTH_LOCKED_OUT"
   | "KB_AUTH_MCP_CREDENTIAL_REQUIRED"
   | "KB_AUTH_MODE_MISMATCH"
+  | "KB_AUTH_OWNER_LOCKOUT_PREVENTED"
   | "KB_AUTH_OWNER_PROTECTED"
   | "KB_AUTH_PRIVILEGE_ESCALATION"
   | "KB_AUTH_PROJECT_SCOPE_REQUIRED"
@@ -45,6 +50,7 @@ export type CatalogErrorCode =
   | "KB_AUTH_TOKEN_EXPIRED"
   | "KB_AUTH_TOKEN_REISSUE_REQUIRED"
   | "KB_AUTH_USER_INACTIVE"
+  | "KB_AUTH_VAULT_KEY_MISSING"
   | "KB_BACKEND_BINARY_MISSING"
   | "KB_BACKEND_DISABLED"
   | "KB_BACKEND_NEEDS_LOGIN"
@@ -380,6 +386,9 @@ export interface CatalogTemplateParameters {
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": Record<never, never>;
   "KB_ANALYTICS_STATS_UNSUPPORTED": Record<never, never>;
   "KB_AUTH_CLOCK_SKEW": Record<never, never>;
+  "KB_AUTH_CONFIG_CONFLICT": Record<never, never>;
+  "KB_AUTH_CONFIG_MANAGED": Record<never, never>;
+  "KB_AUTH_CONFIG_SYNC_FAILED": Record<never, never>;
   "KB_AUTH_FORBIDDEN": { "permission": string };
   "KB_AUTH_GATEWAY_UNREACHABLE": Record<never, never>;
   "KB_AUTH_IDENTITY_CONFLICT": Record<never, never>;
@@ -388,9 +397,11 @@ export interface CatalogTemplateParameters {
   "KB_AUTH_INVALID_INVITE": Record<never, never>;
   "KB_AUTH_INVALID_PASSWORD_RESET": Record<never, never>;
   "KB_AUTH_LAST_ADMIN": Record<never, never>;
+  "KB_AUTH_LAST_METHOD_LOCKOUT": Record<never, never>;
   "KB_AUTH_LOCKED_OUT": Record<never, never>;
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": { "gatewayUrl": string };
   "KB_AUTH_MODE_MISMATCH": { "actual": string; "expected": string };
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": Record<never, never>;
   "KB_AUTH_OWNER_PROTECTED": Record<never, never>;
   "KB_AUTH_PRIVILEGE_ESCALATION": Record<never, never>;
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": Record<never, never>;
@@ -400,6 +411,7 @@ export interface CatalogTemplateParameters {
   "KB_AUTH_TOKEN_EXPIRED": { "gatewayUrl": string };
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": { "gatewayUrl": string };
   "KB_AUTH_USER_INACTIVE": { "gatewayUrl": string };
+  "KB_AUTH_VAULT_KEY_MISSING": Record<never, never>;
   "KB_BACKEND_BINARY_MISSING": Record<never, never>;
   "KB_BACKEND_DISABLED": Record<never, never>;
   "KB_BACKEND_NEEDS_LOGIN": Record<never, never>;
@@ -735,6 +747,9 @@ export interface CatalogProducerInputFor {
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_ANALYTICS_STATS_UNSUPPORTED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_CLOCK_SKEW": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_AUTH_CONFIG_CONFLICT": CatalogProducerCommon & ({ details?: { "expectedRevision"?: string; "currentRevision"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "expectedRevision"?: string; "currentRevision"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "expectedRevision"?: string; "currentRevision"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "expectedRevision"?: string; "currentRevision"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_AUTH_CONFIG_MANAGED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_AUTH_CONFIG_SYNC_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_FORBIDDEN": CatalogProducerCommon & ({ details: { "permission": string; "deviceStatus"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "permission": string; "deviceStatus"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "permission"?: string; "deviceStatus"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "permission"?: string; "deviceStatus"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_GATEWAY_UNREACHABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_IDENTITY_CONFLICT": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -743,10 +758,12 @@ export interface CatalogProducerInputFor {
   "KB_AUTH_INVALID_INVITE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_INVALID_PASSWORD_RESET": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_LAST_ADMIN": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_AUTH_LAST_METHOD_LOCKOUT": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_LOCKED_OUT": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": CatalogProducerCommon & ({ details: { "gatewayUrl": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "gatewayUrl"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "gatewayUrl": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "gatewayUrl"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_MODE_MISMATCH": CatalogProducerCommon & ({ details: { "actual": string; "expected": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "actual": string; "expected": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "actual"?: string; "expected"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "actual"?: string; "expected"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
-  "KB_AUTH_OWNER_PROTECTED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_AUTH_OWNER_PROTECTED": CatalogProducerCommon & ({ details?: { "operation"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "operation"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "operation"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "operation"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_PRIVILEGE_ESCALATION": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_RECOVERY_INVALID": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -755,6 +772,7 @@ export interface CatalogProducerInputFor {
   "KB_AUTH_TOKEN_EXPIRED": CatalogProducerCommon & ({ details: { "gatewayUrl": string; "deviceStatus"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "gatewayUrl"?: string; "deviceStatus"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "gatewayUrl": string; "deviceStatus"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "gatewayUrl"?: string; "deviceStatus"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": CatalogProducerCommon & ({ details: { "gatewayUrl": string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "gatewayUrl"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "gatewayUrl": string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "gatewayUrl"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_USER_INACTIVE": CatalogProducerCommon & ({ details: { "gatewayUrl": string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "gatewayUrl"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "gatewayUrl": string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "gatewayUrl"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_AUTH_VAULT_KEY_MISSING": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_BACKEND_BINARY_MISSING": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_BACKEND_DISABLED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_BACKEND_NEEDS_LOGIN": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1092,6 +1110,9 @@ export interface CatalogDetailsFor {
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": Record<string, never>;
   "KB_ANALYTICS_STATS_UNSUPPORTED": Record<string, never>;
   "KB_AUTH_CLOCK_SKEW": Record<string, never>;
+  "KB_AUTH_CONFIG_CONFLICT": { "expectedRevision"?: string; "currentRevision"?: string };
+  "KB_AUTH_CONFIG_MANAGED": Record<string, never>;
+  "KB_AUTH_CONFIG_SYNC_FAILED": Record<string, never>;
   "KB_AUTH_FORBIDDEN": { "permission": string; "deviceStatus"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string };
   "KB_AUTH_GATEWAY_UNREACHABLE": Record<string, never>;
   "KB_AUTH_IDENTITY_CONFLICT": Record<string, never>;
@@ -1100,10 +1121,12 @@ export interface CatalogDetailsFor {
   "KB_AUTH_INVALID_INVITE": Record<string, never>;
   "KB_AUTH_INVALID_PASSWORD_RESET": Record<string, never>;
   "KB_AUTH_LAST_ADMIN": Record<string, never>;
+  "KB_AUTH_LAST_METHOD_LOCKOUT": Record<string, never>;
   "KB_AUTH_LOCKED_OUT": Record<string, never>;
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": { "gatewayUrl": string };
   "KB_AUTH_MODE_MISMATCH": { "actual": string; "expected": string };
-  "KB_AUTH_OWNER_PROTECTED": Record<string, never>;
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": Record<string, never>;
+  "KB_AUTH_OWNER_PROTECTED": { "operation"?: string; "reason"?: string };
   "KB_AUTH_PRIVILEGE_ESCALATION": Record<string, never>;
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": Record<string, never>;
   "KB_AUTH_RECOVERY_INVALID": Record<string, never>;
@@ -1112,6 +1135,7 @@ export interface CatalogDetailsFor {
   "KB_AUTH_TOKEN_EXPIRED": { "gatewayUrl": string; "deviceStatus"?: string; "reason"?: string };
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": { "gatewayUrl": string; "reason"?: string };
   "KB_AUTH_USER_INACTIVE": { "gatewayUrl": string; "reason"?: string };
+  "KB_AUTH_VAULT_KEY_MISSING": Record<string, never>;
   "KB_BACKEND_BINARY_MISSING": Record<string, never>;
   "KB_BACKEND_DISABLED": Record<string, never>;
   "KB_BACKEND_NEEDS_LOGIN": Record<string, never>;
@@ -1548,6 +1572,9 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": [],
   "KB_ANALYTICS_STATS_UNSUPPORTED": [],
   "KB_AUTH_CLOCK_SKEW": [],
+  "KB_AUTH_CONFIG_CONFLICT": [],
+  "KB_AUTH_CONFIG_MANAGED": [],
+  "KB_AUTH_CONFIG_SYNC_FAILED": [],
   "KB_AUTH_FORBIDDEN": ["permission"],
   "KB_AUTH_GATEWAY_UNREACHABLE": [],
   "KB_AUTH_IDENTITY_CONFLICT": [],
@@ -1556,9 +1583,11 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_AUTH_INVALID_INVITE": [],
   "KB_AUTH_INVALID_PASSWORD_RESET": [],
   "KB_AUTH_LAST_ADMIN": [],
+  "KB_AUTH_LAST_METHOD_LOCKOUT": [],
   "KB_AUTH_LOCKED_OUT": [],
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_MODE_MISMATCH": ["actual","expected"],
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": [],
   "KB_AUTH_OWNER_PROTECTED": [],
   "KB_AUTH_PRIVILEGE_ESCALATION": [],
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": [],
@@ -1568,6 +1597,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_AUTH_TOKEN_EXPIRED": ["gatewayUrl"],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_USER_INACTIVE": ["gatewayUrl"],
+  "KB_AUTH_VAULT_KEY_MISSING": [],
   "KB_BACKEND_BINARY_MISSING": [],
   "KB_BACKEND_DISABLED": [],
   "KB_BACKEND_NEEDS_LOGIN": [],
@@ -1903,6 +1933,9 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": [],
   "KB_ANALYTICS_STATS_UNSUPPORTED": [],
   "KB_AUTH_CLOCK_SKEW": [],
+  "KB_AUTH_CONFIG_CONFLICT": [],
+  "KB_AUTH_CONFIG_MANAGED": [],
+  "KB_AUTH_CONFIG_SYNC_FAILED": [],
   "KB_AUTH_FORBIDDEN": ["permission"],
   "KB_AUTH_GATEWAY_UNREACHABLE": [],
   "KB_AUTH_IDENTITY_CONFLICT": [],
@@ -1911,9 +1944,11 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_AUTH_INVALID_INVITE": [],
   "KB_AUTH_INVALID_PASSWORD_RESET": [],
   "KB_AUTH_LAST_ADMIN": [],
+  "KB_AUTH_LAST_METHOD_LOCKOUT": [],
   "KB_AUTH_LOCKED_OUT": [],
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": [],
   "KB_AUTH_MODE_MISMATCH": ["actual","expected"],
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": [],
   "KB_AUTH_OWNER_PROTECTED": [],
   "KB_AUTH_PRIVILEGE_ESCALATION": [],
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": [],
@@ -1923,6 +1958,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_AUTH_TOKEN_EXPIRED": [],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": [],
   "KB_AUTH_USER_INACTIVE": [],
+  "KB_AUTH_VAULT_KEY_MISSING": [],
   "KB_BACKEND_BINARY_MISSING": [],
   "KB_BACKEND_DISABLED": [],
   "KB_BACKEND_NEEDS_LOGIN": [],
@@ -2258,6 +2294,9 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": [],
   "KB_ANALYTICS_STATS_UNSUPPORTED": [],
   "KB_AUTH_CLOCK_SKEW": [],
+  "KB_AUTH_CONFIG_CONFLICT": [],
+  "KB_AUTH_CONFIG_MANAGED": [],
+  "KB_AUTH_CONFIG_SYNC_FAILED": [],
   "KB_AUTH_FORBIDDEN": [],
   "KB_AUTH_GATEWAY_UNREACHABLE": [],
   "KB_AUTH_IDENTITY_CONFLICT": [],
@@ -2266,9 +2305,11 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_AUTH_INVALID_INVITE": [],
   "KB_AUTH_INVALID_PASSWORD_RESET": [],
   "KB_AUTH_LAST_ADMIN": [],
+  "KB_AUTH_LAST_METHOD_LOCKOUT": [],
   "KB_AUTH_LOCKED_OUT": [],
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_MODE_MISMATCH": [],
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": [],
   "KB_AUTH_OWNER_PROTECTED": [],
   "KB_AUTH_PRIVILEGE_ESCALATION": [],
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": [],
@@ -2278,6 +2319,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_AUTH_TOKEN_EXPIRED": ["gatewayUrl"],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_USER_INACTIVE": ["gatewayUrl"],
+  "KB_AUTH_VAULT_KEY_MISSING": [],
   "KB_BACKEND_BINARY_MISSING": [],
   "KB_BACKEND_DISABLED": [],
   "KB_BACKEND_NEEDS_LOGIN": [],
@@ -2613,6 +2655,9 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": [],
   "KB_ANALYTICS_STATS_UNSUPPORTED": [],
   "KB_AUTH_CLOCK_SKEW": [],
+  "KB_AUTH_CONFIG_CONFLICT": [],
+  "KB_AUTH_CONFIG_MANAGED": [],
+  "KB_AUTH_CONFIG_SYNC_FAILED": [],
   "KB_AUTH_FORBIDDEN": ["permission"],
   "KB_AUTH_GATEWAY_UNREACHABLE": [],
   "KB_AUTH_IDENTITY_CONFLICT": [],
@@ -2621,9 +2666,11 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_AUTH_INVALID_INVITE": [],
   "KB_AUTH_INVALID_PASSWORD_RESET": [],
   "KB_AUTH_LAST_ADMIN": [],
+  "KB_AUTH_LAST_METHOD_LOCKOUT": [],
   "KB_AUTH_LOCKED_OUT": [],
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_MODE_MISMATCH": ["actual","expected"],
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": [],
   "KB_AUTH_OWNER_PROTECTED": [],
   "KB_AUTH_PRIVILEGE_ESCALATION": [],
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": [],
@@ -2633,6 +2680,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_AUTH_TOKEN_EXPIRED": ["gatewayUrl"],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_USER_INACTIVE": ["gatewayUrl"],
+  "KB_AUTH_VAULT_KEY_MISSING": [],
   "KB_BACKEND_BINARY_MISSING": [],
   "KB_BACKEND_DISABLED": [],
   "KB_BACKEND_NEEDS_LOGIN": [],
@@ -2968,6 +3016,9 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": [],
   "KB_ANALYTICS_STATS_UNSUPPORTED": [],
   "KB_AUTH_CLOCK_SKEW": [],
+  "KB_AUTH_CONFIG_CONFLICT": [],
+  "KB_AUTH_CONFIG_MANAGED": [],
+  "KB_AUTH_CONFIG_SYNC_FAILED": [],
   "KB_AUTH_FORBIDDEN": ["permission"],
   "KB_AUTH_GATEWAY_UNREACHABLE": [],
   "KB_AUTH_IDENTITY_CONFLICT": [],
@@ -2976,9 +3027,11 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_AUTH_INVALID_INVITE": [],
   "KB_AUTH_INVALID_PASSWORD_RESET": [],
   "KB_AUTH_LAST_ADMIN": [],
+  "KB_AUTH_LAST_METHOD_LOCKOUT": [],
   "KB_AUTH_LOCKED_OUT": [],
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": [],
   "KB_AUTH_MODE_MISMATCH": ["actual","expected"],
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": [],
   "KB_AUTH_OWNER_PROTECTED": [],
   "KB_AUTH_PRIVILEGE_ESCALATION": [],
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": [],
@@ -2988,6 +3041,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_AUTH_TOKEN_EXPIRED": [],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": [],
   "KB_AUTH_USER_INACTIVE": [],
+  "KB_AUTH_VAULT_KEY_MISSING": [],
   "KB_BACKEND_BINARY_MISSING": [],
   "KB_BACKEND_DISABLED": [],
   "KB_BACKEND_NEEDS_LOGIN": [],
@@ -3323,6 +3377,9 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": [],
   "KB_ANALYTICS_STATS_UNSUPPORTED": [],
   "KB_AUTH_CLOCK_SKEW": [],
+  "KB_AUTH_CONFIG_CONFLICT": [],
+  "KB_AUTH_CONFIG_MANAGED": [],
+  "KB_AUTH_CONFIG_SYNC_FAILED": [],
   "KB_AUTH_FORBIDDEN": [],
   "KB_AUTH_GATEWAY_UNREACHABLE": [],
   "KB_AUTH_IDENTITY_CONFLICT": [],
@@ -3331,9 +3388,11 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_AUTH_INVALID_INVITE": [],
   "KB_AUTH_INVALID_PASSWORD_RESET": [],
   "KB_AUTH_LAST_ADMIN": [],
+  "KB_AUTH_LAST_METHOD_LOCKOUT": [],
   "KB_AUTH_LOCKED_OUT": [],
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_MODE_MISMATCH": [],
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": [],
   "KB_AUTH_OWNER_PROTECTED": [],
   "KB_AUTH_PRIVILEGE_ESCALATION": [],
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": [],
@@ -3343,6 +3402,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_AUTH_TOKEN_EXPIRED": ["gatewayUrl"],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_USER_INACTIVE": ["gatewayUrl"],
+  "KB_AUTH_VAULT_KEY_MISSING": [],
   "KB_BACKEND_BINARY_MISSING": [],
   "KB_BACKEND_DISABLED": [],
   "KB_BACKEND_NEEDS_LOGIN": [],
@@ -3678,6 +3738,9 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": [],
   "KB_ANALYTICS_STATS_UNSUPPORTED": [],
   "KB_AUTH_CLOCK_SKEW": [],
+  "KB_AUTH_CONFIG_CONFLICT": ["expectedRevision","currentRevision"],
+  "KB_AUTH_CONFIG_MANAGED": [],
+  "KB_AUTH_CONFIG_SYNC_FAILED": [],
   "KB_AUTH_FORBIDDEN": ["deviceStatus","requestStage","httpStatus","remoteCorrelationId"],
   "KB_AUTH_GATEWAY_UNREACHABLE": [],
   "KB_AUTH_IDENTITY_CONFLICT": [],
@@ -3686,10 +3749,12 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_AUTH_INVALID_INVITE": [],
   "KB_AUTH_INVALID_PASSWORD_RESET": [],
   "KB_AUTH_LAST_ADMIN": [],
+  "KB_AUTH_LAST_METHOD_LOCKOUT": [],
   "KB_AUTH_LOCKED_OUT": [],
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": [],
   "KB_AUTH_MODE_MISMATCH": [],
-  "KB_AUTH_OWNER_PROTECTED": [],
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": [],
+  "KB_AUTH_OWNER_PROTECTED": ["operation","reason"],
   "KB_AUTH_PRIVILEGE_ESCALATION": [],
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": [],
   "KB_AUTH_RECOVERY_INVALID": [],
@@ -3698,6 +3763,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_AUTH_TOKEN_EXPIRED": ["deviceStatus","reason"],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": ["reason"],
   "KB_AUTH_USER_INACTIVE": ["reason"],
+  "KB_AUTH_VAULT_KEY_MISSING": [],
   "KB_BACKEND_BINARY_MISSING": [],
   "KB_BACKEND_DISABLED": [],
   "KB_BACKEND_NEEDS_LOGIN": [],
@@ -4033,6 +4099,9 @@ export interface CatalogMessageTemplateParameters {
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": Record<never, never>;
   "KB_ANALYTICS_STATS_UNSUPPORTED": Record<never, never>;
   "KB_AUTH_CLOCK_SKEW": Record<never, never>;
+  "KB_AUTH_CONFIG_CONFLICT": Record<never, never>;
+  "KB_AUTH_CONFIG_MANAGED": Record<never, never>;
+  "KB_AUTH_CONFIG_SYNC_FAILED": Record<never, never>;
   "KB_AUTH_FORBIDDEN": { "permission": string };
   "KB_AUTH_GATEWAY_UNREACHABLE": Record<never, never>;
   "KB_AUTH_IDENTITY_CONFLICT": Record<never, never>;
@@ -4041,9 +4110,11 @@ export interface CatalogMessageTemplateParameters {
   "KB_AUTH_INVALID_INVITE": Record<never, never>;
   "KB_AUTH_INVALID_PASSWORD_RESET": Record<never, never>;
   "KB_AUTH_LAST_ADMIN": Record<never, never>;
+  "KB_AUTH_LAST_METHOD_LOCKOUT": Record<never, never>;
   "KB_AUTH_LOCKED_OUT": Record<never, never>;
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": Record<never, never>;
   "KB_AUTH_MODE_MISMATCH": { "actual": string; "expected": string };
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": Record<never, never>;
   "KB_AUTH_OWNER_PROTECTED": Record<never, never>;
   "KB_AUTH_PRIVILEGE_ESCALATION": Record<never, never>;
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": Record<never, never>;
@@ -4053,6 +4124,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_AUTH_TOKEN_EXPIRED": Record<never, never>;
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": Record<never, never>;
   "KB_AUTH_USER_INACTIVE": Record<never, never>;
+  "KB_AUTH_VAULT_KEY_MISSING": Record<never, never>;
   "KB_BACKEND_BINARY_MISSING": Record<never, never>;
   "KB_BACKEND_DISABLED": Record<never, never>;
   "KB_BACKEND_NEEDS_LOGIN": Record<never, never>;
@@ -4388,6 +4460,9 @@ export interface CatalogHintTemplateParameters {
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": Record<never, never>;
   "KB_ANALYTICS_STATS_UNSUPPORTED": Record<never, never>;
   "KB_AUTH_CLOCK_SKEW": Record<never, never>;
+  "KB_AUTH_CONFIG_CONFLICT": Record<never, never>;
+  "KB_AUTH_CONFIG_MANAGED": Record<never, never>;
+  "KB_AUTH_CONFIG_SYNC_FAILED": Record<never, never>;
   "KB_AUTH_FORBIDDEN": Record<never, never>;
   "KB_AUTH_GATEWAY_UNREACHABLE": Record<never, never>;
   "KB_AUTH_IDENTITY_CONFLICT": Record<never, never>;
@@ -4396,9 +4471,11 @@ export interface CatalogHintTemplateParameters {
   "KB_AUTH_INVALID_INVITE": Record<never, never>;
   "KB_AUTH_INVALID_PASSWORD_RESET": Record<never, never>;
   "KB_AUTH_LAST_ADMIN": Record<never, never>;
+  "KB_AUTH_LAST_METHOD_LOCKOUT": Record<never, never>;
   "KB_AUTH_LOCKED_OUT": Record<never, never>;
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": { "gatewayUrl": string };
   "KB_AUTH_MODE_MISMATCH": Record<never, never>;
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": Record<never, never>;
   "KB_AUTH_OWNER_PROTECTED": Record<never, never>;
   "KB_AUTH_PRIVILEGE_ESCALATION": Record<never, never>;
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": Record<never, never>;
@@ -4408,6 +4485,7 @@ export interface CatalogHintTemplateParameters {
   "KB_AUTH_TOKEN_EXPIRED": { "gatewayUrl": string };
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": { "gatewayUrl": string };
   "KB_AUTH_USER_INACTIVE": { "gatewayUrl": string };
+  "KB_AUTH_VAULT_KEY_MISSING": Record<never, never>;
   "KB_BACKEND_BINARY_MISSING": Record<never, never>;
   "KB_BACKEND_DISABLED": Record<never, never>;
   "KB_BACKEND_NEEDS_LOGIN": Record<never, never>;
@@ -4743,6 +4821,9 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_ANALYTICS_PERSISTENCE_VOLATILE": Record<never, never>;
   "KB_ANALYTICS_STATS_UNSUPPORTED": Record<never, never>;
   "KB_AUTH_CLOCK_SKEW": Record<never, never>;
+  "KB_AUTH_CONFIG_CONFLICT": Record<never, never>;
+  "KB_AUTH_CONFIG_MANAGED": Record<never, never>;
+  "KB_AUTH_CONFIG_SYNC_FAILED": Record<never, never>;
   "KB_AUTH_FORBIDDEN": Record<never, never>;
   "KB_AUTH_GATEWAY_UNREACHABLE": Record<never, never>;
   "KB_AUTH_IDENTITY_CONFLICT": Record<never, never>;
@@ -4751,9 +4832,11 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_AUTH_INVALID_INVITE": Record<never, never>;
   "KB_AUTH_INVALID_PASSWORD_RESET": Record<never, never>;
   "KB_AUTH_LAST_ADMIN": Record<never, never>;
+  "KB_AUTH_LAST_METHOD_LOCKOUT": Record<never, never>;
   "KB_AUTH_LOCKED_OUT": Record<never, never>;
   "KB_AUTH_MCP_CREDENTIAL_REQUIRED": Record<never, never>;
   "KB_AUTH_MODE_MISMATCH": Record<never, never>;
+  "KB_AUTH_OWNER_LOCKOUT_PREVENTED": Record<never, never>;
   "KB_AUTH_OWNER_PROTECTED": Record<never, never>;
   "KB_AUTH_PRIVILEGE_ESCALATION": Record<never, never>;
   "KB_AUTH_PROJECT_SCOPE_REQUIRED": Record<never, never>;
@@ -4763,6 +4846,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_AUTH_TOKEN_EXPIRED": Record<never, never>;
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": Record<never, never>;
   "KB_AUTH_USER_INACTIVE": Record<never, never>;
+  "KB_AUTH_VAULT_KEY_MISSING": Record<never, never>;
   "KB_BACKEND_BINARY_MISSING": Record<never, never>;
   "KB_BACKEND_DISABLED": Record<never, never>;
   "KB_BACKEND_NEEDS_LOGIN": Record<never, never>;

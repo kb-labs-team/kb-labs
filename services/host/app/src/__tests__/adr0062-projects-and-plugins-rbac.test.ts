@@ -10,6 +10,7 @@ import {
 import { createInMemoryDocumentDatabase } from "@kb-labs/core-platform/inmemory";
 import { createProjectRegistry, type IProjectRegistry } from "@kb-labs/core-project-registry";
 import {
+  AuthProviderInstancesStore,
   AutomationGrantsStore,
   BUILTIN_ROLE_IDS,
   IdpGroupMappingsStore,
@@ -20,6 +21,7 @@ import {
   RoleBindingsStore,
   RolesStore,
   SecurityAuditStore,
+  UserIdentitiesStore,
   UsersStore,
   createPolicyPDP,
 } from "@kb-labs/gateway-auth";
@@ -62,6 +64,7 @@ describe("ADR-0063 Host projects, project access, automation grants, and plugins
   let projectBetaId: string;
   let rbac: HostRbacDeps;
   let idpGroupMappings: IdpGroupMappingsStore;
+  let userIdentities: UserIdentitiesStore;
   let ownerUserId: string;
   let projectAdminUserId: string;
   let aliceUserId: string;
@@ -93,10 +96,20 @@ describe("ADR-0063 Host projects, project access, automation grants, and plugins
       legacyMemberships: memberships,
     });
     idpGroupMappings = new IdpGroupMappingsStore(docs, { policyRevisions });
+    const authProviderInstances = new AuthProviderInstancesStore(docs);
+    userIdentities = new UserIdentitiesStore(docs);
     const automationGrants = new AutomationGrantsStore(docs, { policyRevisions });
     const rbacPluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions });
 
+    await policyRevisions.initializeForNewTenant(TENANT_ID);
     await roles.ensureBuiltInRoles(TENANT_ID);
+    await authProviderInstances.registerOrVerifyInstance({
+      tenantId: TENANT_ID,
+      providerId: "okta",
+      providerNamespaceId: "ns-okta",
+      adapterPackageId: "@kb-labs/gateway-auth/oidc",
+      issuerOrDirectoryId: "https://okta.example.test",
+    });
     await rbacPluginCatalog.syncInstalledPlugins(TENANT_ID, [
       {
         pluginId: "@acme/release-pro",
@@ -116,6 +129,8 @@ describe("ADR-0063 Host projects, project access, automation grants, and plugins
       projectMemberships,
       policyRevisions,
       idpGroupMappings,
+      authProviderInstances,
+      userIdentities,
       automationGrants,
       pluginCatalog: rbacPluginCatalog,
       localMode: false,
@@ -455,6 +470,15 @@ describe("ADR-0063 Host projects, project access, automation grants, and plugins
       roleId: releaseLeadRole.roleId,
       requireFreshClaims: false,
       updatedBy: ownerUserId,
+    });
+    await userIdentities.create({
+      tenantId: TENANT_ID,
+      userId: aliceUserId,
+      providerNamespaceId: "ns-okta",
+      providerId: "okta",
+      externalId: "ext-alice",
+      externalEmail: "alice@corp.test",
+      lastAuthoritativeGroupsAt: Date.now(),
     });
     await rbac.roleBindings.addBinding({
       tenantId: TENANT_ID,

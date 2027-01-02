@@ -28,6 +28,7 @@ import { useNotifications } from '@kb-labs/studio-data-client';
 import { useDataSources } from './providers/data-sources-provider';
 import { HealthBanner } from './components/health-banner';
 import { UpdateBanner } from './components/update-banner';
+import { EmailCollisionBanner } from './components/auth/email-collision-banner';
 import { UpdatesPage } from './modules/admin/updates-page';
 import { NotFoundPage } from './pages/not-found-page';
 import { LoginPage } from './pages/login-page';
@@ -36,6 +37,8 @@ import { SessionsPage } from './pages/sessions-page';
 import { ChangePasswordPage } from './pages/change-password-page';
 import { ApiTokensPage } from './pages/api-tokens-page';
 import { AccountConnectionsPage } from './pages/account-connections-page';
+import { AccountIdentitiesPage } from './pages/account-identities-page';
+import { AdminAuthenticationPage } from './pages/admin-authentication-page';
 import { AdminUsersPage } from './pages/admin-users-page';
 import { AdminInvitesPage } from './pages/admin-invites-page';
 import { AdminRolesPage } from './pages/admin-roles-page';
@@ -206,10 +209,10 @@ function LayoutContent() {
       return;
     }
     if (result && typeof result === 'object' && result.proxyManaged) {
-      navigate('/login?logout=proxy-managed');
+      navigate('/login?logout=proxy-managed&noAutoSso=1');
       return;
     }
-    navigate('/login');
+    navigate('/login?noAutoSso=1');
   }, [auth, logger, navigate]);
 
   const hasData = registry.plugins.length > 0;
@@ -619,6 +622,7 @@ function LayoutContent() {
             : [
                 { key: 'settings', label: t('nav.settings', undefined, 'Settings'), onClick: () => navigate('/settings') },
                 { key: 'sessions', label: t('shell.accountSessions', undefined, 'Sessions'), onClick: () => navigate('/account/sessions') },
+                { key: 'identities', label: t('shell.signInMethods', undefined, 'Sign-in methods'), onClick: () => navigate('/account/identities') },
                 { key: 'password', label: t('shell.changePassword', undefined, 'Change password'), onClick: () => navigate('/account/password') },
                 { key: 'tokens', label: t('shell.apiTokens', undefined, 'API tokens'), onClick: () => navigate('/account/tokens') },
                 ...(!isMobile
@@ -663,6 +667,7 @@ function LayoutContent() {
         <ShortcutsHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         <HealthBanner />
         <UpdateBanner />
+        <EmailCollisionBanner />
         <PageTransition>
           <ProjectSwitchLoading>
             <Outlet />
@@ -823,6 +828,11 @@ export const router = createBrowserRouter([
         errorElement: <ErrorBoundary />,
       },
       {
+        path: '/account/identities',
+        element: <AccountGuard><AccountIdentitiesPage /></AccountGuard>,
+        errorElement: <ErrorBoundary />,
+      },
+      {
         path: '/account/password',
         element: <AccountGuard><ChangePasswordPage /></AccountGuard>,
         errorElement: <ErrorBoundary />,
@@ -855,6 +865,23 @@ export const router = createBrowserRouter([
       {
         path: '/admin/roles',
         element: <RoleManagementGuard><AdminRolesPage /></RoleManagementGuard>,
+        errorElement: <ErrorBoundary />,
+      },
+      {
+        path: '/admin/authentication',
+        element: (
+          <RequireAccess
+            check={(access) =>
+              Boolean(
+                access.canViewAuthProviders ||
+                  access.canManageIdpMappings ||
+                  access.isLocalOperator,
+              )
+            }
+          >
+            <AdminAuthenticationPage />
+          </RequireAccess>
+        ),
         errorElement: <ErrorBoundary />,
       },
       {

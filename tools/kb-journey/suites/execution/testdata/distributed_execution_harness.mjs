@@ -736,6 +736,8 @@ const handlers = {
     process.env.GATEWAY_INTERNAL_SECRET = 'wf-journey-secret';
     const docs = createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
     const rbac = createWorkflowDaemonRbacDeps(docs, undefined, { defaultTenantId: 't-wf' });
+    await rbac.policyRevisions.initializeForNewTenant('t-wf');
+    await rbac.roles.ensureBuiltInRoles('t-wf');
     await rbac.users.create({ userId: 'u-init', tenantId: 't-wf', email: 'init@kb.local', status: 'active' });
     await rbac.users.create({ userId: 'u-op', tenantId: 't-wf', email: 'op@kb.local', status: 'active' });
     await rbac.roleBindings.addBinding({ tenantId: 't-wf', scopeType: 'organization', userId: 'u-op', roleId: 'org-admin', originType: 'manual', grantedBy: 'u-op' });

@@ -482,7 +482,81 @@
       "retryable": false,
       "processExitClass": "operation-failure",
       "message": "The installation Owner account is protected against this modification.",
-      "hint": "Sign in as the reauthenticated Owner or use kb-create doctor --recover on the host machine."
+      "hint": "Sign in as the reauthenticated Owner or use kb-create doctor --recover on the host machine.",
+      "structuredDetailFields": [
+        "operation",
+        "reason"
+      ]
+    },
+    {
+      "code": "KB_AUTH_CONFIG_CONFLICT",
+      "httpStatus": 409,
+      "area": "auth",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Authentication configuration changed concurrently.",
+      "hint": "Reload the latest authentication configuration and review your changes before saving again.",
+      "structuredDetailFields": [
+        "expectedRevision",
+        "currentRevision"
+      ]
+    },
+    {
+      "code": "KB_AUTH_CONFIG_SYNC_FAILED",
+      "httpStatus": 503,
+      "area": "auth",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Authentication configuration could not be synchronized safely.",
+      "hint": "Check persistent database availability and policy revision state, then retry."
+    },
+    {
+      "code": "KB_AUTH_CONFIG_MANAGED",
+      "httpStatus": 409,
+      "area": "auth",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "This authentication provider is managed declaratively by configuration.",
+      "hint": "Update it in kb.config.jsonc or manage a separate provider through Studio."
+    },
+    {
+      "code": "KB_AUTH_OWNER_LOCKOUT_PREVENTED",
+      "httpStatus": 409,
+      "area": "auth",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "This change would remove the last live sign-in method for the installation Owner.",
+      "hint": "Ensure another operational provider is linked to the Owner account before disabling or deleting this method."
+    },
+    {
+      "code": "KB_AUTH_LAST_METHOD_LOCKOUT",
+      "httpStatus": 409,
+      "area": "auth",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "Cannot remove the last usable sign-in method for this account.",
+      "hint": "Link another active sign-in method before removing this identity."
+    },
+    {
+      "code": "KB_AUTH_VAULT_KEY_MISSING",
+      "httpStatus": 500,
+      "area": "auth",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Authentication secret encryption key is not configured.",
+      "hint": "Set GATEWAY_AUTH_SECRET_KEY (or use an allowlisted env variable reference) before saving inline secrets."
     },
     {
       "code": "KB_AUTH_PRIVILEGE_ESCALATION",

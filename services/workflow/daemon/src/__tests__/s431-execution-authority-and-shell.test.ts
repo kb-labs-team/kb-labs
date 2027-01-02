@@ -119,6 +119,7 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     });
     waitEventStore = new WaitEventStore(docs);
     cliApi = createStubEntityRegistry();
+    await rbac.policyRevisions.initializeForNewTenant(TENANT_ID);
     await rbac.roles.ensureBuiltInRoles(TENANT_ID);
     await syncWorkflowRbacPluginCatalog(rbac, cliApi, TENANT_ID);
 

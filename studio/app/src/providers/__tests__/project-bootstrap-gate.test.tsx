@@ -111,13 +111,18 @@ describe('ProjectBootstrapGate', () => {
     await waitFor(() => expect(window.localStorage.getItem('kb-studio-active-project')).toBeNull());
   });
 
-  it('allows org-scoped /admin/* routes to render when the user has zero accessible projects', async () => {
+  it('allows org-scoped /admin/* and user-scoped /settings/* routes to render when the user has zero accessible projects', async () => {
     query.result = { data: [], isLoading: false, isSuccess: true, isError: false, isFetching: false };
-    renderGate('/admin/audit');
+    const { unmount } = renderGate('/admin/audit');
 
     expect(screen.getByTestId('main-shell')).toBeTruthy();
     expect(screen.queryByTestId('project-onboarding')).toBeNull();
     expect(query.scopedRequest).toHaveBeenCalledOnce();
+
+    unmount();
+    renderGate('/settings/general');
+    expect(screen.getByTestId('main-shell')).toBeTruthy();
+    expect(screen.queryByTestId('project-onboarding')).toBeNull();
   });
 
   it('selects a valid project before mounting the main shell', async () => {

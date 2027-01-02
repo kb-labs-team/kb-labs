@@ -2,40 +2,28 @@
  * @module @kb-labs/e2e-oidc-idp
  *
  * A small but spec-compliant OpenID Connect identity provider, used as the
- * upstream IdP in the gateway auth E2E suite.
+ * upstream IdP in the gateway auth E2E and Journey suites.
  *
- * It is deliberately a *real* OIDC server — discovery document, JWKS endpoint,
- * authorization-code flow with a login form, RS256-signed ID tokens with
- * `nonce`/`aud`/`iss`/`exp`, and PKCE (S256) support. The gateway's built-in
- * `oidc` provider talks to it exactly as it would to Google / Okta / Auth0 /
- * Keycloak in production: discovery → authorize redirect → code exchange →
- * ID-token verification. Nothing about the flow is faked or short-circuited,
- * so the E2E proves the real code path rather than a stub of it.
- *
- * The only test-shaped affordance is the login form: instead of a password
- * database it accepts whatever email the operator types and asserts it as a
- * verified identity. That mirrors a real IdP's "user authenticated" outcome
- * while letting the test drive *which* user logs in (the gateway then maps
- * that email onto an existing active user — there is no JIT provisioning).
- *
- * Security-relevant behaviour it enforces (so the gateway's guarantees are
- * actually exercised, not assumed):
- *   - `client_id` / `client_secret` are validated at the token endpoint.
- *   - `redirect_uri` at /token must match the one bound to the code.
- *   - PKCE: /authorize requires an S256 challenge and /token requires a
- *     matching `code_verifier` (S256).
- *   - Authorization codes are single-use (consumed on exchange).
- *   - ID tokens are RS256-signed; the alg is fixed (never `none`).
+ * Supports:
+ * - Discovery (`/.well-known/openid-configuration`), JWKS (`/jwks`),
+ *   authorization-code flow (`/authorize`, `/token`), and `/userinfo`.
+ * - `client_secret_post`, `client_secret_basic`, and public PKCE `none`.
+ * - Fresh `auth_time` on every ID token (or configurable per-user override for
+ *   step-up freshness tests).
+ * - Stable opaque `sub` independent of email renames (`S-399.2`, `S-399.9`).
+ * - Configurable `groups`, nested Keycloak `realm_access.roles`, `name`,
+ *   `preferred_username`, `email_verified`, and `omitIdTokenGroups`.
+ * - Split-horizon HTTPS with custom CA (`tls` + `authorizationEndpoint`).
  */
 
+import { createHash, randomBytes } from 'node:crypto';
 import {
   createServer as createHttpServer,
-  type Server,
   type IncomingMessage,
+  type Server,
   type ServerResponse,
 } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { createHash, randomBytes } from 'node:crypto';
 import { SignJWT, exportJWK, generateKeyPair, type JWK, type KeyLike } from 'jose';
 
 // ── Public types ──────────────────────────────────────────────────────────────
@@ -47,18 +35,39 @@ export interface IdpTlsOptions {
   cert: string | Buffer;
 }
 
+export interface IdpUserProfile {
+  /** Override email returned in ID token & userinfo (allows testing email rename with stable `sub`). */
+  email?: string;
+  /** Override `email_verified` claim (default `true`). */
+  emailVerified?: boolean;
+  /** Stable opaque subject identifier. */
+  sub?: string;
+  /** Display name (`name` claim). */
+  name?: string;
+  /** Handle (`preferred_username` claim). */
+  preferredUsername?: string;
+  /** Top-level `groups` claim. */
+  groups?: string[];
+  /** Nested Keycloak-style `realm_access.roles` claim. */
+  realmRoles?: string[];
+  /** When true, omit `groups` & `realm_access` from ID token and return them only from `/userinfo`. */
+  omitIdTokenGroups?: boolean;
+  /** Explicit `auth_time` epoch seconds (for testing stale/fresh step-up). */
+  authTimeSec?: number;
+  /** Subtract seconds from current time when minting `auth_time`. */
+  staleAuthTimeSec?: number;
+  /** Emit groups overage indicator (`_claim_names.groups`). */
+  groupsOverage?: boolean;
+}
+
 export interface IdpServerOptions {
   /**
-   * The issuer identifier. MUST be the value the relying party (gateway) has
-   * configured, because it is both the discovery base and the `iss` claim.
-   * In the docker stack this is the gateway-reachable name, e.g.
-   * `https://idp-stub:9443`.
+   * The issuer identifier. MUST match the relying party's configured `issuer`.
    */
   issuer: string;
   /**
    * Browser-facing authorization endpoint. Defaults to `${issuer}/authorize`.
-   * Override when the browser reaches the IdP under a different hostname than
-   * the gateway does (split-horizon DNS in the E2E network).
+   * Override for split-horizon DNS.
    */
   authorizationEndpoint?: string;
   /** Require S256 even for the plain HTTP loopback unit-test issuer. */
@@ -67,21 +76,22 @@ export interface IdpServerOptions {
   clientId: string;
   /** Registered OAuth client secret. */
   clientSecret: string;
+  /** Allow public PKCE `none` token auth (no client secret). Default `false`. */
+  allowPublicClient?: boolean;
   /**
-   * Optional allow-list of redirect_uri prefixes. When set, /authorize and
-   * /token reject any redirect_uri that does not start with one of them —
-   * the same open-redirect hygiene a real IdP enforces.
+   * Optional allow-list of redirect_uri prefixes.
    */
   allowedRedirectPrefixes?: string[];
   /**
-   * Fixed signing keypair (JWK pair) for deterministic runs. When omitted an
-   * ephemeral RS256 keypair is generated on start and published via JWKS.
+   * Fixed signing keypair (JWK pair) for deterministic runs.
    */
   signingKey?: { privateJwk: JWK; publicJwk: JWK; kid: string };
   /** ID-token lifetime in seconds. Default 300. */
   idTokenTtlSec?: number;
-  /** Optional TLS — when present the IdP serves https (prod-faithful issuer). */
+  /** Optional TLS — when present the IdP serves https. */
   tls?: IdpTlsOptions;
+  /** Optional per-user claim profiles keyed by lowercase email/alias. */
+  users?: Record<string, IdpUserProfile>;
 }
 
 export interface IdpServerHandle {
@@ -89,6 +99,10 @@ export interface IdpServerHandle {
   server: Server;
   /** Bound port (after listen). */
   readonly port: number;
+  /** Mutate or register a user profile dynamically during live E2E tests. */
+  setUserProfile(key: string, profile: IdpUserProfile): void;
+  /** Remove a dynamic user profile override. */
+  deleteUserProfile(key: string): void;
   /** Start listening. Resolves once bound. */
   listen(port?: number, host?: string): Promise<number>;
   /** Stop listening. */
@@ -114,31 +128,49 @@ function htmlEscape(s: string): string {
     .replace(/'/g, '&#39;');
 }
 
-/** A pending authorization: everything bound to an issued code. */
+function deriveStableSub(email: string): string {
+  return `oidc|${base64url(createHash('sha256').update(email.trim().toLowerCase()).digest()).slice(0, 24)}`;
+}
+
 interface PendingCode {
   email: string;
+  emailVerified: boolean;
   sub: string;
+  name?: string;
+  preferredUsername?: string;
+  groups?: string[];
+  realmRoles?: string[];
+  omitIdTokenGroups: boolean;
+  groupsOverage: boolean;
+  authTimeSec: number;
   nonce?: string;
   redirectUri: string;
   codeChallenge?: string;
 }
 
+interface IssuedAccessToken {
+  sub: string;
+  email: string;
+  emailVerified: boolean;
+  name?: string;
+  preferredUsername?: string;
+  groups?: string[];
+  realmRoles?: string[];
+  groupsOverage: boolean;
+  expiresAtMs: number;
+}
+
 // ── Factory ─────────────────────────────────────────────────────────────────
 
-/**
- * Build (but do not start) an OIDC IdP. Call `listen()` to bind.
- *
- * Async because it may need to generate a signing keypair.
- */
 export async function createIdpServer(options: IdpServerOptions): Promise<IdpServerHandle> {
   const issuer = options.issuer.replace(/\/$/, '');
-  // The direct IdP tests also exercise non-PKCE clients on HTTP loopback.
-  // Installed and split-horizon providers require PKCE on both form hops.
   const loopback = /^http:\/\/127\.0\.0\.1(?::\d+)?$/.test(issuer) && !options.authorizationEndpoint;
   const requirePkce = !loopback || (options.requirePkce ?? false);
+  const allowPublicClient = options.allowPublicClient === true;
   const authorizationEndpoint = options.authorizationEndpoint ?? `${issuer}/authorize`;
   const tokenEndpoint = `${issuer}/token`;
   const jwksUri = `${issuer}/jwks`;
+  const userinfoEndpoint = `${issuer}/userinfo`;
   const idTokenTtlSec = options.idTokenTtlSec ?? 300;
 
   // Signing material.
@@ -158,6 +190,11 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
   }
 
   const codes = new Map<string, PendingCode>();
+  const accessTokens = new Map<string, IssuedAccessToken>();
+  const profiles = new Map<string, IdpUserProfile>();
+  for (const [k, v] of Object.entries(options.users ?? {})) {
+    profiles.set(k.trim().toLowerCase(), { ...v });
+  }
 
   function redirectAllowed(uri: string): boolean {
     if (!options.allowedRedirectPrefixes || options.allowedRedirectPrefixes.length === 0) {
@@ -167,25 +204,53 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
   }
 
   function discovery(): Record<string, unknown> {
+    const tokenMethods = ['client_secret_post', 'client_secret_basic'];
+    if (allowPublicClient) {
+      tokenMethods.push('none');
+    }
     return {
       issuer,
       authorization_endpoint: authorizationEndpoint,
       token_endpoint: tokenEndpoint,
       jwks_uri: jwksUri,
+      userinfo_endpoint: userinfoEndpoint,
       response_types_supported: ['code'],
       subject_types_supported: ['public'],
       id_token_signing_alg_values_supported: ['RS256'],
-      scopes_supported: ['openid', 'email', 'profile'],
-      token_endpoint_auth_methods_supported: ['client_secret_post'],
+      scopes_supported: ['openid', 'email', 'profile', 'groups'],
+      token_endpoint_auth_methods_supported: tokenMethods,
       code_challenge_methods_supported: ['S256'],
-      claims_supported: ['sub', 'email', 'email_verified', 'nonce', 'aud', 'iss', 'exp', 'iat'],
+      claims_supported: [
+        'sub',
+        'email',
+        'email_verified',
+        'name',
+        'preferred_username',
+        'groups',
+        'realm_access',
+        'auth_time',
+        'nonce',
+        'aud',
+        'iss',
+        'exp',
+        'iat',
+      ],
     };
   }
 
   function renderLoginForm(params: URLSearchParams): string {
-    // Carry every authorize parameter forward as hidden fields so submitting
-    // the form re-enters /authorize with the chosen email added.
-    const carry = ['response_type', 'client_id', 'redirect_uri', 'scope', 'state', 'nonce', 'code_challenge', 'code_challenge_method'];
+    const carry = [
+      'response_type',
+      'client_id',
+      'redirect_uri',
+      'scope',
+      'state',
+      'nonce',
+      'code_challenge',
+      'code_challenge_method',
+      'prompt',
+      'max_age',
+    ];
     const hidden = carry
       .map((k) => {
         const v = params.get(k);
@@ -209,11 +274,31 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
 
   async function mintIdToken(pending: PendingCode): Promise<string> {
     const now = Math.floor(Date.now() / 1000);
-    const jwt = new SignJWT({
+    const claims: Record<string, unknown> = {
       email: pending.email,
-      email_verified: true,
+      email_verified: pending.emailVerified,
+      auth_time: pending.authTimeSec,
       nonce: pending.nonce,
-    })
+    };
+    if (pending.name !== undefined) {
+      claims.name = pending.name;
+    }
+    if (pending.preferredUsername !== undefined) {
+      claims.preferred_username = pending.preferredUsername;
+    }
+    if (!pending.omitIdTokenGroups) {
+      if (pending.groups !== undefined) {
+        claims.groups = pending.groups;
+      }
+      if (pending.realmRoles !== undefined) {
+        claims.realm_access = { roles: pending.realmRoles };
+      }
+      if (pending.groupsOverage) {
+        claims._claim_names = { groups: 'src1' };
+      }
+    }
+
+    const jwt = new SignJWT(claims)
       .setProtectedHeader({ alg: 'RS256', kid })
       .setIssuer(issuer)
       .setSubject(pending.sub)
@@ -240,9 +325,47 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
     return Buffer.concat(chunks).toString('utf8');
   }
 
-  // ── /authorize ────────────────────────────────────────────────────────────
-  // GET: validates client_id/response_type/redirect_uri; first hop renders the
-  // login form, the form submit issues a code bound to the attempt and 302s back.
+  function authenticateTokenClient(
+    req: IncomingMessage,
+    form: URLSearchParams,
+    hasPkce: boolean,
+  ): { ok: true } | { ok: false } {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('basic ')) {
+      try {
+        const decoded = Buffer.from(authHeader.slice(6).trim(), 'base64').toString('utf8');
+        const colonIdx = decoded.indexOf(':');
+        if (colonIdx < 0) {
+          return { ok: false };
+        }
+        const cid = decodeURIComponent(decoded.slice(0, colonIdx));
+        const csec = decodeURIComponent(decoded.slice(colonIdx + 1));
+        return cid === options.clientId && csec === options.clientSecret
+          ? { ok: true }
+          : { ok: false };
+      } catch {
+        return { ok: false };
+      }
+    }
+
+    const formClientId = form.get('client_id');
+    const formClientSecret = form.get('client_secret');
+    if (formClientId === options.clientId && formClientSecret === options.clientSecret) {
+      return { ok: true };
+    }
+
+    if (
+      allowPublicClient &&
+      hasPkce &&
+      formClientId === options.clientId &&
+      formClientSecret === null
+    ) {
+      return { ok: true };
+    }
+
+    return { ok: false };
+  }
+
   function handleAuthorize(url: URL, res: ServerResponse): void {
     const q = url.searchParams;
     if (q.get('client_id') !== options.clientId) {
@@ -260,27 +383,49 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
     }
 
     const challenge = q.get('code_challenge');
-    if ((requirePkce || challenge !== null || q.has('code_challenge_method')) &&
-        (q.getAll('code_challenge').length !== 1 || q.getAll('code_challenge_method').length !== 1 ||
-         !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge) || q.get('code_challenge_method') !== 'S256')) {
+    if (
+      (requirePkce || allowPublicClient || challenge !== null || q.has('code_challenge_method')) &&
+      (q.getAll('code_challenge').length !== 1 ||
+        q.getAll('code_challenge_method').length !== 1 ||
+        !challenge ||
+        !/^[A-Za-z0-9_-]{43}$/.test(challenge) ||
+        q.get('code_challenge_method') !== 'S256')
+    ) {
       sendJson(res, 400, { error: 'invalid_request', error_description: 'S256 code_challenge required' });
       return;
     }
 
-    const email = q.get('email');
-    if (!email) {
-      // First hop: show the login form.
+    const rawEmail = q.get('email');
+    if (!rawEmail) {
       send(res, 200, 'text/html', renderLoginForm(q));
       return;
     }
 
-    // Form submitted → issue an authorization code bound to this attempt.
+    const key = rawEmail.trim().toLowerCase();
+    const profile = profiles.get(key);
+    const resolvedEmail = (profile?.email ?? key).trim().toLowerCase();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const authTimeSec =
+      profile?.authTimeSec !== undefined
+        ? profile.authTimeSec
+        : profile?.staleAuthTimeSec !== undefined
+          ? nowSec - profile.staleAuthTimeSec
+          : nowSec;
+
     const code = base64url(randomBytes(24));
     codes.set(code, {
-      email: email.trim().toLowerCase(),
-      // Stable, opaque subject derived from the email (a real IdP's `sub`
-      // is an opaque per-user id, not the email).
-      sub: `oidc|${base64url(createHash('sha256').update(email.trim().toLowerCase()).digest()).slice(0, 24)}`,
+      email: resolvedEmail,
+      emailVerified: profile?.emailVerified ?? true,
+      sub: profile?.sub ?? deriveStableSub(resolvedEmail),
+      ...(profile?.name !== undefined ? { name: profile.name } : {}),
+      ...(profile?.preferredUsername !== undefined
+        ? { preferredUsername: profile.preferredUsername }
+        : {}),
+      ...(profile?.groups !== undefined ? { groups: [...profile.groups] } : {}),
+      ...(profile?.realmRoles !== undefined ? { realmRoles: [...profile.realmRoles] } : {}),
+      omitIdTokenGroups: profile?.omitIdTokenGroups === true,
+      groupsOverage: profile?.groupsOverage === true,
+      authTimeSec,
       nonce: q.get('nonce') ?? undefined,
       redirectUri,
       codeChallenge: challenge ?? undefined,
@@ -296,9 +441,6 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
     res.end();
   }
 
-  // ── /token ──────────────────────────────────────────────────────────────────
-  // POST: authenticates the client, consumes the single-use code, enforces
-  // redirect_uri match + PKCE, then mints the RS256 ID token.
   async function handleToken(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const raw = await readBody(req);
     const form = new URLSearchParams(raw);
@@ -307,16 +449,23 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
       sendJson(res, 400, { error: 'unsupported_grant_type' });
       return;
     }
-    if (form.get('client_id') !== options.clientId || form.get('client_secret') !== options.clientSecret) {
-      sendJson(res, 401, { error: 'invalid_client' });
-      return;
-    }
+
     const code = form.get('code') ?? '';
     const pending = codes.get(code);
     if (!pending) {
+      if (!authenticateTokenClient(req, form, false).ok) {
+        sendJson(res, 401, { error: 'invalid_client' });
+        return;
+      }
       sendJson(res, 400, { error: 'invalid_grant', error_description: 'unknown or used code' });
       return;
     }
+
+    if (!authenticateTokenClient(req, form, Boolean(pending.codeChallenge)).ok) {
+      sendJson(res, 401, { error: 'invalid_client' });
+      return;
+    }
+
     // Authorization codes are single-use.
     codes.delete(code);
 
@@ -325,7 +474,6 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
       return;
     }
 
-    // PKCE: if a challenge was bound at /authorize, require a matching verifier.
     if (pending.codeChallenge) {
       const verifier = form.get('code_verifier');
       if (!verifier || s256(verifier) !== pending.codeChallenge) {
@@ -335,19 +483,66 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
     }
 
     const idToken = await mintIdToken(pending);
+    const accessToken = base64url(randomBytes(24));
+    accessTokens.set(accessToken, {
+      sub: pending.sub,
+      email: pending.email,
+      emailVerified: pending.emailVerified,
+      ...(pending.name !== undefined ? { name: pending.name } : {}),
+      ...(pending.preferredUsername !== undefined
+        ? { preferredUsername: pending.preferredUsername }
+        : {}),
+      ...(pending.groups !== undefined ? { groups: [...pending.groups] } : {}),
+      ...(pending.realmRoles !== undefined ? { realmRoles: [...pending.realmRoles] } : {}),
+      groupsOverage: pending.groupsOverage,
+      expiresAtMs: Date.now() + idTokenTtlSec * 1000,
+    });
+
     sendJson(res, 200, {
-      access_token: base64url(randomBytes(24)),
+      access_token: accessToken,
       token_type: 'Bearer',
       expires_in: idTokenTtlSec,
       id_token: idToken,
-      scope: 'openid email',
+      scope: 'openid email profile',
     });
   }
 
-  const handler = async (
-    req: IncomingMessage,
-    res: ServerResponse,
-  ): Promise<void> => {
+  function handleUserInfo(req: IncomingMessage, res: ServerResponse): void {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      sendJson(res, 401, { error: 'invalid_token' });
+      return;
+    }
+    const token = authHeader.slice(7).trim();
+    const record = accessTokens.get(token);
+    if (!record || record.expiresAtMs <= Date.now()) {
+      sendJson(res, 401, { error: 'invalid_token' });
+      return;
+    }
+    const body: Record<string, unknown> = {
+      sub: record.sub,
+      email: record.email,
+      email_verified: record.emailVerified,
+    };
+    if (record.name !== undefined) {
+      body.name = record.name;
+    }
+    if (record.preferredUsername !== undefined) {
+      body.preferred_username = record.preferredUsername;
+    }
+    if (record.groups !== undefined) {
+      body.groups = record.groups;
+    }
+    if (record.realmRoles !== undefined) {
+      body.realm_access = { roles: record.realmRoles };
+    }
+    if (record.groupsOverage) {
+      body._claim_names = { groups: 'src1' };
+    }
+    sendJson(res, 200, body);
+  }
+
+  const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
       const url = new URL(req.url ?? '/', issuer);
       const route = `${req.method} ${url.pathname}`;
@@ -364,6 +559,9 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
           return;
         case 'POST /token':
           await handleToken(req, res);
+          return;
+        case 'GET /userinfo':
+          handleUserInfo(req, res);
           return;
         default:
           sendJson(res, 404, { error: 'not_found' });
@@ -383,6 +581,12 @@ export async function createIdpServer(options: IdpServerOptions): Promise<IdpSer
     server,
     get port() {
       return boundPort;
+    },
+    setUserProfile(key: string, profile: IdpUserProfile): void {
+      profiles.set(key.trim().toLowerCase(), { ...profile });
+    },
+    deleteUserProfile(key: string): void {
+      profiles.delete(key.trim().toLowerCase());
     },
     listen(port = 0, host = '0.0.0.0'): Promise<number> {
       return new Promise<number>((resolve, reject) => {

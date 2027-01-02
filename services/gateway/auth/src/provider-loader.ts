@@ -28,9 +28,11 @@ import type {
   IdentityProviderDeps,
   IdentityProviderFactory,
 } from '@kb-labs/core-contracts';
-import type {
-  AuthProviderInstancesStore,
-  ProviderAssurancePolicy,
+import {
+  deterministicBuiltInEmailPasswordIssuer,
+  deterministicBuiltInEmailPasswordNamespaceId,
+  type AuthProviderInstancesStore,
+  type ProviderAssurancePolicy,
 } from './auth-provider-instances-store.js';
 import { assertOwnerMutationAllowed } from './iam-guards.js';
 import { ProviderRegistry } from './provider-registry.js';
@@ -480,6 +482,134 @@ async function resolveFactory(
   return { factory, verifiedPackage };
 }
 
+export interface ResolvedProviderMetadata {
+  readonly providerId: string;
+  readonly type: string;
+  readonly adapterPackageId: string;
+  readonly adapterVersion?: string;
+  readonly adapterIntegrity?: string;
+  readonly issuerOrDirectoryId: string;
+  readonly requestedNamespaceId?: string;
+  readonly assurancePolicy?: ProviderAssurancePolicy;
+}
+
+export interface BuildCandidateRegistryResult {
+  readonly registry: ProviderRegistry;
+  readonly resolvedProviders: ResolvedProviderMetadata[];
+}
+
+export interface BuildCandidateRegistryOptions
+  extends Pick<LoadIdentityProvidersOptions, 'platformRoot' | 'packagePolicy'> {
+  /**
+   * When `true`, an empty `config` (`{}`) leaves the registry empty instead of
+   * silently falling back to `email-password` (`H1`, `S-507.8` SSO-only tenants).
+   */
+  readonly allowEmpty?: boolean;
+  /**
+   * When `true` (used during startup/replica reconciliation), individual provider
+   * factory failures invoke `onProviderError` and quarantine only that provider
+   * instead of taking the entire tenant offline (`H2`).
+   */
+  readonly tolerateProviderErrors?: boolean;
+  /**
+   * Provider IDs that must fail fast even when `tolerateProviderErrors` is `true`
+   * (used for the target provider being created or enabled in an admin mutation).
+   */
+  readonly strictProviderIds?: ReadonlySet<string>;
+  readonly onProviderError?: (providerId: string, error: unknown) => void;
+}
+
+/**
+ * Pure, side-effect-free candidate `ProviderRegistry` builder (`S-507.6`, `S-507.9`).
+ * Validates schemas, `INV-15` package policy, and constructs adapters without
+ * writing to `auth_provider_instances` or `policyRevisions`.
+ */
+export async function buildCandidateProviderRegistry(
+  config: ProvidersConfig,
+  deps: IdentityProviderDeps,
+  options: BuildCandidateRegistryOptions = {},
+): Promise<BuildCandidateRegistryResult> {
+  const candidateRegistry = new ProviderRegistry();
+  const resolvedProviders: ResolvedProviderMetadata[] = [];
+  const rawEntries = Object.entries(config ?? {});
+  const entries = rawEntries.filter(([, entry]) => entry.enabled !== false);
+
+  if (!options.allowEmpty && (config === undefined || rawEntries.length === 0)) {
+    const provider = await emailPasswordFactory(
+      { type: 'email-password', id: 'email-password' },
+      deps,
+    );
+    candidateRegistry.register(provider);
+    resolvedProviders.push({
+      providerId: 'email-password',
+      type: 'email-password',
+      adapterPackageId: 'builtin:email-password',
+      issuerOrDirectoryId: deterministicBuiltInEmailPasswordIssuer(deps.tenantId),
+      requestedNamespaceId: deterministicBuiltInEmailPasswordNamespaceId(deps.tenantId),
+    });
+    return { registry: candidateRegistry, resolvedProviders };
+  }
+
+  for (const [id, entry] of entries) {
+    try {
+      const { factory, verifiedPackage } = await resolveFactory(id, entry.type, options);
+      const rawAdapter = await factory({ ...entry, id }, deps);
+
+      // Stamp platform-controlled `id` if adapter omitted/mismatched it (ADR-0063 §1.2:
+      // Gateway stamps `providerId` / `providerNamespaceId` itself and never trusts adapter claims).
+      if (rawAdapter.id !== id && !Object.prototype.hasOwnProperty.call(BUILTIN_FACTORIES, entry.type)) {
+        throw new GatewayAuthError(
+          'KB_ADAPTER_SLOT_MISMATCH',
+          `Auth adapter "${entry.type}" returned mismatched id "${rawAdapter.id}" for configured slot "${id}".`,
+          { details: { configuredId: id, returnedId: rawAdapter.id } },
+        );
+      }
+
+      candidateRegistry.register(rawAdapter);
+
+      const issuerOrDirectoryId =
+        typeof entry.issuer === 'string' && entry.issuer.trim() !== ''
+          ? entry.issuer
+        : typeof entry.directoryId === 'string' && entry.directoryId.trim() !== ''
+          ? entry.directoryId
+          : entry.type === 'email-password'
+            ? deterministicBuiltInEmailPasswordIssuer(deps.tenantId)
+            : `${entry.type}:${id}:${deps.tenantId}`;
+
+    const requestedNamespaceId =
+      typeof entry.providerNamespaceId === 'string'
+        ? entry.providerNamespaceId
+        : entry.type === 'email-password'
+          ? deterministicBuiltInEmailPasswordNamespaceId(deps.tenantId)
+          : undefined;
+
+      resolvedProviders.push({
+        providerId: id,
+        type: entry.type,
+        adapterPackageId: verifiedPackage
+          ? verifiedPackage.packageName
+          : BUILTIN_FACTORIES[entry.type]
+            ? `builtin:${entry.type}`
+            : entry.type,
+        ...(verifiedPackage ? { adapterVersion: verifiedPackage.packageVersion } : {}),
+        ...(verifiedPackage ? { adapterIntegrity: verifiedPackage.entryIntegrity } : {}),
+        issuerOrDirectoryId,
+        ...(requestedNamespaceId !== undefined ? { requestedNamespaceId } : {}),
+        ...(entry.assurance ? { assurancePolicy: entry.assurance } : {}),
+      });
+    } catch (err) {
+      if (options.tolerateProviderErrors && !options.strictProviderIds?.has(id)) {
+        options.onProviderError?.(id, err);
+        continue;
+      }
+      await candidateRegistry.dispose().catch(() => undefined);
+      throw err;
+    }
+  }
+
+  return { registry: candidateRegistry, resolvedProviders };
+}
+
 /**
  * Build a {@link ProviderRegistry} from `auth.providers` config.
  *
@@ -510,69 +640,29 @@ export async function loadIdentityProviders(
     );
   }
 
-  const candidateRegistry = new ProviderRegistry();
-  const entries = Object.entries(config ?? {}).filter(([, entry]) => entry.enabled !== false);
-
   try {
-    if (entries.length === 0 && config === undefined) {
-      const provider = await emailPasswordFactory(
-        { type: 'email-password', id: 'email-password' },
-        deps,
-      );
-      candidateRegistry.register(provider);
-      return candidateRegistry;
-    }
+    const { registry, resolvedProviders } = await buildCandidateProviderRegistry(
+      config,
+      deps,
+      options,
+    );
 
-    if (Object.keys(config ?? {}).length === 0) {
-      const provider = await emailPasswordFactory(
-        { type: 'email-password', id: 'email-password' },
-        deps,
-      );
-      candidateRegistry.register(provider);
-      return candidateRegistry;
-    }
-
-    for (const [id, entry] of entries) {
-      const { factory, verifiedPackage } = await resolveFactory(id, entry.type, options);
-      const rawAdapter = await factory({ ...entry, id }, deps);
-
-      // Stamp platform-controlled `id` if adapter omitted/mismatched it (ADR-0063 §1.2:
-      // Gateway stamps `providerId` / `providerNamespaceId` itself and never trusts adapter claims).
-      if (rawAdapter.id !== id && !Object.prototype.hasOwnProperty.call(BUILTIN_FACTORIES, entry.type)) {
-        throw new GatewayAuthError(
-          'KB_ADAPTER_SLOT_MISMATCH',
-          `Auth adapter "${entry.type}" returned mismatched id "${rawAdapter.id}" for configured slot "${id}".`,
-          { details: { configuredId: id, returnedId: rawAdapter.id } },
-        );
-      }
-
-      candidateRegistry.register(rawAdapter);
-
-      if (options.authProviderInstances) {
-        const issuerOrDirectoryId =
-          typeof entry.issuer === 'string' && entry.issuer.trim() !== ''
-            ? entry.issuer
-            : typeof entry.directoryId === 'string' && entry.directoryId.trim() !== ''
-              ? entry.directoryId
-              : entry.type === 'email-password'
-                ? ['local', 'email-password', deps.tenantId].join(':')
-                : `${entry.type}:${id}:${deps.tenantId}`;
-
+    if (options.authProviderInstances) {
+      for (const meta of resolvedProviders) {
+        if (config === undefined || Object.keys(config).length === 0) {
+          continue;
+        }
         await options.authProviderInstances.registerOrVerifyInstance({
-          ...(typeof entry.providerNamespaceId === 'string'
-            ? { providerNamespaceId: entry.providerNamespaceId }
+          ...(meta.requestedNamespaceId !== undefined
+            ? { providerNamespaceId: meta.requestedNamespaceId }
             : {}),
           tenantId: deps.tenantId,
-          providerId: id,
-          adapterPackageId: verifiedPackage
-            ? verifiedPackage.packageName
-            : BUILTIN_FACTORIES[entry.type]
-              ? `builtin:${entry.type}`
-              : entry.type,
-          ...(verifiedPackage ? { adapterVersion: verifiedPackage.packageVersion } : {}),
-          ...(verifiedPackage ? { adapterIntegrity: verifiedPackage.entryIntegrity } : {}),
-          issuerOrDirectoryId,
-          ...(entry.assurance ? { assurancePolicy: entry.assurance } : {}),
+          providerId: meta.providerId,
+          adapterPackageId: meta.adapterPackageId,
+          ...(meta.adapterVersion !== undefined ? { adapterVersion: meta.adapterVersion } : {}),
+          ...(meta.adapterIntegrity !== undefined ? { adapterIntegrity: meta.adapterIntegrity } : {}),
+          issuerOrDirectoryId: meta.issuerOrDirectoryId,
+          ...(meta.assurancePolicy ? { assurancePolicy: meta.assurancePolicy } : {}),
           ...(options.callerPrincipal && 'userId' in options.callerPrincipal
             ? { actorId: options.callerPrincipal.userId }
             : {}),
@@ -580,7 +670,7 @@ export async function loadIdentityProviders(
       }
     }
 
-    return candidateRegistry;
+    return registry;
   } catch (error) {
     if (options.audit) {
       await options.audit.append({

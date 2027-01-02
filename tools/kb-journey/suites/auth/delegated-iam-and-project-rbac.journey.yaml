@@ -448,6 +448,7 @@ scenarios:
           json:
             email: pat-denied-invite@corp.test
             role: member
+            authMode: password
         expect:
           status: 403
           contains:
@@ -468,6 +469,7 @@ scenarios:
           json:
             email: app-denied-invite@corp.test
             role: member
+            authMode: password
         expect:
           status: 403
           contains:
@@ -488,6 +490,7 @@ scenarios:
           json:
             email: host-denied-invite@corp.test
             role: member
+            authMode: password
         expect:
           status: 403
           contains:
@@ -508,6 +511,7 @@ scenarios:
           json:
             email: machine-denied-invite@corp.test
             role: member
+            authMode: password
         expect:
           status: 401
           contains:
@@ -529,6 +533,7 @@ scenarios:
           json:
             email: proxy-denied-invite@corp.test
             role: member
+            authMode: password
         expect:
           status: 403
           contains:
@@ -549,6 +554,7 @@ scenarios:
           json:
             email: cli-denied-invite@corp.test
             role: member
+            authMode: password
         expect:
           status: 403
           contains:

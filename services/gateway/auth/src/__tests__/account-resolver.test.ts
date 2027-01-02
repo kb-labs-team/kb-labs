@@ -40,6 +40,7 @@ describe('AccountResolver transactional external identity resolution (ADR-0063 Â
     docs = createInMemoryDocumentDatabase();
     now = 1_700_000_000_000;
     policyRevisions = new PolicyRevisionsStore(docs);
+    await policyRevisions.initializeForNewTenant(TENANT);
     audit = new SecurityAuditStore(docs, () => now);
     users = new UsersStore(docs);
     userIdentities = new UserIdentitiesStore(docs, () => now);
@@ -60,6 +61,7 @@ describe('AccountResolver transactional external identity resolution (ADR-0063 Â
       roleBindings,
       projectMemberships,
       idpGroupMappings,
+      authProviderInstances,
       policyRevisions,
       userIdentities,
       now: () => now,

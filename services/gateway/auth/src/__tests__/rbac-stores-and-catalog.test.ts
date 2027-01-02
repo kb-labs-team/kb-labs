@@ -19,7 +19,10 @@ import {
   type PolicyRevisionEvent,
 } from '../policy-revisions-store.js';
 import { GatewayAuthError } from '../rbac-errors.js';
-import { RbacPluginCatalogStore } from '../rbac-plugin-catalog-store.js';
+import {
+  ORG_ONLY_PLATFORM_PERMISSIONS,
+  RbacPluginCatalogStore,
+} from '../rbac-plugin-catalog-store.js';
 import {
   BUILTIN_ROLE_IDS,
   RolesStore,
@@ -38,7 +41,7 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
   let roles: RolesStore;
   let pluginCatalog: RbacPluginCatalogStore;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     docs = createInMemoryDocumentDatabase();
     now = 1_700_000_000_000;
     eventBus = new InMemoryEventBus();
@@ -53,6 +56,7 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
       policyRevisions,
       now: () => now,
     });
+    await policyRevisions.initializeForNewTenant(TENANT);
   });
 
   // case: S-401.1
@@ -62,6 +66,7 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
       events.push(ev);
     });
 
+    expect(await policyRevisions.getAuthoritativeRevision(TENANT)).toBe(1);
     expect(await policyRevisions.getRevision(TENANT)).toBe(1);
     const rev2 = await policyRevisions.bumpRevision(TENANT);
     expect(rev2).toBe(2);
@@ -74,6 +79,26 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
     await expect(
       policyRevisions.bumpRevision(TENANT, { expectedRevision: 2 }),
     ).rejects.toMatchObject({ code: 'KB_AUTH_PRIVILEGE_ESCALATION', httpStatus: 403 });
+
+    await expect(
+      policyRevisions.bumpRevision(TENANT, {
+        expectedRevision: 2,
+        conflictCode: 'KB_AUTH_CONFIG_CONFLICT',
+      }),
+    ).rejects.toMatchObject({
+      code: 'KB_AUTH_CONFIG_CONFLICT',
+      httpStatus: 409,
+      details: { expectedRevision: 2, currentRevision: 3 },
+    });
+  });
+
+  // case: S-507.9
+  it('PolicyRevisionsStore fails closed when an initialized tenant is missing its revision doc', async () => {
+    expect(await policyRevisions.getAuthoritativeRevision('tenant-missing')).toBeNull();
+    await expect(policyRevisions.bumpRevision('tenant-missing')).rejects.toMatchObject({
+      code: 'KB_AUTH_CONFIG_SYNC_FAILED',
+      httpStatus: 503,
+    });
   });
 
   // case: S-398.16
@@ -131,7 +156,10 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
 
     const orgAdmin = byId.get(BUILTIN_ROLE_IDS.ORG_ADMIN)!;
     expect(orgAdmin.scope).toBe('organization');
+    expect(orgAdmin.permissions).toContain(PERMISSIONS.AUTH_PROVIDERS_READ);
     expect(orgAdmin.permissions).not.toContain(PERMISSIONS.AUTH_PROVIDERS_MANAGE);
+    expect(ORG_ONLY_PLATFORM_PERMISSIONS.has(PERMISSIONS.AUTH_PROVIDERS_READ)).toBe(true);
+    expect(ORG_ONLY_PLATFORM_PERMISSIONS.has(PERMISSIONS.AUTH_PROVIDERS_MANAGE)).toBe(true);
     expect(orgAdmin.permissions).toContain(PERMISSIONS.IAM_ROLES_MANAGE);
     expect(orgAdmin.permissions).toContain(PERMISSIONS.IAM_USERS_MANAGE);
     expect(orgAdmin.permissions).toContain(PERMISSIONS.PROJECT_MEMBERS_MANAGE);
@@ -310,6 +338,7 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
       invites.createInvite({
         email: 'hacker@corp.test',
         tenantId: TENANT,
+        authMode: 'password',
         orgRoleIds: ['system:owner'],
         createdBy: 'admin-1',
         ttlMs: 60_000,

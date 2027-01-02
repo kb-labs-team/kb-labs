@@ -1,9 +1,9 @@
 ---
 title: "Team Mode & Access (secured)"
 description: "Turn on secured mode, invite teammates, lock down private repositories, connect OIDC SSO, and issue scoped agent tokens in Studio or CLI."
-updatedAt: "2026-12-26"
+updatedAt: "2027-01-02"
 order: 3
-caseRefs: ["S-103", "S-362", "S-400", "S-406", "S-413", "S-430", "S-431", "S-433"]
+caseRefs: ["S-103", "S-362", "S-400", "S-406", "S-413", "S-430", "S-431", "S-433", "S-507"]
 keywords: ["secured mode", "team mode", "rbac", "oidc", "invites", "kbl_pat", "owner recovery"]
 ---
 
@@ -42,14 +42,15 @@ Set `GATEWAY_INTERNAL_SECRET`, `GATEWAY_JWT_SECRET`, and `GATEWAY_BOOTSTRAP_ADMI
 
 <Tabs syncKey="interface">
   <Tab label="Studio">
-    - **Invite people:** open **Administration → Access → Invites** (`/admin/invites`), pick a starting role, and send the single-use activation link.
-    - **Manage roles:** open **Administration → Access → Roles** (`/admin/roles`) to customize role permissions, including granular plugin access.
-    - **Review members:** disable or update organization roles at **Administration → Access → Users** (`/admin/users`).
+    - **Invite people:** open **Administration → Team & Access → People** (`/admin/users?tab=invites` or `/admin/invites`), pick a starting role and sign-in mode (`Password link`, `SSO only (passwordless)`, or `Password or SSO`), and send the single-use activation link.
+    - **Manage roles:** open **Administration → Team & Access → Roles & permissions** (`/admin/roles`) to customize role permissions, including granular plugin access.
+    - **Review members & linked methods:** disable or update organization roles at `/admin/users`; each user manages their own linked SSO identities under **Settings → Account → Sign-in methods** (`/account/identities`).
   </Tab>
   <Tab label="CLI">
-    Sign in with SSO or headless device flow, then mint scoped tokens for agents or CI:
+    Sign in interactively (auto-discovering configured password, SSO loopback, device, or custom credential providers) or pass explicit flags, then mint scoped tokens for agents or CI:
 
     ```bash
+    kb auth login --gateway-url https://kb.example.com
     kb auth login --sso --provider corp-oidc --gateway-url https://kb.example.com
     kb auth login --device --provider corp-oidc --gateway-url https://kb.example.com
 
@@ -62,8 +63,8 @@ Set `GATEWAY_INTERNAL_SECRET`, `GATEWAY_JWT_SECRET`, and `GATEWAY_BOOTSTRAP_ADMI
 
 | Role | Scope | What it grants |
 | --- | --- | --- |
-| `system:owner` | Org | Full immutable access; sole role that manages Auth Providers and Owner recovery. |
-| `org-admin` | Org | All platform permissions except `auth:providers:manage`. |
+| `system:owner` | Org | Full immutable access; sole role with `auth:providers:manage` (requires 10-minute Owner step-up) and Owner recovery. |
+| `org-admin` | Org | Organization users, roles, settings, and read-only auth inspection (`auth:providers:read`), except `auth:providers:manage`. |
 | `org-member` | Org | View org projects, manage own account, read Activity Center. |
 | `guest` | Org | Only explicitly granted projects. |
 | `project-admin` | Project | Manage members, automations, plugins, workflows, and approvals. |
@@ -87,20 +88,32 @@ Open **Project Settings → Access** (`/projects/:projectId/access`), switch vis
 
 ## 4. Connect SSO / OIDC
 
-Built-in `email-password` works out of the box. Add corporate OIDC right under `gateway.auth.providers`:
+Built-in `email-password` works out of the box. You can connect corporate OIDC either live in Studio (no config edit or restart) or declaratively in `kb.config.jsonc`:
 
-```jsonc
-"corp-oidc": {
-  "type": "oidc",
-  "issuer": "https://idp.acme.com",
-  "clientId": "kb-labs-studio",
-  "clientSecretEnv": "OIDC_CLIENT_SECRET",
-  "scopes": ["openid", "email", "profile"],
-  "pkce": true
-}
-```
+<Tabs syncKey="oidc-setup">
+  <Tab label="Studio UI">
+    1. Open **Administration → Team & Access → Authentication** (`/admin/authentication`) as `system:owner` and complete the 10-minute Owner step-up prompt.
+    2. Click **Add OIDC provider**, select a preset (**Generic OIDC**, **Keycloak**, or **Google**), and register the displayed Gateway Callback URL (`/auth/oauth/<providerId>/callback`) in your IdP.
+    3. Enter `Issuer URL`, `Client ID`, and `Client Secret` (stored encrypted via AES-256-GCM or referenced via an allowlisted `env:KB_AUTH_SECRET_*` / `env:OIDC_*` variable). For internal PKI or split-horizon networks, expand **Internal network & claims** to paste a Custom Root CA PEM, set `internalBackchannelUrl`, or map nested group paths such as `realm_access.roles`.
+    4. Click **Test connection** to run the 5-step live probe (discovery, endpoints, JWKS, TLS/CA, groups claim) and save. Configure **Provisioning** (`invite-only` or `jit`, allowed domains, required groups) and **Group mappings** on the adjacent tabs.
+  </Tab>
+  <Tab label="kb.config.jsonc">
+    Declarative OIDC providers and custom `IAuthAdapter` packages live under `gateway.auth.providers` and appear in Studio `/admin/authentication` as read-only config-managed entries:
 
-External adapters (SAML 2.0, LDAP/AD, Trusted Proxy) plug into the same `providers` block and automatically go through integrity and 7-day release-age checks.
+    ```jsonc
+    "corp-oidc": {
+      "type": "oidc",
+      "issuer": "https://idp.acme.com",
+      "clientId": "kb-labs-studio",
+      "clientSecretEnv": "OIDC_CLIENT_SECRET",
+      "scopes": ["openid", "email", "profile"],
+      "pkce": true
+    }
+    ```
+
+    External adapters (LDAP/AD, custom directory packages, Trusted Proxy) plug into the same `providers` block and automatically go through integrity and 7-day release-age checks.
+  </Tab>
+</Tabs>
 
 ## What changes automatically in `secured` mode
 

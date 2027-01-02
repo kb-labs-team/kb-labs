@@ -77,7 +77,17 @@ function supportsRedirectFlow(provider: StudioProviderDescriptor): boolean {
   );
 }
 
-function getProviderTitle(provider: StudioProviderDescriptor): string {
+function getProviderTitle(
+  provider: StudioProviderDescriptor,
+  t: (key: string, params?: Record<string, string | number>, fallback?: string) => string,
+): string {
+  if (
+    provider.id === 'email-password' &&
+    !provider.displayName &&
+    (!provider.label || provider.label === 'Email & Password')
+  ) {
+    return t('auth.emailPasswordMethod', undefined, 'Email & Password');
+  }
   return provider.displayName ?? provider.label ?? provider.id;
 }
 
@@ -133,14 +143,106 @@ export function LoginPage() {
   const isProxyManagedLogout =
     searchParams.get('logout') === 'proxy-managed' || Boolean(auth.proxyLogoutNotice);
   const oauthError = searchParams.get('error') === 'oauth';
+  const oauthReason = searchParams.get('reason');
+  const noAutoSso = searchParams.get('noAutoSso') === '1';
+
+  const oauthErrorMessage = React.useMemo(() => {
+    switch (oauthReason) {
+      case 'uninvited':
+      case 'invite_required':
+        return t(
+          'auth.oauthErrors.inviteRequired',
+          undefined,
+          'An invitation is required to join this workspace. Contact your administrator.',
+        );
+      case 'domain_not_allowed':
+        return t(
+          'auth.oauthErrors.domainNotAllowed',
+          undefined,
+          'Your email domain is not allowed to sign in to this workspace.',
+        );
+      case 'missing_required_group':
+      case 'group_required':
+        return t(
+          'auth.oauthErrors.groupRequired',
+          undefined,
+          'Your account is not a member of a required identity provider group.',
+        );
+      case 'unverified_email':
+      case 'email_unverified':
+        return t(
+          'auth.oauthErrors.emailUnverified',
+          undefined,
+          'Your email address must be verified by your identity provider before signing in.',
+        );
+      case 'provider_unavailable':
+        return t(
+          'auth.oauthErrors.providerUnavailable',
+          undefined,
+          'This SSO provider is currently unavailable. Please retry or use another sign-in method.',
+        );
+      case 'invalid_invite':
+        return t(
+          'auth.oauthErrors.invalidInvite',
+          undefined,
+          'This invitation link is invalid, expired, or does not match the selected provider.',
+        );
+      case 'email_already_registered':
+        return t(
+          'auth.oauthErrors.emailAlreadyRegistered',
+          undefined,
+          'An account with this email already exists. Sign in with your existing method and link this provider in Sign-in methods.',
+        );
+      case 'provider_not_allowed':
+        return t(
+          'auth.oauthErrors.providerNotAllowed',
+          undefined,
+          'This sign-in provider is not allowed for your account or invitation.',
+        );
+      case 'user_inactive':
+      case 'account_disabled':
+        return t(
+          'auth.oauthErrors.userInactive',
+          undefined,
+          'Your account is disabled. Contact your workspace administrator.',
+        );
+      case 'auto_link_disabled':
+        return t(
+          'auth.oauthErrors.autoLinkDisabled',
+          undefined,
+          'Automatic account linking is disabled for this provider. Sign in with your existing method and link it manually.',
+        );
+      case 'privilege_escalation':
+        return t(
+          'auth.oauthErrors.privilegeEscalation',
+          undefined,
+          'Invitation permissions changed after it was issued. Request a new invitation.',
+        );
+      case 'idp_error':
+      case 'cancelled':
+        return t(
+          'auth.oauthErrors.cancelled',
+          undefined,
+          'Sign-in was cancelled or the identity provider returned an error. Please try again.',
+        );
+      default:
+        return t(
+          'auth.ssoFailed',
+          undefined,
+          'Single sign-on could not be completed. Verify your account access or try again.',
+        );
+    }
+  }, [oauthReason, t]);
 
   const { login } = auth;
   const [form] = useUIForm<Record<string, string>>();
   const [providers, setProviders] = React.useState<StudioProviderDescriptor[]>([]);
+  const [autoRedirectProviderId, setAutoRedirectProviderId] = React.useState<string | null>(null);
   const [providersLoaded, setProvidersLoaded] = React.useState(false);
   const [selectedProviderId, setSelectedProviderId] = React.useState<string>('email-password');
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
+  const autoRedirectTriggeredRef = React.useRef(false);
 
   // Auto-navigate when auth resolves to authenticated, EXCEPT when displaying an
   // explicit proxy-managed logout notice (S-398.15) where the upstream proxy may
@@ -167,8 +269,15 @@ export function LoginPage() {
           : Array.isArray((payload as { providers?: unknown })?.providers)
             ? (payload as { providers: unknown[] }).providers
             : [];
+        const autoRedirect =
+          payload &&
+          typeof payload === 'object' &&
+          typeof (payload as { autoRedirectProviderId?: unknown }).autoRedirectProviderId === 'string'
+            ? (payload as { autoRedirectProviderId: string }).autoRedirectProviderId
+            : null;
         const typed = list as StudioProviderDescriptor[];
         setProviders(typed);
+        setAutoRedirectProviderId(autoRedirect);
         setProvidersLoaded(true);
       })
       .catch(() => {
@@ -195,6 +304,32 @@ export function LoginPage() {
     () => providers.filter(supportsRedirectFlow),
     [providers],
   );
+
+  // Auto-redirect to the single operational SSO provider when configured (`S-507.6`).
+  React.useEffect(() => {
+    if (
+      autoRedirectTriggeredRef.current ||
+      !providersLoaded ||
+      !autoRedirectProviderId ||
+      noAutoSso ||
+      oauthError ||
+      isProxyManagedLogout ||
+      auth.status !== 'anonymous'
+    ) {
+      return;
+    }
+    autoRedirectTriggeredRef.current = true;
+    const targetUrl = `/api/auth/oauth/${encodeURIComponent(autoRedirectProviderId)}/start${returnToQuery}`;
+    window.location.assign(targetUrl);
+  }, [
+    providersLoaded,
+    autoRedirectProviderId,
+    noAutoSso,
+    oauthError,
+    isProxyManagedLogout,
+    auth.status,
+    returnToQuery,
+  ]);
 
   // Ensure selectedProviderId points to an active credential provider whenever the list changes.
   React.useEffect(() => {
@@ -305,11 +440,7 @@ export function LoginPage() {
           <UIAlert
             variant="error"
             showIcon
-            message={t(
-              'auth.ssoFailed',
-              undefined,
-              'Single sign-on could not be completed. Verify your account access or try again.',
-            )}
+            message={oauthErrorMessage}
           />
         </div>
       )}
@@ -317,13 +448,14 @@ export function LoginPage() {
       {/* Credential provider selector when multiple credential adapters are active (S-398.2) */}
       {credentialProviders.length > 1 && selectedProvider && (
         <div className={styles.providerSelector}>
-          {credentialProviders.length <= 3 ? (
+          {credentialProviders.length === 2 &&
+          credentialProviders.every((p) => getProviderTitle(p, t).length <= 22) ? (
             <UISegmented
               block
               aria-label={t('auth.providerAriaLabel', undefined, 'Authentication provider')}
               value={selectedProvider.id}
               options={credentialProviders.map((p) => ({
-                label: getProviderTitle(p),
+                label: getProviderTitle(p, t),
                 value: p.id,
               }))}
               onChange={(val) => handleSelectProvider(String(val))}
@@ -334,7 +466,7 @@ export function LoginPage() {
               aria-label={t('auth.providerAriaLabel', undefined, 'Authentication provider')}
               value={selectedProvider.id}
               options={credentialProviders.map((p) => ({
-                label: getProviderTitle(p),
+                label: getProviderTitle(p, t),
                 value: p.id,
               }))}
               onChange={(val) => {
@@ -476,16 +608,33 @@ export function LoginPage() {
       )}
 
       {/* Redirect (OIDC / OAuth2 / SAML 2.0) providers */}
-      {redirectProviders.map((provider) => (
-        <a
-          key={provider.id}
-          href={`/api/auth/oauth/${encodeURIComponent(provider.id)}/start${returnToQuery}`}
-          className={styles.providerLink}
-        >
-          <UIIcon name="building-2" size="base" />
-          {t('auth.continueWith', { provider: getProviderTitle(provider) }, 'Continue with {provider}')}
-        </a>
-      ))}
+      {redirectProviders.map((provider) => {
+        const isUnavailable = provider.operationalState === 'unavailable';
+        const providerTitle = getProviderTitle(provider, t);
+        if (isUnavailable) {
+          return (
+            <div key={provider.id} className={styles.unavailableProviderWrap}>
+              <span className={`${styles.providerLink} ${styles.providerLinkDisabled}`} aria-disabled="true">
+                <UIIcon name="building-2" size="base" />
+                {t('auth.continueWith', { provider: providerTitle }, 'Continue with {provider}')}
+              </span>
+              <span className={styles.unavailableHint}>
+                {t('auth.providerUnavailableHint', undefined, 'Temporarily unavailable')}
+              </span>
+            </div>
+          );
+        }
+        return (
+          <a
+            key={provider.id}
+            href={`/api/auth/oauth/${encodeURIComponent(provider.id)}/start${returnToQuery}`}
+            className={styles.providerLink}
+          >
+            <UIIcon name="building-2" size="base" />
+            {t('auth.continueWith', { provider: providerTitle }, 'Continue with {provider}')}
+          </a>
+        );
+      })}
 
       <p className={styles.recoverLink}>
         <Link to="/recover">{t('auth.recoverOwnerLink', undefined, 'Owner break-glass recovery')}</Link>

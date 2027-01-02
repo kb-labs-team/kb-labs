@@ -154,6 +154,7 @@ async function createWaveR2Stack(options: {
   const userIdentities = new UserIdentitiesStore(docs);
   const authTransactions = new AuthTransactionStore(kv);
 
+  await policyRevisions.initializeForNewTenant(TENANT_ID);
   await roles.ensureBuiltInRoles(TENANT_ID);
 
   const providers = new ProviderRegistry();
@@ -509,6 +510,14 @@ describe('Wave R2 remediation integration tests', () => {
     const stack = await createWaveR2Stack({ extraAdapters: [ssoAdapter] });
     cleanups.push(() => stack.app.close().then(() => undefined));
 
+    await stack.authProviderInstances.registerOrVerifyInstance({
+      providerNamespaceId: 'ns-corp-sso-c3',
+      tenantId: TENANT_ID,
+      providerId: 'corp-sso',
+      adapterPackageId: '@acme/corp-sso',
+      issuerOrDirectoryId: 'https://idp.test',
+    });
+
     const customRole = await stack.roles.createRole({
       tenantId: TENANT_ID,
       slug: 'support-lite',
@@ -551,11 +560,19 @@ describe('Wave R2 remediation integration tests', () => {
       permissions: [PERMISSIONS.PROJECTS_READ, PERMISSIONS.WORKFLOWS_WRITE],
     });
 
-    // Attempt SSO activation through HTTP start + callback -> fails closed!
+    // Attempt SSO activation via POST /auth/invites/start-sso (kb_invite_tx cookie) + callback -> fails closed!
+    const initSsoRes = await stack.app.inject({
+      method: 'POST',
+      url: '/auth/invites/start-sso',
+      headers: { host: 'default.kblabs.ru' },
+      payload: { token: inviteToken, providerId: 'corp-sso' },
+    });
+    expect(initSsoRes.statusCode).toBe(200);
+    const inviteTxCookies = parseCookies(initSsoRes.headers['set-cookie']);
     const startRes = await stack.app.inject({
       method: 'GET',
-      url: `/auth/oauth/corp-sso/start?inviteToken=${encodeURIComponent(inviteToken)}`,
-      headers: { host: 'default.kblabs.ru' },
+      url: '/auth/oauth/corp-sso/start',
+      headers: { host: 'default.kblabs.ru', cookie: cookieHeader(inviteTxCookies) },
     });
     expect(startRes.statusCode).toBe(302);
     const txCookies = parseCookies(startRes.headers['set-cookie']);
@@ -711,7 +728,8 @@ describe('Wave R2 remediation integration tests', () => {
     const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
     const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
     const rbacPluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions });
-    await roles.ensureBuiltInRoles(TENANT_ID);
+    await policyRevisions.initializeForNewTenant(TENANT_ID);
+  await roles.ensureBuiltInRoles(TENANT_ID);
     await rbacPluginCatalog.syncInstalledPlugins(TENANT_ID, [
       {
         pluginId: '@acme/release-pro',
@@ -862,7 +880,8 @@ describe('Wave R2 remediation integration tests', () => {
     const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
     const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
     const rbacPluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions });
-    await roles.ensureBuiltInRoles(TENANT_ID);
+    await policyRevisions.initializeForNewTenant(TENANT_ID);
+  await roles.ensureBuiltInRoles(TENANT_ID);
     const owner = await users.create({ userId: 'u-exec', tenantId: TENANT_ID, email: 'exec@corp.test', status: 'active', isOwner: true });
     await roleBindings.addBinding({
       tenantId: TENANT_ID,

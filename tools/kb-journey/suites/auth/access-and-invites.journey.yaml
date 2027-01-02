@@ -221,6 +221,7 @@ scenarios:
           json:
             email: "${{ vars.inviteEmail }}"
             role: member
+            authMode: password
         expect:
           status: 201
           contains:

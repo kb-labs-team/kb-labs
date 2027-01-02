@@ -66,7 +66,7 @@ export async function createScopedIdentity(
         'Sec-Fetch-Site': 'same-origin',
         ...adminCsrf,
       },
-      data: { email, orgRoleIds },
+      data: { email, orgRoleIds, authMode: 'password' },
     })
     if (!inviteRes.ok()) {
       throw new Error(`Registry author invite failed: ${inviteRes.status()} ${await inviteRes.text()}`)

@@ -24,7 +24,7 @@ An administrator provisions a member with a one-time invite and recovers an exis
 
 | # | Action | Expected |
 |---|---|---|
-| S-042.1 | Send `POST <gateway-url>/auth/invites` with the admin session, CSRF token, and JSON `{"email":"member@example.test","role":"member"}` | HTTP 201 JSON contains `inviteId` and an `activationUrl` on the gateway host. |
+| S-042.1 | Send `POST <gateway-url>/auth/invites` with the admin session, CSRF token, and JSON `{"email":"member@example.test","role":"member","authMode":"password"}` | HTTP 201 JSON contains `inviteId` and an `activationUrl` on the gateway host. |
 | S-042.2 | Submit the `activationUrl` token to `POST <gateway-url>/auth/activate` with JSON `{"token":"<activation-token>","password":"MemberPass123!"}` | HTTP 200 JSON is `{"ok":true}`; `GET /auth/me` with the returned session identifies `member@example.test`. |
 | S-042.3 | Submit the same activation token again to `POST <gateway-url>/auth/activate` | HTTP 422 returns the ADR-0049 error envelope with catalogued code `KB_AUTH_INVALID_INVITE`, message `The invitation is invalid, expired, or already used.`, and a next-step hint to request a new invitation. |
 | S-042.4 | As admin run `kb auth reset-link --user-id <user-id> --json` from the active platform root | The command uses the Gateway selected for that root (the installed receipt URL for a local root or the saved session URL for a client root). ADR-0049 success JSON contains `ok: true`, `data.resetUrl`, and numeric `data.expiresAt`; the URL expires 24 hours after creation. |

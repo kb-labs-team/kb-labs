@@ -461,8 +461,9 @@ func SeedSecuredAuthFixtures(
 
 	createAndActivate := func(email, role, password string) (string, error) {
 		st, inv, iErr := doJSON(http.MethodPost, "/auth/invites", map[string]any{
-			"email": email,
-			"role":  role,
+			"email":    email,
+			"role":     role,
+			"authMode": "password",
 		})
 		if iErr != nil || st >= 400 {
 			return "", fmt.Errorf("invite %s failed (status=%d code=%s err=%v)", email, st, extractNestedString(inv, "error.code", "error"), iErr)
@@ -555,8 +556,9 @@ func SeedSecuredAuthFixtures(
 	// Pending invite for S-106.2 / S-107 (use a distinct email so the spec's
 	// own inviteEmail "invited-user@kb-labs.local" does not collide with 409).
 	if st, inv, iErr := doJSON(http.MethodPost, "/auth/invites", map[string]any{
-		"email": "seeded-pending-invite@kb-labs.local",
-		"role":  "member",
+		"email":    "seeded-pending-invite@kb-labs.local",
+		"role":     "member",
+		"authMode": "password",
 	}); iErr == nil && st < 400 {
 		out.InviteID = extractNestedString(inv, "inviteId", "invite.inviteId", "invite.id", "id", "data.inviteId", "data.invite.id")
 		out.InviteToken = extractActivationToken(inv)
@@ -566,8 +568,9 @@ func SeedSecuredAuthFixtures(
 
 	// Revoked invite for S-106.3.
 	if st, inv, iErr := doJSON(http.MethodPost, "/auth/invites", map[string]any{
-		"email": "revoked-user@kb-labs.local",
-		"role":  "member",
+		"email":    "revoked-user@kb-labs.local",
+		"role":     "member",
+		"authMode": "password",
 	}); iErr == nil && st < 400 {
 		revID := extractNestedString(inv, "inviteId", "invite.inviteId", "invite.id", "id", "data.inviteId", "data.invite.id")
 		out.RevokedInviteToken = extractActivationToken(inv)

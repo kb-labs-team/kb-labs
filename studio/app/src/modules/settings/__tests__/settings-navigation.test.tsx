@@ -52,6 +52,7 @@ describe('Settings & Account navigation', () => {
       ['Personal MCP servers', '/account/connections'],
       ['My usage & limits', '/account/quotas'],
       ['Sessions', '/account/sessions'],
+      ['Sign-in methods', '/account/identities'],
       ['Password', '/account/password'],
     ]);
     expect(nav.children?.find(c => c.key === 'settings-project')).toBeUndefined();

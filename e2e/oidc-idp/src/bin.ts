@@ -22,7 +22,7 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { createIdpServer, type IdpServerOptions } from './idp-server.js';
+import { createIdpServer, type IdpServerOptions, type IdpUserProfile } from './idp-server.js';
 
 function requireEnv(name: string): string {
   const v = process.env[name];
@@ -49,6 +49,11 @@ async function main(): Promise<void> {
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const usersJson = process.env.IDP_USERS_JSON;
+  const users = usersJson
+    ? (JSON.parse(usersJson) as Record<string, IdpUserProfile>)
+    : undefined;
+
   const options: IdpServerOptions = {
     issuer,
     clientId,
@@ -58,6 +63,8 @@ async function main(): Promise<void> {
     idTokenTtlSec: process.env.IDP_ID_TOKEN_TTL_SEC
       ? Number(process.env.IDP_ID_TOKEN_TTL_SEC)
       : undefined,
+    allowPublicClient: process.env.IDP_ALLOW_PUBLIC_CLIENT === 'true',
+    users,
     tls,
   };
 

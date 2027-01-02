@@ -1,0 +1,28 @@
+.modalStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.formStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.fullWidthButton {
+  width: 100%;
+}
+
+.footerActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2, 8px);
+  margin-top: var(--space-1, 4px);
+}
+
+.ssoButtons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+}

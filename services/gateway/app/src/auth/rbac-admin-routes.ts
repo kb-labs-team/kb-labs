@@ -20,14 +20,15 @@ import {
   BUILTIN_ROLE_IDS,
   GatewayAuthError,
   ORG_ONLY_PLATFORM_PERMISSIONS,
-  activateIdentityProviders,
   assertIamImpactAllowed,
   assertMinimumAssurance,
   assertOwnerMutationAllowed,
   deleteUserAtomically,
+  extractCallerActorId,
   verifyCsrfToken,
   type AdapterPackagePolicyOptions,
   type ApiTokensStore,
+  type AuthConfigurationService,
   type AuthProviderInstancesStore,
   type DirectRoleImpactDescriptor,
   type IdpGroupMappingsStore,
@@ -36,7 +37,6 @@ import {
   type PolicyRevisionsStore,
   type ProjectMembershipsStore,
   type ProviderRegistry,
-  type ProvidersConfig,
   type RbacPluginCatalogStore,
   type RoleBindingsStore,
   type RoleScope,
@@ -76,6 +76,7 @@ export interface RbacAdminRouteDeps {
   readonly securityAudit?: SecurityAuditStore;
   readonly pdp: UnifiedPolicyDecisionPoint;
   readonly getProviders: () => ProviderRegistry;
+  readonly authConfigurationService?: AuthConfigurationService;
   readonly setProviders?: (next: ProviderRegistry) => void;
   readonly providerDeps?: IdentityProviderDeps;
   readonly platformRoot?: string;
@@ -2141,6 +2142,25 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
             }
           }
 
+          if (deps.authConfigurationService) {
+            const unlinkRes = await deps.authConfigurationService.unlinkUserIdentity({
+              tenantId: principal.tenantId,
+              targetUserId: target.userId,
+              identityId: request.params.identityId,
+              actorId: extractCallerActorId(principal),
+            });
+            if (!unlinkRes.deleted) {
+              return reply.code(404).send({
+                ok: false,
+                error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+                  message: 'Identity binding not found.',
+                  correlationId: String(request.id),
+                }),
+              });
+            }
+            return reply.send({ ok: true });
+          }
+
           const removed = await userIdentities.unlinkIdentity(
             principal.tenantId,
             request.params.identityId,
@@ -2168,72 +2188,5 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
         }
       },
     );
-  }
-
-  // ── Dynamic Auth Provider Configuration (`PUT /api/v1/admin/auth/providers`, `S-398.10`, `S-399.8`) ──
-  if (setProviders && providerDeps) {
-    app.put<{ Body: { providers?: ProvidersConfig } }>('/api/v1/admin/auth/providers', {
-      schema: { tags: ['RBAC'], summary: 'Verify and activate auth provider configuration (Owner reauthenticated only)' },
-      config: { authScope: 'organization' },
-    }, async (request, reply) => {
-      const principal = await resolveCallerPrincipal(request, reply);
-      if (!principal) {
-        return;
-      }
-      if (!checkCsrf(request, reply)) {
-        return;
-      }
-
-      try {
-        await assertOwnerMutationAllowed(principal, null, 'auth-provider-trust', {
-          audit: securityAudit,
-          users,
-        });
-
-        const currentRegistry = getProviders();
-        const activation = await activateIdentityProviders(
-          request.body?.providers,
-          { ...providerDeps, tenantId: principal.tenantId },
-          {
-            platformRoot,
-            callerPrincipal: principal,
-            requireOwnerReauthenticated: true,
-            users,
-            fallbackRegistry: currentRegistry,
-            packagePolicy: adapterPackagePolicy,
-            authProviderInstances,
-            audit: securityAudit,
-          },
-        );
-
-        if (!activation.ok) {
-          if (activation.error instanceof GatewayAuthError) {
-            return sendGatewayAuthError(request, reply, activation.error);
-          }
-          return reply.code(422).send({
-            ok: false,
-            error: createErrorEnvelope('KB_ADAPTER_MANIFEST_LOAD', {
-              message: activation.error.message,
-              correlationId: String(request.id),
-            }),
-          });
-        }
-
-        setProviders(activation.registry);
-        if (policyRevisions) {
-          await policyRevisions.bumpRevision(principal.tenantId);
-        }
-        pdp.clearCaches();
-        return reply.send({
-          ok: true,
-          providers: activation.registry.listPublicDescriptors({ tenantId: principal.tenantId }),
-        });
-      } catch (err) {
-        if (err instanceof GatewayAuthError) {
-          return sendGatewayAuthError(request, reply, err);
-        }
-        throw err;
-      }
-    });
   }
 }

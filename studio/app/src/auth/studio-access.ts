@@ -10,6 +10,9 @@ export interface StudioAccess {
   canViewMcp: boolean;
   canViewUsers: boolean;
   canViewInvites: boolean;
+  canViewAuthProviders?: boolean;
+  canManageAuthProviders?: boolean;
+  canManageIdpMappings?: boolean;
   canViewAudit?: boolean;
   canViewLogs?: boolean;
   canViewRoles?: boolean;
@@ -43,6 +46,27 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
   const canViewMcp = canViewPlatform || (authenticated && has('plugins:write'));
   const canViewUsers = authenticated && !isMachine && has('users:read');
   const canViewInvites = authenticated && !isMachine && has('invites:read');
+  const canViewAuthProviders =
+    authenticated &&
+    !isMachine &&
+    !isLocalOperator &&
+    (caps?.viewAuthProviders !== undefined
+      ? caps.viewAuthProviders
+      : has(PERMISSIONS.AUTH_PROVIDERS_READ));
+  const canManageAuthProviders =
+    authenticated &&
+    !isMachine &&
+    !isLocalOperator &&
+    (caps?.manageAuthProviders !== undefined
+      ? caps.manageAuthProviders
+      : Boolean(auth.user.isOwner && has(PERMISSIONS.AUTH_PROVIDERS_MANAGE)));
+  const canManageIdpMappings =
+    authenticated &&
+    !isMachine &&
+    !isLocalOperator &&
+    (caps?.manageIdpMappings !== undefined
+      ? caps.manageIdpMappings
+      : has(PERMISSIONS.IAM_IDP_MAPPINGS_MANAGE));
   const canViewAudit = authenticated && !isMachine && has(PERMISSIONS.AUDIT_READ);
   const canViewLogs = authenticated && has(PERMISSIONS.LOGS_READ);
   const canManageRoles =
@@ -65,6 +89,8 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
       canViewMcp ||
       canViewUsers ||
       canViewInvites ||
+      canViewAuthProviders ||
+      canManageIdpMappings ||
       canViewAudit ||
       canManageRoles,
     canViewMarketplace,
@@ -76,6 +102,9 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
     canViewInvites,
     canViewAudit,
     canViewLogs,
+    ...(canViewAuthProviders ? { canViewAuthProviders: true } : {}),
+    ...(canManageAuthProviders ? { canManageAuthProviders: true } : {}),
+    ...(canManageIdpMappings ? { canManageIdpMappings: true } : {}),
     ...(canManageRoles ? { canViewRoles: true, canManageRoles: true } : {}),
     ...(canManageApiTokens ? { canManageApiTokens: true } : {}),
     ...(canManagePersonalConnections ? { canManagePersonalConnections: true } : {}),

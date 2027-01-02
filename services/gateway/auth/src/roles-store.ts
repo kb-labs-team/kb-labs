@@ -326,6 +326,26 @@ export class RolesStore {
   }
 
   /**
+   * Read-only check whether any persisted role document exists for `tenantId`
+   * without seeding built-in roles.
+   */
+  async hasPersistedRoles(
+    tenantId: string,
+    tx?: IDocumentTransaction,
+  ): Promise<boolean> {
+    if (!tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(tx);
+    const found = await store.find<RoleDoc>(
+      COLLECTION,
+      { tenantId: { $eq: tenantId } },
+      { limit: 1 },
+    );
+    return found.length > 0;
+  }
+
+  /**
    * Idempotently seed all 8 built-in roles for `tenantId`.
    */
   async ensureBuiltInRoles(tenantId: string, tx?: IDocumentTransaction): Promise<void> {
@@ -361,6 +381,57 @@ export class RolesStore {
         }
       }
     }
+  }
+
+  /**
+   * Idempotently add newly introduced built-in read permissions (such as
+   * `auth:providers:read`) to previously persisted built-in `org-admin` role
+   * documents without touching custom roles (`S-507`, P1-09).
+   * Returns `true` when at least one role document was updated.
+   */
+  async syncBuiltInRolePermissions(
+    tenantId: string,
+    tx?: IDocumentTransaction,
+  ): Promise<boolean> {
+    if (!tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(tx);
+    const [orgAdmin] = await store.find<RoleDoc>(
+      COLLECTION,
+      {
+        $and: [
+          { tenantId: { $eq: tenantId } },
+          { roleId: { $eq: BUILTIN_ROLE_IDS.ORG_ADMIN } },
+          { builtIn: { $eq: true } },
+        ],
+      },
+      { limit: 1 },
+    );
+    if (!orgAdmin) {
+      return false;
+    }
+    if (orgAdmin.permissions.includes(PERMISSIONS.AUTH_PROVIDERS_READ)) {
+      return false;
+    }
+    const nextPermissions = [...new Set([...orgAdmin.permissions, PERMISSIONS.AUTH_PROVIDERS_READ])];
+    await store.updateOne<RoleDoc>(
+      COLLECTION,
+      {
+        $and: [
+          { tenantId: { $eq: tenantId } },
+          { roleId: { $eq: BUILTIN_ROLE_IDS.ORG_ADMIN } },
+          { builtIn: { $eq: true } },
+        ],
+      },
+      {
+        $set: {
+          permissions: nextPermissions,
+          revision: orgAdmin.revision + 1,
+        },
+      },
+    );
+    return true;
   }
 
   async getRole(
