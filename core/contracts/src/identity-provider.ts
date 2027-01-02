@@ -124,11 +124,13 @@ export interface AuthCredentialFieldSchema {
   readonly autoComplete?: string;
 }
 
-/** Public zero-secret provider metadata returned by `GET /auth/providers` (`S-398.1`). */
+/** Public zero-secret provider metadata returned by `GET /auth/providers` (`S-398.1`, `S-506`). */
 export interface ProviderPublicDescriptor {
   readonly id: string;
   readonly kind: 'password' | 'credentials' | 'redirect' | 'request';
   readonly label?: string;
+  readonly preset?: string;
+  readonly operationalState?: 'operational' | 'unavailable' | 'indeterminate';
   readonly flows?: readonly ('credentials' | 'redirect' | 'request')[];
   readonly fields?: readonly AuthCredentialFieldSchema[];
   readonly expectedCallbackMethod?: 'GET' | 'POST';
@@ -201,7 +203,7 @@ interface IdentityProviderBase {
   readonly id: string;
 
   /** Return this provider's cached operational state for readiness checks. */
-  getOperationalState(): Promise<IdentityProviderOperationalState>;
+  getOperationalState(options?: { readonly forceRefresh?: boolean }): Promise<IdentityProviderOperationalState>;
 
   /**
    * Verify a single authentication attempt.
@@ -214,7 +216,8 @@ interface IdentityProviderBase {
 
 export type IdentityProviderOperationalState =
   | { state: 'operational'; checkedAt: number }
-  | { state: 'unavailable'; checkedAt: number; failure: 'unreachable' | 'invalid-discovery' };
+  | { state: 'unavailable'; checkedAt: number; failure: 'unreachable' | 'invalid-discovery' }
+  | { state: 'indeterminate'; checkedAt: number };
 
 /**
  * A provider that authenticates with credentials presented directly to
@@ -328,7 +331,7 @@ export interface ICredentialsIdentityProvider {
   readonly kind: 'credentials';
   readonly label?: string;
   readonly fields: readonly AuthCredentialFieldSchema[];
-  getOperationalState(): Promise<IdentityProviderOperationalState>;
+  getOperationalState(options?: { readonly forceRefresh?: boolean }): Promise<IdentityProviderOperationalState>;
   authenticate(input: AuthCredentialsInput): Promise<AuthAdapterResult>;
 }
 
@@ -339,7 +342,7 @@ export interface IRequestIdentityProvider {
   readonly label?: string;
   readonly identityHeaderNames: readonly string[];
   readonly upstreamLogoutUrl?: string;
-  getOperationalState(): Promise<IdentityProviderOperationalState>;
+  getOperationalState(options?: { readonly forceRefresh?: boolean }): Promise<IdentityProviderOperationalState>;
   authenticateRequest(request: AuthRequestMeta): Promise<AuthAdapterResult>;
 }
 
@@ -352,7 +355,7 @@ export interface IComposableAuthAdapter {
     readonly redirect?: IRedirectAuthFlow;
     readonly request?: IRequestAuthFlow;
   };
-  getOperationalState(): Promise<IdentityProviderOperationalState>;
+  getOperationalState(options?: { readonly forceRefresh?: boolean }): Promise<IdentityProviderOperationalState>;
   getPublicDescriptor?(options?: { readonly tenantId?: string }): ProviderPublicDescriptor;
 }
 

@@ -66,6 +66,8 @@ export const PERMISSIONS = Object.freeze({
   PROJECT_MEMBERS_MANAGE: 'project:members:manage',
   /** Configure durable project-scoped cron and webhook AutomationGrants (ADR-0063). */
   PROJECT_AUTOMATIONS_MANAGE: 'project:automations:manage',
+  /** Read installation-wide authentication provider metadata and health (ADR-0063, S-506). */
+  AUTH_PROVIDERS_READ: 'auth:providers:read',
   /** Manage privileged installation-wide authentication providers (Owner step-up, ADR-0063). */
   AUTH_PROVIDERS_MANAGE: 'auth:providers:manage',
   /** Read platform-originated audit trail events in allowed org/project scope. */

@@ -37,6 +37,7 @@ import {
   GatewayAuthError,
   LEGACY_PASSWORD_FIELDS,
   assertIamImpactAllowed,
+  assertInviteEligibleForMode,
   assertMinimumAssurance,
   assertOwnerMutationAllowed,
   buildInvitePermissionSnapshot,
@@ -58,8 +59,11 @@ import {
   type AccountResolver,
   type AdapterPackagePolicyOptions,
   type ApiTokensStore,
+  type AuthConfigurationService,
   type AuthProviderInstancesStore,
   type AuthTransactionStore,
+  type CredentialsStore,
+  type RuntimeAuthConfigManager,
   type IPolicyDecisionPoint,
   type IdpGroupMappingsStore,
   type InviteAuthMode,
@@ -94,8 +98,16 @@ import {
 } from './registry-author-routes.js';
 import { sendAuthError } from './error-response.js';
 import { isVerifiedLocalOperatorRequest } from './health-route.js';
-import { registerOAuthRoutes } from './oauth-routes.js';
+import { registerAuthProvidersAdminRoutes } from './auth-providers-admin-routes.js';
+import {
+  INVITE_TX_COOKIE_NAME,
+  INVITE_TX_KV_PREFIX,
+  INVITE_TX_TTL_MS,
+  registerOAuthRoutes,
+  type InviteTxRecord,
+} from './oauth-routes.js';
 import { registerRbacAdminRoutes } from './rbac-admin-routes.js';
+import { AUTH_TX_COOKIE_PATH } from '@kb-labs/gateway-auth';
 import { authContextToPrincipal, sendGatewayAuthError } from './session-assurance.js';
 import {
   computeAppQuotaSummaries,
@@ -191,6 +203,10 @@ export interface UserAuthRouteDeps {
   getProviders?: () => ProviderRegistry;
   setProviders?: (next: ProviderRegistry) => void;
   providerDeps?: IdentityProviderDeps;
+  credentials?: CredentialsStore;
+  runtimeAuthConfig?: RuntimeAuthConfigManager;
+  authConfigurationService?: AuthConfigurationService;
+  getProvisioning?: (tenantId?: string) => AccountProvisioningConfig;
   pdp: IPolicyDecisionPoint;
   tenantResolver: TenantResolver;
   bootstrapTenantId: string;
@@ -580,6 +596,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       accountResolver,
       authProviderInstances,
       provisioning,
+      getProvisioning: deps.getProvisioning,
       sessions,
       users,
       userIdentities,
@@ -687,12 +704,22 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       securityAudit,
       pdp,
       getProviders,
+      authConfigurationService: deps.authConfigurationService,
       setProviders: deps.setProviders,
       providerDeps: deps.providerDeps,
       platformRoot,
       adapterPackagePolicy,
       catalog,
     });
+    if (!localMode && deps.authConfigurationService) {
+      registerAuthProvidersAdminRoutes(app, {
+        authConfigurationService: deps.authConfigurationService,
+        pdp,
+        users,
+        securityAudit,
+        rateLimiter,
+      });
+    }
   }
 
   const requireTokenManager = async (
@@ -782,22 +809,57 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       }
       if (principalKind === 'human') {
         const perms = request.authContext?.permissions ?? [];
+        const liveUser = request.userAuthContext
+          ? await users.getById(request.userAuthContext.userId)
+          : null;
+        const isOwner = Boolean(liveUser?.isOwner);
         return {
           manageRoles: permissionSetAllows(perms, PERMISSIONS.IAM_ROLES_MANAGE),
           manageApiTokens: true,
           manageUsers: permissionSetAllows(perms, PERMISSIONS.USERS_READ),
           manageSessions: true,
+          viewAuthProviders: isOwner || permissionSetAllows(perms, PERMISSIONS.AUTH_PROVIDERS_READ),
+          manageAuthProviders: isOwner && permissionSetAllows(perms, PERMISSIONS.AUTH_PROVIDERS_MANAGE),
+          manageIdpMappings: permissionSetAllows(perms, PERMISSIONS.IAM_IDP_MAPPINGS_MANAGE),
         };
       }
-      return { manageRoles: false, manageApiTokens: false, manageUsers: false, manageSessions: false };
+      return {
+        manageRoles: false,
+        manageApiTokens: false,
+        manageUsers: false,
+        manageSessions: false,
+        viewAuthProviders: false,
+        manageAuthProviders: false,
+        manageIdpMappings: false,
+      };
     };
 
     if (request.userAuthContext) {
-      const { userId, tenantId } = request.userAuthContext;
+      const { userId, tenantId, familyId } = request.userAuthContext;
       const user = await users.getById(userId);
       if (!user) {
         return reply.code(404).send({ error: 'Not found', message: 'User record not found' });
       }
+      const family = familyId && sessions ? await sessions.getFamily(familyId) : null;
+      const nowMs = Date.now();
+      const ownerStepUpUntil =
+        typeof family?.ownerStepUpUntil === 'number' && family.ownerStepUpUntil > nowMs
+          ? family.ownerStepUpUntil
+          : null;
+      const hasPassword = deps.credentials
+        ? Boolean(await deps.credentials.getCredential(user.userId, 'email-password'))
+        : undefined;
+      const identities = userIdentities
+        ? await userIdentities.listByUser(tenantId, user.userId)
+        : [];
+      const accountWarnings = identities
+        .filter((ident) => ident.conflictStatus === 'email_collision')
+        .map((ident) => ({
+          code: 'email_collision' as const,
+          providerId: ident.providerId,
+          identityId: ident.identityId,
+          ...(ident.externalEmail ? { externalEmail: ident.externalEmail } : {}),
+        }));
       return reply.send({
         userId: user.userId,
         email: user.email || user.username || user.userId,
@@ -806,6 +868,10 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         tenantId,
         accessMode,
         principalKind,
+        isOwner: Boolean(user.isOwner),
+        ownerStepUpUntil,
+        ...(hasPassword !== undefined ? { hasPassword } : {}),
+        ...(accountWarnings.length > 0 ? { accountWarnings } : {}),
         capabilities: await buildCapabilities(),
       });
     }
@@ -826,14 +892,257 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   });
 
   if (!localMode) {
-  // ── GET /auth/providers (`S-398.1`) ─────────────────────────────────────────
+  // ── GET /auth/providers (`S-398.1`, `S-506.1`, `S-506.15`) ──────────────────
   app.get('/auth/providers', {
     schema: { tags: ['Auth'], summary: 'List public zero-secret descriptors of registered identity providers' },
     config: { authScope: 'public' },
   }, async (request, reply) => {
     const host = typeof request.headers.host === 'string' ? request.headers.host : '';
     const tenantId = tenantResolver.resolve(host) ?? bootstrapTenantId;
-    return reply.send({ providers: getProviders().listPublicDescriptors({ tenantId }) });
+    const registry = getProviders();
+    const descriptors = registry.listPublicDescriptors({ tenantId });
+    const opList = await registry.operationalList();
+    const opById = new Map(opList.map((item) => [item.id, item.operational.state]));
+    const enriched = descriptors.map((desc) => ({
+      ...desc,
+      operationalState: opById.get(desc.id) ?? 'indeterminate',
+    }));
+
+    const autoRedirectSetting = deps.runtimeAuthConfig?.getSettings(tenantId).autoRedirectSso === true;
+    const hasPasswordProvider = enriched.some(
+      (d) => d.kind === 'password' || d.id === 'email-password',
+    );
+    const operationalRedirects = enriched.filter(
+      (d) =>
+        (d.kind === 'redirect' || (d.flows ?? []).includes('redirect')) &&
+        d.operationalState === 'operational',
+    );
+    const autoRedirectProviderId =
+      autoRedirectSetting && !hasPasswordProvider && operationalRedirects.length === 1
+        ? operationalRedirects[0]!.id
+        : undefined;
+
+    return reply.send({
+      providers: enriched,
+      ...(autoRedirectProviderId ? { autoRedirectProviderId } : {}),
+    });
+  });
+
+  // ── POST /auth/invites/inspect & POST /auth/invites/start-sso (`S-506.13`) ──
+  app.post<{ Body: { token?: string } }>('/auth/invites/inspect', {
+    schema: { tags: ['Auth'], summary: 'Inspect an invite token without exposing it in query parameters' },
+    config: { authScope: 'public' },
+  }, async (request, reply) => {
+    if (rateLimiter) {
+      const rl = await rateLimiter.check(`rl:invite:inspect:ip:${request.ip}`, {
+        max: 30,
+        windowMs: 60_000,
+      });
+      if (!rl.allowed) {
+        reply.header('Retry-After', String(rl.retryAfterSec));
+        return reply.code(429).send({ error: 'Too Many Requests', retryAfterSec: rl.retryAfterSec });
+      }
+    }
+    const token = typeof request.body?.token === 'string' ? request.body.token.trim() : '';
+    if (!token) {
+      return reply.code(422).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_INVALID_INVITE', {
+          message: 'Invitation token is required.',
+          correlationId: String(request.id),
+        }),
+      });
+    }
+    const found = await invites.findByToken(token);
+    if (found.kind !== 'ok') {
+      return reply.code(422).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_INVALID_INVITE', {
+          message: 'Invitation is invalid, expired, or has already been used.',
+          correlationId: String(request.id),
+        }),
+      });
+    }
+    const invite = found.invite;
+    const registry = getProviders();
+    const opList = await registry.operationalList();
+    const opById = new Map(opList.map((o) => [o.id, o.operational.state]));
+    const passwordEnabled = registry.has('email-password');
+    const instances = authProviderInstances
+      ? await authProviderInstances.listByTenant(invite.tenantId)
+      : [];
+    const instanceById = new Map(instances.map((i) => [i.providerId, i]));
+
+    const allowedNamespaces =
+      invite.allowedProviderNamespaces && invite.allowedProviderNamespaces.length > 0
+        ? new Set(invite.allowedProviderNamespaces)
+        : null;
+
+    const allowedProviders = registry
+      .listPublicDescriptors({ tenantId: invite.tenantId })
+      .filter((desc) => {
+        if (desc.kind !== 'redirect' && !(desc.flows ?? []).includes('redirect')) {
+          return false;
+        }
+        const inst = instanceById.get(desc.id);
+        if (inst && inst.status !== 'active') {
+          return false;
+        }
+        if (allowedNamespaces && (!inst || !allowedNamespaces.has(inst.providerNamespaceId))) {
+          return false;
+        }
+        return true;
+      })
+      .map((desc) => ({
+        id: desc.id,
+        label: desc.label ?? desc.id,
+        ...(desc.preset ? { preset: desc.preset } : {}),
+        kind: desc.kind,
+        operationalState: opById.get(desc.id) ?? 'indeterminate',
+      }));
+
+    const allowPassword =
+      (invite.authMode === 'password' || invite.authMode === 'any') && passwordEnabled;
+
+    return reply.send({
+      valid: true,
+      authMode: invite.authMode,
+      emailHint: invite.email || invite.username || '',
+      allowedProviders: invite.authMode === 'password' ? [] : allowedProviders,
+      allowPassword,
+      expiresAt: invite.expiresAt,
+    });
+  });
+
+  app.post<{ Body: { token?: string; providerId?: string } }>('/auth/invites/start-sso', {
+    schema: { tags: ['Auth'], summary: 'Bind an invite token to a one-time HttpOnly cookie and return SSO start URL' },
+    config: { authScope: 'public' },
+  }, async (request, reply) => {
+    if (rateLimiter) {
+      const rl = await rateLimiter.check(`rl:invite:start-sso:ip:${request.ip}`, {
+        max: 20,
+        windowMs: 60_000,
+      });
+      if (!rl.allowed) {
+        reply.header('Retry-After', String(rl.retryAfterSec));
+        return reply.code(429).send({ error: 'Too Many Requests', retryAfterSec: rl.retryAfterSec });
+      }
+    }
+    const token = typeof request.body?.token === 'string' ? request.body.token.trim() : '';
+    const providerId =
+      typeof request.body?.providerId === 'string' ? request.body.providerId.trim() : '';
+    if (!token || !providerId) {
+      return reply.code(422).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_INVALID_INVITE', {
+          message: 'Invitation token and providerId are required.',
+          correlationId: String(request.id),
+        }),
+      });
+    }
+    const found = await invites.findByToken(token);
+    if (found.kind !== 'ok') {
+      return reply.code(422).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_INVALID_INVITE', {
+          message: 'Invitation is invalid, expired, or has already been used.',
+          correlationId: String(request.id),
+        }),
+      });
+    }
+    const invite = found.invite;
+    const registry = getProviders();
+    const adapter = registry.getAdapter(providerId);
+    const inst = authProviderInstances
+      ? await authProviderInstances.getByProviderId(invite.tenantId, providerId)
+      : null;
+    const activeExternalNamespaces = new Set<string>(
+      authProviderInstances
+        ? (await authProviderInstances.listByTenant(invite.tenantId))
+            .filter((i) => i.status === 'active')
+            .map((i) => i.providerNamespaceId)
+        : inst
+          ? [inst.providerNamespaceId]
+          : [],
+    );
+
+    if (!adapter || !adapter.supportsRedirect || !inst || inst.status !== 'active') {
+      if (securityAudit) {
+        await securityAudit.append({
+          tenantId: invite.tenantId,
+          action: 'auth.invite.provider_not_allowed',
+          targetId: invite.inviteId,
+          outcome: 'deny',
+          code: 'KB_AUTH_INVALID_INVITE',
+          details: { providerId, reason: 'provider_unavailable' },
+        });
+      }
+      return reply.code(422).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_INVALID_INVITE', {
+          message: 'Selected SSO provider is unavailable for this invitation.',
+          correlationId: String(request.id),
+        }),
+      });
+    }
+
+    try {
+      assertInviteEligibleForMode(invite, 'sso', {
+        passwordEnabled: registry.has('email-password'),
+        providerNamespaceId: inst.providerNamespaceId,
+        activeExternalProviderNamespaces: activeExternalNamespaces,
+      });
+    } catch (err) {
+      if (securityAudit) {
+        await securityAudit.append({
+          tenantId: invite.tenantId,
+          action: 'auth.invite.provider_not_allowed',
+          targetId: invite.inviteId,
+          outcome: 'deny',
+          code: 'KB_AUTH_INVALID_INVITE',
+          details: { providerId, providerNamespaceId: inst.providerNamespaceId },
+        });
+      }
+      if (err instanceof GatewayAuthError) {
+        return reply.code(422).send({
+          ok: false,
+          error: createErrorEnvelope('KB_AUTH_INVALID_INVITE', {
+            message: err.message,
+            correlationId: String(request.id),
+          }),
+        });
+      }
+      throw err;
+    }
+
+    if (!kv) {
+      return reply.code(503).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_CONFIG_SYNC_FAILED', {
+          message: 'Invite SSO transaction store is unavailable.',
+          correlationId: String(request.id),
+        }),
+      });
+    }
+
+    const cookieId = randomBytes(24).toString('base64url');
+    const record: InviteTxRecord = {
+      tenantId: invite.tenantId,
+      inviteToken: token,
+      providerId,
+      expiresAt: Date.now() + INVITE_TX_TTL_MS,
+    };
+    await kv.set(`${INVITE_TX_KV_PREFIX}${cookieId}`, record, { ttlMs: INVITE_TX_TTL_MS });
+    reply.setCookie(INVITE_TX_COOKIE_NAME, cookieId, {
+      path: AUTH_TX_COOKIE_PATH,
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: cookieOpts.cookieSecure,
+      maxAge: Math.floor(INVITE_TX_TTL_MS / 1000),
+    });
+    return reply.send({
+      redirectUrl: `/api/auth/oauth/${encodeURIComponent(providerId)}/start`,
+    });
   });
 
   // ── Login bcrypt burst guard & schema-driven credential authentication (`S-398.2`, `S-398.16`, `S-398.17`) ──
@@ -1026,7 +1335,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
           providerId: effectiveProviderId,
           providerNamespaceId,
           identity: verified.identity,
-          provisioning,
+          provisioning: deps.getProvisioning?.(tenantId) ?? provisioning,
         });
 
         const sess = await sessions.createSession({
@@ -2488,12 +2797,12 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     const isAdvancedInvite =
       Array.isArray(orgRoleIds) || Array.isArray(projectPolicies) || authMode !== undefined || username !== undefined;
 
-    if (authMode !== undefined && !isValidInviteAuthMode(authMode)) {
+    if (!isValidInviteAuthMode(authMode)) {
       return reply.code(400).send({
         ok: false,
         error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
           details: { field: 'authMode' },
-          message: `Invalid authMode "${String(authMode)}". Allowed values: any, sso-only, password.`,
+          message: `Explicit valid authMode is required (received "${String(authMode)}"). Allowed values: any, sso-only, password.`,
           correlationId: String(request.id),
         }),
       });
@@ -2692,7 +3001,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
                 ...(username ? { username } : {}),
                 tenantId: ctx.tenantId,
                 groupId: targetRole,
-                ...(authMode ? { authMode } : {}),
+                authMode,
                 orgRoleIds: normalizedRoles.orgRoleIds,
                 ...(normalizedRoles.projectPolicies.length > 0
                   ? { projectPolicies: normalizedRoles.projectPolicies }
@@ -2719,7 +3028,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
           ...(username ? { username } : {}),
           tenantId: ctx.tenantId,
           groupId: targetRole,
-          ...(authMode ? { authMode } : {}),
+          authMode,
           orgRoleIds: normalizedRoles.orgRoleIds,
           ...(normalizedRoles.projectPolicies.length > 0
             ? { projectPolicies: normalizedRoles.projectPolicies }

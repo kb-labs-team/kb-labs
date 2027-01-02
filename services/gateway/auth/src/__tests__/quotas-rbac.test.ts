@@ -485,6 +485,7 @@ describe('ADR-0076 Quotas RBAC, Installation Operator Guard, and Storage Cleanup
 
       // Full PDP evaluation across real roles & project visibility
       await roles.ensureBuiltInRoles(TENANT);
+      await policyRevisions.ensureRevision(TENANT);
       await projectMemberships.setProjectVisibility(TENANT, PROJECT_ORG, 'organization');
       await projectMemberships.setProjectVisibility(TENANT, PROJECT_PRIVATE, 'private');
 

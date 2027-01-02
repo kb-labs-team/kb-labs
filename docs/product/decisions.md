@@ -1,5 +1,16 @@
 # Product decisions log
 
+## 2027-01-02
+
+### Release Auth Experience: Admin Auth UI, hardened OIDC, and clean v1 contracts (`S-506`)
+
+- **Release 1 scope:** Secured self-hosted single-installation (`authEnabled: true`) and local solo (`authEnabled: false`). Studio adds `/admin/authentication` (`Providers`, `Provisioning`, `Group mappings` tabs; omitted in `local` mode per `S-362`) and `/account/identities` (`Sign-in methods`; omitted in `local` mode), plus `OwnerStepUpModal` using the exact `10m` `elevatedUntil` TTL without auto-replaying stale drafts.
+- **No legacy compatibility shims:** Legacy bulk `PUT /api/v1/admin/auth/providers` is replaced by `POST /api/v1/admin/auth/providers` and `PUT`/`DELETE /api/v1/admin/auth/providers/:id` plus `PUT /api/v1/admin/auth/provisioning` behind a single transactional `AuthConfigurationService`. The `?inviteToken=` URL query fallback is replaced by `POST /auth/invites/start-sso` with a single-use provider-bound HttpOnly cookie `kb_invite_tx`. Invites require explicit `authMode: 'password' | 'sso-only' | 'any'` everywhere, and `/activate/*` emits HTTP `Referrer-Policy: no-referrer`.
+- **Hardened built-in OIDC & strict revisions:** Adds inline `caCertPem`, split-horizon `internalBackchannelUrl`, `tokenAuthMethod` (`client_secret_basic` | `client_secret_post` | `none`+PKCE), `userinfo_endpoint` (`userinfo.sub === idToken.sub`), canonical `claims.groups` (nested dot-paths), default scopes `['openid', 'email', 'profile']`, two-layer SSRF guard (pre-fetch literal-IP check + DNS-pinned `undici.Agent`), and AES-256-GCM secret encryption with `env:` prefix allowlist. Strict `getAuthoritativeRevision` eliminates silent reseeding on initialized tenants across Gateway and Workflow Daemon PDPs, with a 3-state tenant classification before `ensureBuiltInRoles` and a unified per-tenant bootstrap completion gate.
+- **Dual sign-in predicates & cross-service PDP revocation:** `isBootstrapAdminUsable` preserves pre-first-login `S-222.9` readiness while `evaluateUserSignInMethods` strictly requires namespace-matched linked identities and live `forceRefresh: true` probes run outside the SQLite write lock. Both Gateway and Workflow Daemon PDPs enforce `authProviderInstances.status === 'active'` on `idp-sync` bindings.
+
+Cases: S-506 (updates: S-042.1, S-104.2, S-105.1, S-109, S-362, S-398.10, S-399.8, S-399.9, S-400.5). Plan: [2027-01-02-release-auth-experience.md](../plans/2027-01-02-release-auth-experience.md).
+
 ## 2027-01-01
 
 ### Host-owned 1-click external CLI MCP connect and shared/isolated token scopes (`S-413.2`, `S-413.8`)

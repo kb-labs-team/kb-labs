@@ -24,7 +24,7 @@ import type { UsersStore } from './users-store.js';
 import type { CredentialsStore } from './credentials-store.js';
 import type { MembershipsStore } from './memberships-store.js';
 import type { ProviderInfo } from './provider-registry.js';
-import { isUsableAdmin } from './usable-admin.js';
+import { isBootstrapAdminUsable } from './usable-admin.js';
 import { isUniqueIndexConflict } from './store-errors.js';
 
 export interface BootstrapConfig {
@@ -94,7 +94,7 @@ export const ensureBootstrapAdmin = async (
   if (existing) {
     const existingCredential = await credentials.getCredential(existing.userId, 'email-password');
     const existingMemberships = await memberships.listByUser(existing.userId);
-    if (isUsableAdmin(existing, existingCredential ? [existingCredential] : [], existingMemberships, {
+    if (isBootstrapAdminUsable(existing, existingCredential ? [existingCredential] : [], existingMemberships, {
       tenantId: bootstrap.tenantId,
       providers,
     }).usable) {
@@ -125,7 +125,7 @@ export const ensureBootstrapAdmin = async (
   if (!existing || !existing.bootstrapManaged || existing.status !== 'pending') {
     const credential = existing ? await credentials.getCredential(existing.userId, 'email-password') : null;
     const existingMemberships = existing ? await memberships.listByUser(existing.userId) : [];
-    if (isUsableAdmin(existing, credential ? [credential] : [], existingMemberships, {
+    if (isBootstrapAdminUsable(existing, credential ? [credential] : [], existingMemberships, {
       tenantId: bootstrap.tenantId,
       providers,
     }).usable) { return 'exists-active'; }
@@ -187,7 +187,7 @@ const completeBootstrap = async (
     return bootstrapWinnerOutcome(userId, bootstrap, users, credentials, memberships, providers, bcryptCost);
   }
   const allMemberships = await memberships.listByUser(userId);
-  if (!isUsableAdmin(user, [credential], allMemberships, {
+  if (!isBootstrapAdminUsable(user, [credential], allMemberships, {
     tenantId: bootstrap.tenantId,
     providers,
     allowedStatuses: ['pending'],
@@ -214,7 +214,7 @@ const bootstrapWinnerOutcome = async (
   const winner = await users.getById(userId);
   const winnerCredential = await credentials.getCredential(userId, 'email-password');
   const winnerMemberships = await memberships.listByUser(userId);
-  if (isUsableAdmin(winner, winnerCredential ? [winnerCredential] : [], winnerMemberships, {
+  if (isBootstrapAdminUsable(winner, winnerCredential ? [winnerCredential] : [], winnerMemberships, {
     tenantId: bootstrap.tenantId,
     providers,
   }).usable) {
@@ -240,7 +240,7 @@ const bootstrapWinnerOutcome = async (
     if (current?.status === 'pending' && current.bootstrapManaged
       && currentRevision !== undefined
       && currentRevision === currentCredential.bootstrapRevision
-      && isUsableAdmin(current, [currentCredential], allMemberships, {
+      && isBootstrapAdminUsable(current, [currentCredential], allMemberships, {
         tenantId: bootstrap.tenantId,
         providers,
         allowedStatuses: ['pending'],
@@ -251,7 +251,7 @@ const bootstrapWinnerOutcome = async (
       const finalUser = await users.getById(userId);
       const finalCredential = await credentials.getCredential(userId, 'email-password');
       const finalMemberships = await memberships.listByUser(userId);
-      if (isUsableAdmin(finalUser, finalCredential ? [finalCredential] : [], finalMemberships, {
+      if (isBootstrapAdminUsable(finalUser, finalCredential ? [finalCredential] : [], finalMemberships, {
         tenantId: bootstrap.tenantId,
         providers,
       }).usable) {

@@ -14,17 +14,60 @@
  */
 
 import { PERMISSIONS } from '@kb-labs/core-contracts';
-import type { BaseDocument, IDocumentDatabase } from '@kb-labs/core-platform/adapters';
+import type { BaseDocument, IDocumentDatabase, IDocumentTransaction } from '@kb-labs/core-platform/adapters';
 import type { AuthProviderInstancesStore } from './auth-provider-instances-store.js';
 import type { CredentialsStore } from './credentials-store.js';
 import type { MembershipsStore } from './memberships-store.js';
 import type { PolicyRevisionsStore } from './policy-revisions-store.js';
+import { GatewayAuthError } from './rbac-errors.js';
 import type { RoleBindingsStore } from './role-bindings-store.js';
 import { BUILTIN_ROLE_IDS, type RolesStore } from './roles-store.js';
 import type { SecurityAuditStore } from './security-audit-store.js';
 import { runInDocumentTransaction } from './tx-runner.js';
 import type { UserIdentitiesStore } from './user-identities-store.js';
 import type { UsersStore } from './users-store.js';
+
+export type TenantRevisionState =
+  | 'fresh'
+  | 'pre-adr'
+  | 'initialized'
+  | 'initialized-missing-revision';
+
+interface TenantScopedDoc extends BaseDocument {
+  tenantId: string;
+}
+
+/**
+ * 3-state tenant classification run inside a single transaction BEFORE
+ * `ensureBuiltInRoles` writes any role rows (`S-506.9`, v7 P1-1).
+ */
+export async function classifyTenantRevisionState(
+  tx: IDocumentTransaction,
+  tenantId: string,
+  policyRevisions: Pick<PolicyRevisionsStore, 'getAuthoritativeRevision'>,
+): Promise<TenantRevisionState> {
+  const rev = await policyRevisions.getAuthoritativeRevision(tenantId, tx);
+  if (rev !== null) {
+    return 'initialized';
+  }
+  const hasRoles =
+    (await tx.find<TenantScopedDoc>('roles', { tenantId: { $eq: tenantId } }, { limit: 1 })).length > 0;
+  const hasInstances =
+    (await tx.find<TenantScopedDoc>('auth_provider_instances', { tenantId: { $eq: tenantId } }, { limit: 1 })).length > 0;
+  const hasConfigs =
+    (await tx.find<TenantScopedDoc>('auth_provider_configs', { tenantId: { $eq: tenantId } }, { limit: 1 })).length > 0;
+
+  if (hasRoles || hasInstances || hasConfigs) {
+    return 'initialized-missing-revision';
+  }
+
+  const hasUsers =
+    (await tx.find<TenantScopedDoc>('users', { tenantId: { $eq: tenantId } }, { limit: 1 })).length > 0;
+  const hasMemberships =
+    (await tx.find<TenantScopedDoc>('memberships', { tenantId: { $eq: tenantId } }, { limit: 1 })).length > 0;
+
+  return hasUsers || hasMemberships ? 'pre-adr' : 'fresh';
+}
 
 export type TenantMigrationOutcomeStatus =
   | 'already-owned'
@@ -76,6 +119,12 @@ export interface RbacStartupMigrationOptions {
   readonly userIdentities?: UserIdentitiesStore;
   readonly audit?: SecurityAuditStore;
   readonly tenantIds?: readonly string[];
+  /**
+   * When true for a tenant, skip Owner promotion and sticky ambiguity persistence
+   * because first-install bootstrap (password or passwordless `ownerIdentity`) did
+   * not complete cleanly (`S-506`, `S-222.5`, `S-222.8`).
+   */
+  readonly skipOwnerPromotionTenants?: ReadonlySet<string>;
   readonly now?: () => number;
 }
 
@@ -140,9 +189,23 @@ export async function runRbacStartupMigration(
       opts.docs,
       ensureSchemas,
       async (tx): Promise<TenantRbacMigrationResult> => {
-        // 1. Seed built-in roles and authoritative policyRevision >= 1
+        // 1. Strict 3-state tenant classification BEFORE writing roles (`S-506.9`, v7 P1-1)
+        const tenantState = await classifyTenantRevisionState(tx, tenantId, opts.policyRevisions);
+        if (tenantState === 'initialized-missing-revision') {
+          throw new GatewayAuthError(
+            'KB_AUTH_CONFIG_SYNC_FAILED',
+            `Initialized tenant "${tenantId}" is missing its authoritative policyRevision document.`,
+            { details: { tenantId } },
+          );
+        }
+        if (tenantState === 'fresh' || tenantState === 'pre-adr') {
+          await opts.policyRevisions.initializeForNewTenant(tenantId, tx);
+        }
         await opts.roles.ensureBuiltInRoles(tenantId, tx);
-        await opts.policyRevisions.ensureRevision(tenantId, tx);
+        const syncedBuiltIn = await opts.roles.syncBuiltInRolePermissions(tenantId, tx);
+        if (syncedBuiltIn) {
+          await opts.policyRevisions.bumpRevision(tenantId, { tx, deferPublish: true });
+        }
 
         // 1b. Idempotently add ADR-0076 quota permissions onto pre-existing built-in
         //     `org-admin` and `project-admin` roles without touching custom roles or `system:owner`.
@@ -299,6 +362,20 @@ export async function runRbacStartupMigration(
             status: 'owner-ambiguous',
             ambiguityReason: existingMigrationState.ambiguityReason,
             candidateAdminUserIds: [...existingMigrationState.candidateAdminUserIds],
+            migratedMembersCount,
+            backfilledIdentitiesCount,
+          };
+        }
+
+        // 4c. Bootstrap completion gate (`S-506`, `S-222.5`, `S-222.8`):
+        //     Do NOT persist sticky `owner-ambiguous` when password OR passwordless
+        //     first-install bootstrap failed on this startup.
+        if (opts.skipOwnerPromotionTenants?.has(tenantId)) {
+          return {
+            tenantId,
+            status: 'owner-ambiguous',
+            ambiguityReason: 'no-active-admin',
+            candidateAdminUserIds: [...adminUserIds].sort(),
             migratedMembersCount,
             backfilledIdentitiesCount,
           };

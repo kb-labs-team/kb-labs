@@ -45,7 +45,7 @@ test.describe('OAuth/OIDC redirect login', () => {
       const csrf = adminCookies['kb_csrf'] ?? ''
 
       const inviteRes = await adminPage.request.post('/api/auth/invites', {
-        data: { email: OIDC_EMAIL, role: 'member' },
+        data: { email: OIDC_EMAIL, role: 'member', authMode: 'password' },
         headers: {
           'Sec-Fetch-Site': 'same-origin',
           'X-CSRF-Token': csrf,

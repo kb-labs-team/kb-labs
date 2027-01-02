@@ -35,12 +35,14 @@ import {
 } from '@kb-labs/core-contracts';
 import type { IDocumentTransaction } from '@kb-labs/core-platform/adapters';
 import type { ApiTokensStore } from './api-tokens-store.js';
+import type { AuthProviderInstancesStore } from './auth-provider-instances-store.js';
 import type { AutomationGrantsStore } from './automation-grants-store.js';
 import type { IdpGroupMappingsStore } from './idp-group-mappings-store.js';
 import type { MembershipsStore } from './memberships-store.js';
 import type { PlatformAppsStore } from './platform-apps-store.js';
 import type { PolicyRevisionsStore } from './policy-revisions-store.js';
 import type { ProjectMembershipsStore } from './project-memberships-store.js';
+import { GatewayAuthError } from './rbac-errors.js';
 import {
   ORG_ONLY_PLATFORM_PERMISSIONS,
   type RbacPluginCatalogStore,
@@ -247,6 +249,7 @@ export interface PolicyPDPOptions {
   readonly projectMemberships: ProjectMembershipsStore;
   readonly policyRevisions: PolicyRevisionsStore;
   readonly idpGroupMappings?: IdpGroupMappingsStore;
+  readonly authProviderInstances?: AuthProviderInstancesStore;
   readonly pluginCatalog?: RbacPluginCatalogStore;
   readonly automationGrants?: AutomationGrantsStore;
   readonly userIdentities?: UserIdentitiesStore;
@@ -432,6 +435,11 @@ export async function tenantHasCanonicalRbac(
 }
 
 export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPoint {
+  if (opts.idpGroupMappings && (!opts.authProviderInstances || !opts.userIdentities)) {
+    throw new Error(
+      'policy-pdp: authProviderInstances and userIdentities are required whenever idpGroupMappings is configured',
+    );
+  }
   const now = opts.now ?? Date.now;
   const enumerationCache = new Map<string, EnumerationCacheEntry>();
   const decisionCache = new Map<string, DecisionCacheEntry>();
@@ -490,6 +498,12 @@ export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPo
       : [];
     const mappingsById = new Map(mappingsList.map((m) => [m.mappingId, m]));
 
+    const instancesList =
+      opts.idpGroupMappings && opts.authProviderInstances
+        ? await opts.authProviderInstances.listByTenant(tenantId, tx)
+        : [];
+    const instancesByNs = new Map(instancesList.map((i) => [i.providerNamespaceId, i]));
+
     const identitiesList = opts.userIdentities
       ? await opts.userIdentities.listByUser(tenantId, userId, tx)
       : [];
@@ -507,6 +521,14 @@ export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPo
     ): Promise<{ valid: boolean; deadline?: number }> => {
       const mapping = mappingsById.get(binding.originRef);
       if (!mapping || !mapping.enabled) {
+        return { valid: false };
+      }
+      const providerInstance = instancesByNs.get(mapping.providerNamespaceId);
+      if (
+        !providerInstance ||
+        providerInstance.tenantId !== tenantId ||
+        providerInstance.status !== 'active'
+      ) {
         return { valid: false };
       }
       if (
@@ -1029,13 +1051,30 @@ export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPo
     }
   };
 
+  const readRequiredPolicyRevision = async (
+    tenantId: string,
+    tx?: IDocumentTransaction,
+  ): Promise<number> => {
+    if (opts.localMode) {
+      return opts.policyRevisions.getRevision(tenantId, tx);
+    }
+    const rev = await opts.policyRevisions.getAuthoritativeRevision(tenantId, tx);
+    if (rev === null) {
+      throw new GatewayAuthError(
+        'KB_AUTH_CONFIG_SYNC_FAILED',
+        `Missing authoritative policy revision for tenant "${tenantId}".`,
+      );
+    }
+    return rev;
+  };
+
   const enumerateScopedPermissions = async (
     principal: AuthenticatedPrincipal,
     scope?: { projectId?: string },
   ): Promise<ScopedPermissionsResult> => {
     const ts = now();
     // Always read authoritative `policyRevision` directly from `PolicyRevisionsStore` (`S-399.15`)!
-    const currentRevision = await opts.policyRevisions.getRevision(principal.tenantId);
+    const currentRevision = await readRequiredPolicyRevision(principal.tenantId);
     const catalog = await getCatalogSnapshot(principal.tenantId);
     const cacheKey = buildEnumerationCacheKey(
       principal,
@@ -1095,7 +1134,7 @@ export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPo
     tx?: IDocumentTransaction,
   ): Promise<ScopedPermissionsResult> => {
     const ts = now();
-    const currentRevision = await opts.policyRevisions.getRevision(principal.tenantId, tx);
+    const currentRevision = await readRequiredPolicyRevision(principal.tenantId, tx);
     const catalog = await getCatalogSnapshot(principal.tenantId, tx);
     return evaluateScopedUncached(principal, scope, currentRevision, catalog, ts, tx);
   };
@@ -1103,7 +1142,7 @@ export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPo
   const authorize = async (request: AuthorizationRequest): Promise<AuthorizationDecision> => {
     const { principal, action, resource } = request;
     const ts = now();
-    const currentRevision = await opts.policyRevisions.getRevision(principal.tenantId);
+    const currentRevision = await readRequiredPolicyRevision(principal.tenantId);
 
     if (!action || action.trim() === '' || action === WILDCARD_PERMISSION) {
       return {
@@ -1253,7 +1292,7 @@ export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPo
     initiatingRef: InitiatingPrincipalRef,
     stepOpts: WorkflowStepAuthorityOptions = {},
   ): Promise<WorkflowStepAuthorityResult> => {
-    const currentRevision = await opts.policyRevisions.getRevision(initiatingRef.tenantId);
+    const currentRevision = await readRequiredPolicyRevision(initiatingRef.tenantId);
 
     if (
       !initiatingRef.projectId ||

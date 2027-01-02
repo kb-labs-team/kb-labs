@@ -11,18 +11,179 @@
  */
 
 import { execFile } from 'node:child_process';
+import { createInterface } from 'node:readline/promises';
 import {
   defineSystemCommand,
   throwSystemCataloguedError,
   throwSystemCommandError,
   type CommandResult,
 } from '@kb-labs/shared-command-kit';
+import type { ProviderPublicDescriptor } from '@kb-labs/core-contracts';
 import { AuthSessionOwner } from '@kb-labs/sdk/gateway';
 import { resolveActiveGateway } from '@kb-labs/cli-runtime/gateway';
 import { toErrorEnvelope } from '@kb-labs/core-platform';
 import { getContextCwd } from '@kb-labs/shared-cli-ui';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
 import { promptForPassword, readPasswordFromStdin } from './password-input.js';
+
+export type CliLoginFlowKind = 'sso' | 'device' | 'email-password' | 'credentials';
+
+export interface CliLoginFlowOption {
+  readonly providerId: string;
+  readonly label: string;
+  readonly flow: CliLoginFlowKind;
+  readonly descriptor: ProviderPublicDescriptor;
+}
+
+export type CliLoginStrategy =
+  | { readonly kind: 'execute'; readonly option: CliLoginFlowOption }
+  | { readonly kind: 'pick'; readonly options: CliLoginFlowOption[] }
+  | { readonly kind: 'non-interactive-error'; readonly message: string }
+  | {
+      readonly kind: 'unavailable';
+      readonly message: string;
+      readonly indeterminateProviders: string[];
+    }
+  | { readonly kind: 'no-compatible-flow'; readonly message: string };
+
+export interface SelectCliLoginStrategyEnv {
+  readonly isTTY: boolean;
+  readonly json?: boolean;
+  readonly platform?: NodeJS.Platform;
+  readonly env?: NodeJS.ProcessEnv;
+}
+
+function isHeadlessTerminal(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): boolean {
+  return Boolean(
+    env.SSH_CONNECTION || (platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY),
+  );
+}
+
+function hasFlow(desc: ProviderPublicDescriptor, flow: 'redirect' | 'credentials' | 'request'): boolean {
+  if (Array.isArray(desc.flows) && desc.flows.length > 0) {
+    return desc.flows.includes(flow);
+  }
+  if (flow === 'redirect') {
+    return desc.kind === 'redirect';
+  }
+  if (flow === 'credentials') {
+    return desc.kind === 'credentials' || desc.kind === 'password';
+  }
+  return desc.kind === 'request';
+}
+
+function resolveOptionForDescriptor(
+  desc: ProviderPublicDescriptor,
+  headless: boolean,
+): CliLoginFlowOption | null {
+  const supportsRedirect = hasFlow(desc, 'redirect');
+  const supportsCredentials = hasFlow(desc, 'credentials');
+  const supportsLoopback = desc.supportsCliLoopback !== false;
+  const supportsDevice = desc.supportsCliDevice !== false;
+  const label = desc.label ?? desc.id;
+
+  if (headless) {
+    if (supportsRedirect && supportsDevice) {
+      return { providerId: desc.id, label, flow: 'device', descriptor: desc };
+    }
+    if (supportsCredentials) {
+      return {
+        providerId: desc.id,
+        label,
+        flow: desc.id === 'email-password' || desc.kind === 'password' ? 'email-password' : 'credentials',
+        descriptor: desc,
+      };
+    }
+    return null;
+  }
+
+  // Desktop TTY: prefer redirect loopback -> redirect device -> composable credentials -> password
+  if (supportsRedirect && supportsLoopback) {
+    return { providerId: desc.id, label, flow: 'sso', descriptor: desc };
+  }
+  if (supportsRedirect && supportsDevice) {
+    return { providerId: desc.id, label, flow: 'device', descriptor: desc };
+  }
+  if (supportsCredentials) {
+    return {
+      providerId: desc.id,
+      label,
+      flow: desc.id === 'email-password' || desc.kind === 'password' ? 'email-password' : 'credentials',
+      descriptor: desc,
+    };
+  }
+  return null;
+}
+
+/**
+ * Pure descriptor-driven CLI `kb auth login` decision table (Plan v7 §5.5, rows 2–9).
+ */
+export function selectCliLoginStrategy(
+  descriptors: readonly ProviderPublicDescriptor[],
+  runtime: SelectCliLoginStrategyEnv,
+): CliLoginStrategy {
+  if (!runtime.isTTY || runtime.json) {
+    return {
+      kind: 'non-interactive-error',
+      message:
+        'Non-interactive terminal requires an explicit auth flag: --sso, --device, --email, --provider, --token-stdin, or --client-id/--client-secret.',
+    };
+  }
+
+  const indeterminateProviders: string[] = [];
+  const operational: ProviderPublicDescriptor[] = [];
+  for (const desc of descriptors) {
+    const state = desc.operationalState ?? 'operational';
+    if (state === 'operational') {
+      operational.push(desc);
+    } else if (state === 'indeterminate') {
+      indeterminateProviders.push(desc.label ?? desc.id);
+    }
+  }
+
+  if (operational.length === 0) {
+    const warning =
+      indeterminateProviders.length > 0
+        ? ` Provider status could not be determined for: ${indeterminateProviders.join(', ')}.`
+        : '';
+    return {
+      kind: 'unavailable',
+      indeterminateProviders,
+      message: `No operational authentication providers are available on this Gateway.${warning} Retry later or sign in using --token-stdin.`,
+    };
+  }
+
+  const env = runtime.env ?? process.env;
+  const platform = runtime.platform ?? process.platform;
+  const headless = isHeadlessTerminal(env, platform);
+
+  const ssoOptions: CliLoginFlowOption[] = [];
+  const credOptions: CliLoginFlowOption[] = [];
+  for (const desc of operational) {
+    const option = resolveOptionForDescriptor(desc, headless);
+    if (!option) {
+      continue;
+    }
+    if (option.flow === 'sso' || option.flow === 'device') {
+      ssoOptions.push(option);
+    } else {
+      credOptions.push(option);
+    }
+  }
+
+  const ordered = [...ssoOptions, ...credOptions];
+  if (ordered.length === 0) {
+    return {
+      kind: 'no-compatible-flow',
+      message:
+        'No CLI-compatible authentication providers are available on this Gateway. Sign in via browser and pipe a token with --token-stdin.',
+    };
+  }
+  if (ordered.length === 1) {
+    return { kind: 'execute', option: ordered[0]! };
+  }
+  return { kind: 'pick', options: ordered };
+}
 
 type LoginFlags = {
   'gateway-url': { type: 'string'; description: string };
@@ -174,33 +335,181 @@ export const authLogin = defineSystemCommand<LoginFlags, LoginResult>({
     // 6. Machine identity (`--client-id` / `--client-secret`)
     const clientId = flags['client-id'];
     const clientSecret = flags['client-secret'];
-    if (!clientId || !clientSecret) {
-      const msg = 'Provide either --client-id/--client-secret (machine), --email / --provider (human), --sso, --device, or --token-stdin';
-      throwSystemCommandError(msg, 'Run `kb auth login --help` to review valid inputs and recovery steps, then retry.');
+    if (clientId || clientSecret) {
+      if (!clientId || !clientSecret) {
+        throwSystemCommandError(
+          'Provide both --client-id and --client-secret for machine identity login.',
+          'Run `kb auth login --help` to review valid flags, then retry.',
+        );
+      }
+
+      const owner = new AuthSessionOwner();
+      let credentials: Awaited<ReturnType<AuthSessionOwner['loginMachine']>>;
+      try {
+        credentials = await owner.loginMachine(gatewayUrl, clientId, clientSecret);
+      } catch (error) {
+        reportLoginFailure(error);
+      }
+      const expiresIn = credentials.expiresAt - Date.now();
+
+      if (!flags.json) {
+        ctx.ui?.write?.(`Authenticated with Gateway at ${gatewayUrl}\n`);
+        if (credentials.handle) { ctx.ui?.write?.(`Handle: ${credentials.handle}\n`); }
+        ctx.ui?.write?.(`Token expires in ${Math.floor(expiresIn / 60000)} minutes (auto-refresh enabled).\n`);
+      }
+
+      return {
+        gatewayUrl,
+        expiresIn: Math.floor(expiresIn / 1000),
+        ...(credentials.handle ? { handle: credentials.handle } : {}),
+      };
     }
 
-    const owner = new AuthSessionOwner();
-    let credentials: Awaited<ReturnType<AuthSessionOwner['loginMachine']>>;
-    try {
-      credentials = await owner.loginMachine(gatewayUrl, clientId, clientSecret);
-    } catch (error) {
-      reportLoginFailure(error);
-    }
-    const expiresIn = credentials.expiresAt - Date.now();
-
-    if (!flags.json) {
-      ctx.ui?.write?.(`Authenticated with Gateway at ${gatewayUrl}\n`);
-      if (credentials.handle) { ctx.ui?.write?.(`Handle: ${credentials.handle}\n`); }
-      ctx.ui?.write?.(`Token expires in ${Math.floor(expiresIn / 60000)} minutes (auto-refresh enabled).\n`);
-    }
-
-    return {
-      gatewayUrl,
-      expiresIn: Math.floor(expiresIn / 1000),
-      ...(credentials.handle ? { handle: credentials.handle } : {}),
-    };
+    // 7. Smart descriptor-driven bare `kb auth login` (Plan v7 §5.5 rows 2–9)
+    return smartInteractiveLogin(ctx, flags, gatewayUrl);
   },
 });
+
+async function fetchPublicAuthProviders(gatewayUrl: string): Promise<ProviderPublicDescriptor[]> {
+  const endpoint = `${gatewayUrl.replace(/\/+$/, '')}/api/auth/providers`;
+  const res = await fetch(endpoint, {
+    headers: { accept: 'application/json' },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch auth providers (HTTP ${res.status}).`);
+  }
+  const body = (await res.json()) as {
+    providers?: ProviderPublicDescriptor[];
+    data?: { providers?: ProviderPublicDescriptor[] };
+  };
+  const list = body?.data?.providers ?? body?.providers;
+  return Array.isArray(list) ? list : [];
+}
+
+async function promptText(promptLabel: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return (await rl.question(promptLabel)).trim();
+  } finally {
+    rl.close();
+  }
+}
+
+async function executeSelectedOption(
+  ctx: PluginContextV3,
+  flags: { json?: boolean },
+  gatewayUrl: string,
+  option: CliLoginFlowOption,
+): Promise<LoginResult> {
+  if (option.flow === 'sso') {
+    return ssoLoopbackLogin(ctx, { ...flags, provider: option.providerId }, gatewayUrl);
+  }
+  if (option.flow === 'device') {
+    return deviceFlowLogin(ctx, { ...flags, provider: option.providerId }, gatewayUrl);
+  }
+  if (option.flow === 'email-password') {
+    const email = await promptText('Email: ');
+    const password = await promptForPassword(buildInteractivePasswordHint(gatewayUrl, { email }));
+    if (!email || !password) {
+      throwSystemCommandError(
+        'Email and password are required.',
+        buildInteractivePasswordHint(gatewayUrl, { email: email || 'user@example.com' }),
+      );
+    }
+    return humanLogin(ctx, flags, gatewayUrl, email, password);
+  }
+
+  // Dynamic credentials schema prompt (`secret: true` masked via promptForPassword)
+  const fields = option.descriptor.fields ?? [];
+  const credentials: Record<string, string> = {};
+  for (const field of fields) {
+    const label = `${field.label || field.name}: `;
+    const val = field.secret
+      ? await promptForPassword(
+          `Provide ${field.name} via --password-stdin or interactive prompt.`,
+          label,
+        )
+      : await promptText(label);
+    if (val) {
+      credentials[field.name] = val;
+    } else if (field.required !== false) {
+      throwSystemCommandError(
+        `Field "${field.name}" is required for provider "${option.providerId}".`,
+        'Retry with explicit flags or pipe secrets via --password-stdin.',
+      );
+    }
+  }
+  return providerCredentialsLogin(ctx, flags, gatewayUrl, option.providerId, credentials);
+}
+
+async function smartInteractiveLogin(
+  ctx: PluginContextV3,
+  flags: { json?: boolean },
+  gatewayUrl: string,
+): Promise<LoginResult> {
+  if (!process.stdin.isTTY || flags.json) {
+    throwSystemCommandError(
+      'Non-interactive terminal requires an explicit auth flag: --sso, --device, --email, --provider, --token-stdin, or --client-id/--client-secret.',
+      'Run `kb auth login --help` to review valid flags, then retry.',
+    );
+  }
+
+  let descriptors: ProviderPublicDescriptor[];
+  try {
+    descriptors = await fetchPublicAuthProviders(gatewayUrl);
+  } catch (err) {
+    throwSystemCommandError(
+      err instanceof Error ? err.message : 'Unable to discover authentication providers from Gateway.',
+      `Verify Gateway reachability at ${gatewayUrl} or authenticate with --token-stdin.`,
+    );
+  }
+
+  const strategy = selectCliLoginStrategy(descriptors, {
+    isTTY: Boolean(process.stdin.isTTY),
+    json: flags.json,
+  });
+
+  if (strategy.kind === 'non-interactive-error') {
+    throwSystemCommandError(
+      strategy.message,
+      'Run `kb auth login --help` to review valid flags, then retry.',
+    );
+  }
+  if (strategy.kind === 'unavailable' || strategy.kind === 'no-compatible-flow') {
+    throwSystemCommandError(
+      strategy.message,
+      `Sign in via your browser at ${gatewayUrl} and run \`kb auth login --token-stdin\`.`,
+    );
+  }
+
+  if (strategy.kind === 'execute') {
+    return executeSelectedOption(ctx, flags, gatewayUrl, strategy.option);
+  }
+
+  ctx.ui?.write?.('Select an authentication method:\n');
+  for (const [idx, option] of strategy.options.entries()) {
+    const flowTag =
+      option.flow === 'sso'
+        ? 'Browser SSO'
+        : option.flow === 'device'
+          ? 'Device Code'
+          : option.flow === 'email-password'
+            ? 'Email & Password'
+            : 'Credentials';
+    ctx.ui?.write?.(`  ${idx + 1}. ${option.label} (${flowTag})\n`);
+  }
+  const choiceRaw = await promptText(`Choice [1-${strategy.options.length}]: `);
+  const choiceIdx = Number.parseInt(choiceRaw, 10) - 1;
+  const selected = Number.isInteger(choiceIdx) ? strategy.options[choiceIdx] : undefined;
+  if (!selected) {
+    throwSystemCommandError(
+      `Invalid selection "${choiceRaw}".`,
+      `Run \`kb auth login\` again and choose a number between 1 and ${strategy.options.length}.`,
+    );
+  }
+  return executeSelectedOption(ctx, flags, gatewayUrl, selected);
+}
 
 async function resolveLoginGatewayUrl(
   ctx: PluginContextV3,
@@ -217,21 +526,16 @@ async function resolveLoginGatewayUrl(
   if (flags['gateway-url']) {
     return flags['gateway-url'];
   }
-  const allowsActiveGatewayResolution = Boolean(
-    flags.sso || flags.device || flags['token-stdin'] || flags['step-up'] || flags.provider || flags.username,
-  );
-  if (allowsActiveGatewayResolution) {
-    try {
-      const resolved = await resolveActiveGateway({ cwd: getContextCwd(ctx), env: process.env });
-      if (resolved.gatewayUrl) {
-        return resolved.gatewayUrl;
-      }
-    } catch {
-      // Fall through to standard required flag error below.
+  try {
+    const resolved = await resolveActiveGateway({ cwd: getContextCwd(ctx), env: process.env });
+    if (resolved.gatewayUrl) {
+      return resolved.gatewayUrl;
     }
+  } catch {
+    // Fall through to actionable error below.
   }
-  const msg = '--gateway-url is required, plus either --client-id/--client-secret or --email';
-  throwSystemCommandError(msg, 'Run `kb auth login --help` to review valid inputs and recovery steps, then retry.');
+  const msg = 'Could not resolve an active Gateway URL. Pass --gateway-url <url>.';
+  throwSystemCommandError(msg, 'Run `kb auth login --gateway-url https://<gateway-host>` or configure your active Gateway.');
 }
 
 function validateExclusiveModes(flags: {

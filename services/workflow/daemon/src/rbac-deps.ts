@@ -9,6 +9,7 @@ import type { IDocumentDatabase, IEventBus } from '@kb-labs/core-platform';
 import type { IEntityRegistry, ManifestV3 } from '@kb-labs/plugin-contracts';
 import {
   ApiTokensStore,
+  AuthProviderInstancesStore,
   AutomationGrantsStore,
   IdpGroupMappingsStore,
   MembershipsStore,
@@ -19,6 +20,7 @@ import {
   RolesStore,
   SecurityAuditStore,
   SessionsStore,
+  UserIdentitiesStore,
   UsersStore,
   createPolicyPDP,
   type PluginDeclaredCapabilityInput,
@@ -29,10 +31,13 @@ export interface WorkflowDaemonRbacDeps {
   readonly docs: IDocumentDatabase;
   readonly pdp: UnifiedPolicyDecisionPoint;
   readonly users: UsersStore;
+  readonly userIdentities: UserIdentitiesStore;
+  readonly authProviderInstances: AuthProviderInstancesStore;
   readonly roles: RolesStore;
   readonly roleBindings: RoleBindingsStore;
   readonly projectMemberships: ProjectMembershipsStore;
   readonly policyRevisions: PolicyRevisionsStore;
+  readonly idpGroupMappings: IdpGroupMappingsStore;
   readonly automationGrants: AutomationGrantsStore;
   readonly rbacPluginCatalog: RbacPluginCatalogStore;
   readonly apiTokens: ApiTokensStore;
@@ -57,6 +62,11 @@ export function createWorkflowDaemonRbacDeps(
   const policyRevisions = new PolicyRevisionsStore(docs, { eventBus });
   const securityAudit = new SecurityAuditStore(docs);
   const users = new UsersStore(docs);
+  const userIdentities = new UserIdentitiesStore(docs);
+  const authProviderInstances = new AuthProviderInstancesStore(docs, {
+    audit: securityAudit,
+    policyRevisions,
+  });
   const memberships = new MembershipsStore(docs);
   const roles = new RolesStore(docs, { policyRevisions });
   const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
@@ -75,6 +85,8 @@ export function createWorkflowDaemonRbacDeps(
 
   const pdp = createPolicyPDP({
     users,
+    userIdentities,
+    authProviderInstances,
     roles,
     roleBindings,
     projectMemberships,
@@ -91,10 +103,13 @@ export function createWorkflowDaemonRbacDeps(
     docs,
     pdp,
     users,
+    userIdentities,
+    authProviderInstances,
     roles,
     roleBindings,
     projectMemberships,
     policyRevisions,
+    idpGroupMappings,
     automationGrants,
     rbacPluginCatalog,
     apiTokens,

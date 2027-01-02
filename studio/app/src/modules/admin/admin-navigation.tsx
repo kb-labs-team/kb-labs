@@ -66,6 +66,14 @@ export function adminNavigation(
       icon: <UIIcon name="shield-check" size="base" />,
     });
   }
+  if (access.canViewAuthProviders || access.canManageIdpMappings) {
+    accessChildren.push({
+      key: 'admin-authentication',
+      label: dict.authentication ?? 'Authentication',
+      path: '/admin/authentication',
+      icon: <UIIcon name="lock" size="base" />,
+    });
+  }
   if (access.canViewPlatform && !access.isLocalOperator && !access.isMachine) {
     accessChildren.push({
       key: 'admin-platform-apps',

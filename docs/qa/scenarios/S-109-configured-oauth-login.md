@@ -26,4 +26,8 @@ A secured deployment with an administrator-configured redirect identity provider
 | S-109.1 | Request `GET <gateway-url>/auth/providers`, then open Studio `/login` | HTTP 200 JSON lists `email-password` with kind `password` and the configured OIDC provider with kind `redirect`; Studio shows a “Continue with <provider-id>” link to `/auth/oauth/<provider-id>/start`. |
 | S-109.2 | Open `GET <gateway-url>/auth/oauth/<provider-id>/start?returnTo=/dashboard` | Gateway redirects to the configured identity provider and sets an OAuth state cookie. |
 | S-109.3 | Complete provider authentication and return through `/auth/oauth/<provider-id>/callback` | Gateway establishes the user session and redirects to `/dashboard`; `GET /auth/me` returns the existing user's email and tenant ID. |
-| S-109.4 | Start a provider flow, then return with a missing, altered, or replayed state | Gateway redirects to `/login?error` without establishing an authenticated session. |
+| S-109.4 | Start a provider flow, then return with a missing, altered, or replayed state | Gateway redirects to `/login?error=oauth&reason=generic` without establishing an authenticated session. |
+
+## References
+
+- [S-506](./S-506-admin-auth-ui-hardened-oidc-and-user-sso-ux.md)

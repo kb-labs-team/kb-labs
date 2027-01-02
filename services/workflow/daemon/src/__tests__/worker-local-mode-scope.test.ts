@@ -36,6 +36,7 @@ async function runSingleStep(options: {
       defaultTenantId: rbacTenant,
       localMode: false,
     });
+    await rbac.policyRevisions.initializeForNewTenant(rbacTenant);
     await rbac.users.create({
       userId: 'usr-scope',
       tenantId: rbacTenant,

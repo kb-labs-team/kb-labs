@@ -315,6 +315,7 @@ function makeFreshStores(docs, opts = {}) {
     projectMemberships,
     policyRevisions,
     idpGroupMappings,
+    authProviderInstances,
     pluginCatalog,
     automationGrants,
     userIdentities,
@@ -472,6 +473,7 @@ async function runInviteRaceTests() {
     const inv1 = await s.invites.createInvite({
       tenantId: TENANT_ID,
       email: 'race@corp.test',
+      authMode: 'sso-only',
       role: 'member',
       createdBy: inviter.userId,
       ttlMs: 3_600_000,
@@ -508,6 +510,7 @@ async function runInviteRaceTests() {
     const inv2 = await s.invites.createInvite({
       tenantId: TENANT_ID,
       email: 'revoke-race@corp.test',
+      authMode: 'sso-only',
       role: 'member',
       createdBy: inviter.userId,
       ttlMs: 3_600_000,

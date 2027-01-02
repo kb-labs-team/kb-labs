@@ -118,6 +118,7 @@ describe("ADR-0063 Workflow Daemon RBAC guards, InitiatingPrincipalRef continuit
       localMode: false,
     });
     const cliApi = createStubEntityRegistry();
+    await rbac.policyRevisions.initializeForNewTenant(TENANT_ID);
     await rbac.roles.ensureBuiltInRoles(TENANT_ID);
     await syncWorkflowRbacPluginCatalog(rbac, cliApi, TENANT_ID);
 

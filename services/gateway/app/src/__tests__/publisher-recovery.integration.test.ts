@@ -171,6 +171,7 @@ async function startHubGateway(options: {
   const authorHandles = new AuthorHandlesStore(docs);
   const authorRecoveryCodes = new AuthorRecoveryCodesStore(docs);
 
+  await policyRevisions.initializeForNewTenant(tenantId);
   await roles.ensureBuiltInRoles(tenantId);
 
   const providers = new ProviderRegistry();

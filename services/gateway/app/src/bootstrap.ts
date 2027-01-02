@@ -37,14 +37,18 @@ import { ExecutionLeaseQueue, ExecutionMeteringJournal, HostStore } from "@kb-la
 import {
   AccountResolver,
   ApiTokensStore,
+  AuthConfigurationService,
   AuthorHandlesStore,
   AuthorRecoveryCodesStore,
+  AuthProviderConfigsStore,
   AuthProviderInstancesStore,
   AuthService,
+  AuthSettingsStore,
   AuthTransactionStore,
   AutomationGrantsStore,
   BUILTIN_ROLE_IDS,
   CredentialsStore,
+  GatewayAuthError,
   IdpGroupMappingsStore,
   InvitesStore,
   KvAssertionReplayGuard,
@@ -58,20 +62,26 @@ import {
   RecoveryTokensStore,
   RoleBindingsStore,
   RolesStore,
+  RuntimeAuthConfigManager,
   SecurityAuditStore,
   SessionsStore,
   UserIdentitiesStore,
   UsersStore,
+  buildCandidateProviderRegistry,
+  classifyTenantRevisionState,
+  createAuthSecretCipher,
   createPasswordPolicy,
   createPolicyPDP,
   createRateLimiter,
   createRegistryAuthorService,
   createTenantResolver,
   createUserAuthService,
+  deterministicBuiltInEmailPasswordIssuer,
+  deterministicBuiltInEmailPasswordNamespaceId,
   ensureBootstrapAdmin,
   ensureBootstrapCliCredentials,
   evaluateAuthReadiness,
-  loadIdentityProviders,
+  runInDocumentTransaction,
   runRbacStartupMigration,
   sweepExpiredOwnerRecoveryArtifacts,
   type AuthReadiness,
@@ -257,6 +267,19 @@ export async function startGateway(
     logger.warn("Host store: in-memory (hosts will be lost on restart)");
   }
 
+  const distributedFlag = process.env.KB_DISTRIBUTED_EXECUTION === "true";
+  const allowEphemeralDistributedQueue =
+    process.env.KB_ALLOW_EPHEMERAL_DISTRIBUTED_QUEUE === "true";
+  const isPersistentDocs =
+    Boolean(configuredDocs) &&
+    options.persistentDocumentDatabase !== false &&
+    configuredDocs?.constructor?.name !== "InMemoryDocumentDatabase";
+  if (distributedFlag && !isPersistentDocs && !allowEphemeralDistributedQueue) {
+    throw new Error(
+      "Refusing to start distributed execution (KB_DISTRIBUTED_EXECUTION=true) without a persistent documentDatabase adapter configured. Configure documentDatabase or set KB_ALLOW_EPHEMERAL_DISTRIBUTED_QUEUE=true for ephemeral local testing.",
+    );
+  }
+
   // 3b. User auth & ADR-0063 RBAC infrastructure.
   let userAuth: UserAuthServerDeps | undefined;
   {
@@ -329,6 +352,10 @@ export async function startGateway(
       policyRevisions,
       audit: securityAudit,
     });
+    const authProviderConfigs = new AuthProviderConfigsStore(docs);
+    const authSettings = new AuthSettingsStore(docs);
+    const secretCipher = createAuthSecretCipher();
+    const allowedSecretEnvPrefixes = config.auth?.allowedSecretEnvPrefixes;
     const userIdentities = new UserIdentitiesStore(docs);
     const authTransactions = new AuthTransactionStore(kv);
     const replayGuard = new KvAssertionReplayGuard(kv);
@@ -341,6 +368,74 @@ export async function startGateway(
       await sweepExpiredOwnerRecoveryArtifacts(recoveryTokens, platformRoot).catch(() => undefined);
     }
 
+    // ── Step A: 3-state tenant classification BEFORE ensureBuiltInRoles or provider loading (Plan v7 P1-1)
+    let tenantRevisionState: "fresh" | "pre-adr" | "initialized" | "initialized-missing-revision" =
+      "fresh";
+    let syncedRolePermissionsRevision: number | undefined;
+    if (access.authEnabled) {
+      if (bootstrapTenantId === "local") {
+        throw new Error(
+          'Secured mode cannot use reserved tenantId "local". Configure a separate tenantId.',
+        );
+      }
+      tenantRevisionState = await runInDocumentTransaction(
+        docs,
+        [
+          () => roles.ensureSchema(),
+          () => authProviderInstances.ensureSchema(),
+          () => authProviderConfigs.ensureSchema(),
+          () => authSettings.ensureSchema(),
+          () => securityAudit.ensureSchema(),
+          () => policyRevisions.ensureSchema(),
+          () => users.ensureSchema(),
+          () => memberships.ensureSchema(),
+        ],
+        async (tx) => {
+          const state = await classifyTenantRevisionState(tx, bootstrapTenantId, policyRevisions);
+          if (state === "initialized-missing-revision") {
+            throw new GatewayAuthError(
+              "KB_AUTH_CONFIG_SYNC_FAILED",
+              `Initialized tenant "${bootstrapTenantId}" is missing its authoritative policy revision document. Refusing to start or silently reseed.`,
+            );
+          }
+          if (state === "fresh") {
+            const declProviders = config.auth?.providers;
+            const hasDecl = declProviders !== undefined && Object.keys(declProviders).length > 0;
+            const emailPwdActive = !hasDecl || (declProviders["email-password"] !== undefined && declProviders["email-password"].enabled !== false);
+            await policyRevisions.initializeForNewTenant(bootstrapTenantId, tx);
+            await roles.ensureBuiltInRoles(bootstrapTenantId, tx);
+            await authProviderInstances.registerOrVerifyInstance(
+              {
+                providerNamespaceId: deterministicBuiltInEmailPasswordNamespaceId(bootstrapTenantId),
+                tenantId: bootstrapTenantId,
+                providerId: "email-password",
+                adapterPackageId: "builtin:email-password",
+                issuerOrDirectoryId: deterministicBuiltInEmailPasswordIssuer(bootstrapTenantId),
+                status: emailPwdActive ? "active" : "disabled",
+              },
+              { tx, bumpRevision: false },
+            );
+          } else if (state === "initialized") {
+            await roles.ensureBuiltInRoles(bootstrapTenantId, tx);
+            const changed = await roles.syncBuiltInRolePermissions(bootstrapTenantId, tx);
+            if (changed) {
+              syncedRolePermissionsRevision = await policyRevisions.bumpRevision(
+                bootstrapTenantId,
+                { tx, deferPublish: true },
+              );
+            }
+          }
+          return state;
+        },
+      );
+      if (syncedRolePermissionsRevision !== undefined) {
+        await policyRevisions.publishRevisionUpdate(
+          bootstrapTenantId,
+          syncedRolePermissionsRevision,
+        );
+      }
+    }
+
     const providerDeps = {
       users,
       credentials,
@@ -349,27 +444,13 @@ export async function startGateway(
       logger,
       replayGuard,
     };
-
-    let activeProviders = await loadIdentityProviders(
-      config.auth?.providers,
-      providerDeps,
-      {
-        platformRoot,
-        authProviderInstances,
-        audit: securityAudit,
-        users,
-        packagePolicy: config.auth?.adapterPackagePolicy,
-      },
-    );
-    const getProviders = () => activeProviders;
-    const setProviders = (next: typeof activeProviders) => {
-      activeProviders = next;
-    };
-
-    const passwordPolicy = createPasswordPolicy({
-      minLength: config.auth?.passwordPolicy?.minLength ?? 8,
-      maxLength: config.auth?.passwordPolicy?.maxLength ?? 256,
-      hibpEnabled: config.auth?.passwordPolicy?.hibpEnabled ?? true,
+    const buildProviderDeps = (tenantId: string) => ({
+      users,
+      credentials,
+      tenantId,
+      bcryptCost,
+      logger,
+      replayGuard,
     });
 
     const pdp = createPolicyPDP({
@@ -379,6 +460,7 @@ export async function startGateway(
       projectMemberships,
       policyRevisions,
       idpGroupMappings,
+      authProviderInstances,
       pluginCatalog: rbacPluginCatalog,
       automationGrants,
       userIdentities,
@@ -387,6 +469,166 @@ export async function startGateway(
       platformApps,
       legacyMemberships: memberships,
       localMode: !access.authEnabled,
+    });
+
+    const runtimeAuthConfig = new RuntimeAuthConfigManager({
+      docs,
+      providerConfigs: authProviderConfigs,
+      providerInstances: authProviderInstances,
+      settings: authSettings,
+      policyRevisions,
+      secretCipher,
+      declarativeProviders: config.auth?.providers,
+      buildProviderDeps,
+      allowedSecretEnvPrefixes,
+      platformRoot,
+      packagePolicy: config.auth?.adapterPackagePolicy,
+      pdp,
+      audit: securityAudit,
+    });
+
+    const authConfigurationService = new AuthConfigurationService({
+      docs,
+      providerConfigs: authProviderConfigs,
+      providerInstances: authProviderInstances,
+      settings: authSettings,
+      idpGroupMappings,
+      users,
+      credentials,
+      userIdentities,
+      policyRevisions,
+      secretCipher,
+      runtimeManager: runtimeAuthConfig,
+      declarativeProviders: config.auth?.providers,
+      buildProviderDeps,
+      allowedSecretEnvPrefixes,
+      platformRoot,
+      packagePolicy: config.auth?.adapterPackagePolicy,
+      pdp,
+      roles,
+      audit: securityAudit,
+      isNonPersistentStorage: !configuredDocs,
+    });
+
+    // Register declarative external provider instances idempotently (quarantining conflicts)
+    // and mark removed or disabled declarative instances as `disabled` so `idp-sync` grants
+    // are immediately revoked across Gateway and Workflow Daemon PDPs (`M3`, `S-506.11`).
+    if (access.authEnabled) {
+      const declMap = config.auth?.providers ?? {};
+      const hasDeclMap = Object.keys(declMap).length > 0;
+      const dbCfgList = await authProviderConfigs.listByTenant(bootstrapTenantId);
+      const dbCfgById = new Map(dbCfgList.map((c) => [c.providerId, c]));
+
+      for (const [providerId, entry] of Object.entries(declMap)) {
+        if (entry.enabled === false) {
+          const existingInst = await authProviderInstances.getByProviderId(bootstrapTenantId, providerId);
+          if (existingInst && existingInst.status === "active") {
+            await authProviderInstances.setStatus(bootstrapTenantId, providerId, "disabled", {
+              bumpRevision: false,
+            });
+          }
+          continue;
+        }
+        const adapterPackageId =
+          entry.type === "email-password" || entry.type === "oidc"
+            ? `builtin:${entry.type}`
+            : entry.type;
+        const issuerOrDirectoryId =
+          typeof entry.issuer === "string" && entry.issuer.trim() !== ""
+            ? entry.issuer
+            : typeof entry.directoryId === "string" && entry.directoryId.trim() !== ""
+              ? entry.directoryId
+              : entry.type === "email-password"
+                ? deterministicBuiltInEmailPasswordIssuer(bootstrapTenantId)
+                : `${entry.type}:${providerId}:${bootstrapTenantId}`;
+        try {
+          await authProviderInstances.registerOrVerifyInstance({
+            ...(typeof entry.providerNamespaceId === "string"
+              ? { providerNamespaceId: entry.providerNamespaceId }
+              : entry.type === "email-password"
+                ? { providerNamespaceId: deterministicBuiltInEmailPasswordNamespaceId(bootstrapTenantId) }
+                : {}),
+            tenantId: bootstrapTenantId,
+            providerId,
+            adapterPackageId,
+            issuerOrDirectoryId,
+            ...(entry.assurance ? { assurancePolicy: entry.assurance } : {}),
+            status: "active",
+          }, { bumpRevision: false });
+        } catch (err) {
+          if (err instanceof GatewayAuthError && err.code === "KB_AUTH_IDENTITY_CONFLICT") {
+            logger.warn("Quarantining conflicting declarative auth provider", {
+              providerId,
+              tenantId: bootstrapTenantId,
+            });
+            await securityAudit.append({
+              tenantId: bootstrapTenantId,
+              action: "auth.provider.namespace_conflict",
+              outcome: "conflict",
+              code: "KB_AUTH_IDENTITY_CONFLICT",
+              details: { providerId, adapterPackageId, issuerOrDirectoryId },
+            });
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      const existingInstances = await authProviderInstances.listByTenant(bootstrapTenantId);
+      for (const inst of existingInstances) {
+        if (inst.status !== "active") {
+          continue;
+        }
+        const declEntry = declMap[inst.providerId];
+        if (declEntry !== undefined) {
+          continue; // Handled above
+        }
+        const dbEntry = dbCfgById.get(inst.providerId);
+        if (dbEntry !== undefined) {
+          if (!dbEntry.enabled) {
+            await authProviderInstances.setStatus(bootstrapTenantId, inst.providerId, "disabled", {
+              bumpRevision: false,
+            });
+          }
+          continue;
+        }
+        // Not in declarative config and not in DB configs: only built-in email-password stays active when no declarative map is set.
+        if (inst.providerId === "email-password" && !hasDeclMap) {
+          continue;
+        }
+        await authProviderInstances.setStatus(bootstrapTenantId, inst.providerId, "disabled", {
+          bumpRevision: false,
+        });
+      }
+    }
+
+    let initialProviders = (
+      await buildCandidateProviderRegistry(config.auth?.providers, providerDeps, {
+        platformRoot,
+        packagePolicy: config.auth?.adapterPackagePolicy,
+        allowEmpty: config.auth?.providers !== undefined,
+        tolerateProviderErrors: true,
+      })
+    ).registry;
+    if (access.authEnabled && tenantRevisionState !== "pre-adr") {
+      const startupSnap = await runtimeAuthConfig.initializeForStartup(bootstrapTenantId);
+      initialProviders = startupSnap.registry;
+    }
+
+    const getProviders = (tenantId: string = bootstrapTenantId) =>
+      runtimeAuthConfig.getRegistry(tenantId) ?? initialProviders;
+    const getProvisioning = (tenantId: string = bootstrapTenantId) => {
+      const stored = runtimeAuthConfig.getSettings(tenantId);
+      return stored.updatedAt > 0
+        ? runtimeAuthConfig.getProvisioning(tenantId)
+        : (config.auth?.provisioning ?? runtimeAuthConfig.getProvisioning(tenantId));
+    };
+    const activeProviders = getProviders();
+
+    const passwordPolicy = createPasswordPolicy({
+      minLength: config.auth?.passwordPolicy?.minLength ?? 8,
+      maxLength: config.auth?.passwordPolicy?.maxLength ?? 256,
+      hibpEnabled: config.auth?.passwordPolicy?.hibpEnabled ?? true,
     });
 
     const accountResolver = new AccountResolver({
@@ -402,6 +644,7 @@ export async function startGateway(
       policyRevisions,
       pdp,
       audit: securityAudit,
+      getProvisioning: async (tenantId) => getProvisioning(tenantId),
       ...(options.projectExists ? { projectExists: options.projectExists } : {}),
     });
 
@@ -415,6 +658,7 @@ export async function startGateway(
       invites,
       passwordResets,
       providers: activeProviders,
+      getProviders,
       passwordPolicy,
       jwtConfig: {
         secret:
@@ -460,6 +704,7 @@ export async function startGateway(
       // owner bootstrap/migration so `local-admin` never contaminates `owner-ambiguous`
       // or secured Owner accounts when transitioning `local` -> `secured`.
       try {
+        await policyRevisions.initializeForNewTenant("local");
         await roles.ensureBuiltInRoles("local");
         const existingLocalAdmin = await users.getById("local-admin");
         if (!existingLocalAdmin) {
@@ -510,6 +755,8 @@ export async function startGateway(
         'Secured mode cannot use reserved tenantId "local". Configure a separate tenantId.',
       );
     }
+    // ── Step B: Unified per-tenant bootstrap completion gate (Plan v7 P1-2)
+    const bootstrapFailedTenants = new Set<string>();
     // Seed bootstrap admin account (step 1.14). Idempotent.
     const adminPassword = process.env.GATEWAY_BOOTSTRAP_ADMIN_PASSWORD;
     bootstrapStatus = await ensureBootstrapAdmin({
@@ -520,10 +767,11 @@ export async function startGateway(
       users,
       credentials,
       memberships,
-      providers: await activeProviders.operationalList(),
+      providers: await getProviders().operationalList(),
       bcryptCost,
       logger,
     }).catch((err): BootstrapStatus => {
+      bootstrapFailedTenants.add(bootstrapTenantId);
       logger.error(
         "Bootstrap admin seed failed (non-fatal)",
         err instanceof Error ? err : new Error(String(err)),
@@ -604,6 +852,8 @@ export async function startGateway(
           }
         }
       } catch (err) {
+        bootstrapFailedTenants.add(bootstrapTenantId);
+        bootstrapStatus = "failed";
         logger.error(
           "Passwordless Owner identity bootstrap failed (non-fatal)",
           err instanceof Error ? err : new Error(String(err)),
@@ -612,7 +862,7 @@ export async function startGateway(
       }
     }
 
-    // Safe idempotent startup RBAC migration (`S-400.16`)
+    // ── Step C: Per-tenant gated startup RBAC migration (`S-400.16`, Plan v7 P1-2)
     await runRbacStartupMigration({
       docs,
       users,
@@ -625,13 +875,12 @@ export async function startGateway(
       userIdentities,
       audit: securityAudit,
       tenantIds: [bootstrapTenantId],
-    }).catch((err) => {
-      logger.error(
-        "RBAC startup migration failed (non-fatal)",
-        err instanceof Error ? err : new Error(String(err)),
-        { tenantId: bootstrapTenantId },
-      );
+      skipOwnerPromotionTenants: bootstrapFailedTenants,
     });
+
+    if (tenantRevisionState === "pre-adr") {
+      await runtimeAuthConfig.initializeForStartup(bootstrapTenantId);
+    }
 
     // Sync discovered plugin permissions into RBAC catalog (`S-402.1`, `S-403.1`)
     await syncCatalogFromEntityRegistry(bootstrapTenantId, rbacPluginCatalog, runtime.catalog);
@@ -685,8 +934,12 @@ export async function startGateway(
       authAudit,
       providers: activeProviders,
       getProviders,
-      setProviders,
       providerDeps,
+      credentials,
+      runtimeAuthConfig,
+      authConfigurationService,
+      getProvisioning,
+      ensureAuthConfigFresh: (tenantId: string) => runtimeAuthConfig.ensureFresh(tenantId),
       pdp,
       tenantResolver,
       bootstrapTenantId,
@@ -868,18 +1121,6 @@ export async function startGateway(
     .then((snap) => snap.revision)
     .catch(() => undefined);
 
-  const distributedFlag = process.env.KB_DISTRIBUTED_EXECUTION === "true";
-  const allowEphemeralDistributedQueue =
-    process.env.KB_ALLOW_EPHEMERAL_DISTRIBUTED_QUEUE === "true";
-  const isPersistentDocs =
-    Boolean(configuredDocs) &&
-    options.persistentDocumentDatabase !== false &&
-    configuredDocs?.constructor?.name !== "InMemoryDocumentDatabase";
-  if (distributedFlag && !isPersistentDocs && !allowEphemeralDistributedQueue) {
-    throw new Error(
-      "Refusing to start distributed execution (KB_DISTRIBUTED_EXECUTION=true) without a persistent documentDatabase adapter configured. Configure documentDatabase or set KB_ALLOW_EPHEMERAL_DISTRIBUTED_QUEUE=true for ephemeral local testing.",
-    );
-  }
   const previewDomain = process.env.KB_PREVIEW_DOMAIN?.trim() || undefined;
   const studioDomain = process.env.KB_STUDIO_DOMAIN?.trim() || undefined;
   const leaseQueue = distributedFlag ? new ExecutionLeaseQueue({ docs }) : undefined;

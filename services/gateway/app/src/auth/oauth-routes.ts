@@ -67,6 +67,69 @@ import {
 const OAUTH_STATE_TTL_SEC = 10 * 60;
 export const IDENTITY_LINK_PROOF_KV_PREFIX = 'auth:identity_link_proof:' as const;
 export const IDENTITY_LINK_PROOF_TTL_MS = 5 * 60 * 1000;
+export const INVITE_TX_COOKIE_NAME = 'kb_invite_tx' as const;
+export const INVITE_TX_KV_PREFIX = 'auth:invite_tx:' as const;
+export const INVITE_TX_TTL_MS = 10 * 60 * 1000;
+
+export interface InviteTxRecord {
+  readonly tenantId: string;
+  readonly inviteToken: string;
+  readonly providerId: string;
+  readonly expiresAt: number;
+}
+
+const SAFE_OAUTH_ERROR_REASONS = new Set([
+  'uninvited',
+  'unverified_email',
+  'domain_not_allowed',
+  'missing_required_group',
+  'email_already_registered',
+  'provider_not_allowed',
+  'invalid_invite',
+  'user_inactive',
+  'auto_link_disabled',
+  'idp_error',
+  'provider_unavailable',
+]);
+
+function mapSafeOauthErrorReason(err: unknown): string | undefined {
+  if (err instanceof GatewayAuthError) {
+    const rawReason =
+      typeof err.details?.reason === 'string' ? err.details.reason : undefined;
+    if (rawReason === 'required_groups_missing') {
+      return 'missing_required_group';
+    }
+    if (rawReason === 'auto_link_denied') {
+      return 'auto_link_disabled';
+    }
+    if (rawReason === 'unverified_identity' || rawReason === 'unverified_username') {
+      return 'unverified_email';
+    }
+    if (rawReason === 'inactive_user') {
+      return 'user_inactive';
+    }
+    if (rawReason && SAFE_OAUTH_ERROR_REASONS.has(rawReason)) {
+      return rawReason;
+    }
+    if (err.code === 'KB_AUTH_INVALID_INVITE') {
+      return 'invalid_invite';
+    }
+    if (err.code === 'KB_AUTH_USER_INACTIVE') {
+      return 'user_inactive';
+    }
+    if (err.code === 'KB_AUTH_IDENTITY_CONFLICT') {
+      return 'auto_link_disabled';
+    }
+  } else if (err instanceof AuthError) {
+    if (err.code === 'KB_AUTH_INVALID_INVITE') {
+      return 'invalid_invite';
+    }
+    if (err.code === 'user_disabled') {
+      return 'user_inactive';
+    }
+  }
+  return undefined;
+}
 
 export interface IdentityLinkProofRecord {
   readonly tenantId: string;
@@ -105,6 +168,7 @@ export interface OAuthRouteDeps {
   accountResolver?: AccountResolver;
   authProviderInstances?: AuthProviderInstancesStore;
   provisioning?: AccountProvisioningConfig;
+  getProvisioning?: (tenantId?: string) => AccountProvisioningConfig;
   sessions?: SessionsStore;
   users?: UsersStore;
   userIdentities?: UserIdentitiesStore;
@@ -180,6 +244,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
     accountResolver,
     authProviderInstances,
     provisioning,
+    getProvisioning,
     sessions,
     users,
     userIdentities,
@@ -212,9 +277,13 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
     };
   }
 
-  function failCallback(reply: FastifyReply): FastifyReply {
+  function failCallback(reply: FastifyReply, reason?: string): FastifyReply {
     clearTxCookies(reply, cookieOpts);
-    return reply.redirect('/login?error=oauth', 302);
+    const safeReason = reason && SAFE_OAUTH_ERROR_REASONS.has(reason) ? reason : undefined;
+    const target = safeReason
+      ? `/login?error=oauth&reason=${encodeURIComponent(safeReason)}`
+      : '/login?error=oauth';
+    return reply.redirect(target, 302);
   }
 
   const mintBrowserSessionForUser = async (
@@ -271,7 +340,6 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
     Params: { id: string };
     Querystring: {
       returnTo?: string;
-      inviteToken?: string;
       cliIntent?: string;
       stepUp?: string;
       link?: string;
@@ -537,6 +605,31 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
         : null;
       const providerNamespaceId = instance?.providerNamespaceId ?? `${tenantId}:${id}`;
 
+      // Consume one-time HttpOnly `kb_invite_tx` cookie (zero `?inviteToken=` URL param, `S-506.13`).
+      let inviteTokenFromCookie: string | undefined;
+      if (!isStepUpStart && !isLinkStart) {
+        const cookies = getCookies(request);
+        const inviteCookieId = cookies[INVITE_TX_COOKIE_NAME];
+        if (inviteCookieId) {
+          reply.clearCookie(INVITE_TX_COOKIE_NAME, { path: AUTH_TX_COOKIE_PATH });
+          if (!kv) {
+            return failCallback(reply, 'invalid_invite');
+          }
+          const kvKey = `${INVITE_TX_KV_PREFIX}${inviteCookieId}`;
+          const record = await kv.get<InviteTxRecord>(kvKey);
+          await kv.delete(kvKey);
+          if (
+            !record ||
+            record.expiresAt <= Date.now() ||
+            record.providerId !== id ||
+            record.tenantId !== tenantId
+          ) {
+            return failCallback(reply, 'invalid_invite');
+          }
+          inviteTokenFromCookie = record.inviteToken;
+        }
+      }
+
       try {
         const createdTx = await authTransactions.createTransaction({
           tenantId,
@@ -551,10 +644,10 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
           cliState,
           cliSessionLabel,
           secureCookie: defaultExpectedMethod === 'POST' ? true : cookieOpts.cookieSecure,
-          ...(request.query?.inviteToken || stepUpMeta || linkMeta
+          ...(inviteTokenFromCookie || stepUpMeta || linkMeta
             ? {
                 adapterSession: {
-                  ...(request.query?.inviteToken ? { __inviteToken: request.query.inviteToken } : {}),
+                  ...(inviteTokenFromCookie ? { __inviteToken: inviteTokenFromCookie } : {}),
                   ...(stepUpMeta ?? {}),
                   ...(linkMeta ?? {}),
                 },
@@ -577,7 +670,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
 
         const effectiveMethod = startResult.expectedCallbackMethod ?? defaultExpectedMethod;
         const mergedSession = {
-          ...(request.query?.inviteToken ? { __inviteToken: request.query.inviteToken } : {}),
+          ...(inviteTokenFromCookie ? { __inviteToken: inviteTokenFromCookie } : {}),
           ...(stepUpMeta ?? {}),
           ...(linkMeta ?? {}),
           ...(startResult.session ?? {}),
@@ -634,7 +727,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
     }
 
     if (query.error || form?.error) {
-      return failCallback(reply);
+      return failCallback(reply, 'idp_error');
     }
 
     const txId =
@@ -913,7 +1006,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
           providerId: tx.providerId,
           providerNamespaceId: tx.providerNamespaceId,
           identity: verified.identity,
-          provisioning,
+          provisioning: getProvisioning?.(tx.tenantId) ?? provisioning,
           ...(inviteToken ? { inviteToken } : {}),
         });
         resolvedUserId = resolved.user.userId;
@@ -978,7 +1071,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
       return reply.redirect(tx.returnTo, 302);
     } catch (err) {
       if (err instanceof AuthError || err instanceof GatewayAuthError) {
-        return failCallback(reply);
+        return failCallback(reply, mapSafeOauthErrorReason(err));
       }
       throw err;
     }

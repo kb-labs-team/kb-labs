@@ -72,8 +72,18 @@ export interface RegisterAuthProviderInstanceInput {
   readonly adapterIntegrity?: string;
   readonly issuerOrDirectoryId: string;
   readonly assurancePolicy?: ProviderAssurancePolicy;
+  /** When true, replace `assurancePolicy` verbatim (allowing flags to be cleared). */
+  readonly replaceAssurancePolicy?: boolean;
   readonly status?: AuthProviderInstanceStatus;
   readonly actorId?: string;
+}
+
+export function deterministicBuiltInEmailPasswordNamespaceId(tenantId: string): string {
+  return `ns_builtin_email_password_${tenantId}`;
+}
+
+export function deterministicBuiltInEmailPasswordIssuer(tenantId: string): string {
+  return `local:email-password:${tenantId}`;
 }
 
 export interface AuthProviderInstancesStoreOptions {
@@ -252,12 +262,22 @@ export class AuthProviderInstancesStore {
       return docToRecord(inserted);
     }
 
-    if (
-      existing.issuerOrDirectoryId !== canonicalIssuer ||
-      (input.providerNamespaceId !== undefined &&
-        input.providerNamespaceId !== existing.providerNamespaceId)
-    ) {
-      if (this.audit) {
+    const isBuiltInEmailPasswordCompat =
+      input.adapterPackageId === 'builtin:email-password' &&
+      existing.adapterPackageId === 'builtin:email-password' &&
+      existing.issuerOrDirectoryId === canonicalIssuer &&
+      input.providerNamespaceId === deterministicBuiltInEmailPasswordNamespaceId(input.tenantId);
+
+    const namespaceMismatch =
+      input.providerNamespaceId !== undefined &&
+      input.providerNamespaceId !== existing.providerNamespaceId &&
+      !isBuiltInEmailPasswordCompat;
+    const adapterMismatch = existing.adapterPackageId !== input.adapterPackageId;
+    const issuerMismatch = existing.issuerOrDirectoryId !== canonicalIssuer;
+
+    if (issuerMismatch || adapterMismatch || namespaceMismatch) {
+      // Never execute an independent non-tx DB write while inside an active SQLite tx!
+      if (!options.tx && this.audit) {
         await this.audit.append({
           tenantId: input.tenantId,
           action: 'auth.provider.issuer_mismatch_blocked',
@@ -269,12 +289,14 @@ export class AuthProviderInstancesStore {
             providerId: input.providerId,
             expectedIssuer: existing.issuerOrDirectoryId,
             attemptedIssuer: canonicalIssuer,
+            expectedAdapterPackageId: existing.adapterPackageId,
+            attemptedAdapterPackageId: input.adapterPackageId,
           },
         });
       }
       throw new GatewayAuthError(
         'KB_AUTH_IDENTITY_CONFLICT',
-        `Provider "${input.providerId}" is already bound to upstream issuer "${existing.issuerOrDirectoryId}" (namespace "${existing.providerNamespaceId}"). Silent issuer replacement is blocked; run an explicit Owner identity migration.`,
+        `Provider "${input.providerId}" is already bound to adapter "${existing.adapterPackageId}" and upstream issuer "${existing.issuerOrDirectoryId}" (namespace "${existing.providerNamespaceId}"). Silent replacement is blocked; run an explicit Owner identity migration.`,
         {
           details: {
             providerId: input.providerId,
@@ -284,29 +306,70 @@ export class AuthProviderInstancesStore {
       );
     }
 
+    const setFields: Record<string, unknown> = {
+      ...(input.adapterVersion !== undefined ? { adapterVersion: input.adapterVersion } : {}),
+      ...(input.adapterIntegrity !== undefined
+        ? { adapterIntegrity: input.adapterIntegrity }
+        : {}),
+      status: input.status ?? existing.status,
+      updatedByOwnerAt: ts,
+    };
+    if (input.replaceAssurancePolicy) {
+      setFields.assurancePolicy = input.assurancePolicy ? { ...input.assurancePolicy } : {};
+    } else if (input.assurancePolicy !== undefined) {
+      setFields.assurancePolicy = { ...input.assurancePolicy };
+    }
+
     const updated = await store.updateOne<AuthProviderInstanceDoc>(
       COLLECTION,
       { providerNamespaceId: { $eq: existing.providerNamespaceId } },
-      {
-        $set: {
-          adapterPackageId: input.adapterPackageId,
-          ...(input.adapterVersion !== undefined ? { adapterVersion: input.adapterVersion } : {}),
-          ...(input.adapterIntegrity !== undefined
-            ? { adapterIntegrity: input.adapterIntegrity }
-            : {}),
-          ...(input.assurancePolicy !== undefined
-            ? { assurancePolicy: { ...input.assurancePolicy } }
-            : {}),
-          status: input.status ?? existing.status,
-          updatedByOwnerAt: ts,
-        },
-      },
+      { $set: setFields },
     );
     if (!updated) {
       throw new Error('auth-provider-instances-store: failed to update provider instance');
     }
     if (options.bumpRevision !== false && this.policyRevisions) {
       await this.policyRevisions.bumpRevision(input.tenantId, {
+        tx: options.tx,
+        deferPublish: Boolean(options.tx),
+      });
+    }
+    return docToRecord(updated);
+  }
+
+  /**
+   * Update an existing provider instance's `status` (`active` / `disabled`)
+   * without altering its immutable namespace coordinates (`S-506.6`, `S-506.8`).
+   */
+  async setStatus(
+    tenantId: string,
+    providerId: string,
+    status: AuthProviderInstanceStatus,
+    options: { tx?: IDocumentTransaction; bumpRevision?: boolean; actorId?: string } = {},
+  ): Promise<AuthProviderInstanceRecord | null> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const existing = await this.getByProviderId(tenantId, providerId, options.tx);
+    if (!existing) {
+      return null;
+    }
+    const store = this.target(options.tx);
+    const updated = await store.updateOne<AuthProviderInstanceDoc>(
+      COLLECTION,
+      { providerNamespaceId: { $eq: existing.providerNamespaceId } },
+      {
+        $set: {
+          status,
+          updatedByOwnerAt: this.now(),
+        },
+      },
+    );
+    if (!updated) {
+      return null;
+    }
+    if (options.bumpRevision !== false && this.policyRevisions) {
+      await this.policyRevisions.bumpRevision(tenantId, {
         tx: options.tx,
         deferPublish: Boolean(options.tx),
       });

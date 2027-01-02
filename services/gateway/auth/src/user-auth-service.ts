@@ -26,7 +26,11 @@ import type { UsersStore, User } from './users-store.js';
 import { canonicalizeEmail } from './users-store.js';
 import type { CredentialsStore } from './credentials-store.js';
 import type { MembershipsStore } from './memberships-store.js';
-import type { InvitesStore } from './invites-store.js';
+import {
+  assertInviteEligibleForMode,
+  type InvitesStore,
+} from './invites-store.js';
+import { GatewayAuthError } from './rbac-errors.js';
 import type { PasswordResetStore } from './password-reset-store.js';
 import type { UnifiedPolicyDecisionPoint } from './policy-pdp.js';
 import type { PolicyRevisionsStore } from './policy-revisions-store.js';
@@ -81,6 +85,8 @@ export interface UserAuthServiceOptions {
   passwordResets: PasswordResetStore;
   sessions: SessionsStore;
   providers: ProviderRegistry;
+  /** Optional dynamic provider registry getter wired to `RuntimeAuthConfigManager`. */
+  getProviders?: (tenantId?: string) => ProviderRegistry;
   passwordPolicy: PasswordPolicy;
   jwtConfig: JwtConfig;
   accessTtlSec: number;
@@ -191,6 +197,9 @@ export const createUserAuthService = (opts: UserAuthServiceOptions) => {
     };
   };
 
+  const resolveProviders = (tenantId?: string): ProviderRegistry =>
+    opts.getProviders ? opts.getProviders(tenantId) : opts.providers;
+
   // ── login ─────────────────────────────────────────────────────────
   const login = async (
     input: LoginInput,
@@ -198,7 +207,7 @@ export const createUserAuthService = (opts: UserAuthServiceOptions) => {
     deviceCtx: DeviceCtx,
   ): Promise<SessionResult> => {
     const providerId = input.providerId || 'email-password';
-    const provider = opts.providers.get(providerId);
+    const provider = resolveProviders(tenantId).get(providerId);
     if (!provider) {
       throw new AuthError('unknown_provider');
     }
@@ -305,16 +314,23 @@ export const createUserAuthService = (opts: UserAuthServiceOptions) => {
   };
 
   // ── activate ──────────────────────────────────────────────────────
-  const isPasswordInviteAuthModeAllowed = (authMode: unknown): boolean =>
-    authMode === undefined || authMode === 'any' || authMode === 'password';
+  const assertPasswordInviteEligible = (
+    invite: { inviteId: string; authMode: 'any' | 'sso-only' | 'password'; allowedProviderNamespaces?: string[] },
+    tenantId: string,
+  ): void => {
+    const passwordEnabled = resolveProviders(tenantId).has('email-password');
+    try {
+      assertInviteEligibleForMode(invite, 'password', { passwordEnabled });
+    } catch {
+      throw new AuthError('KB_AUTH_INVALID_INVITE');
+    }
+  };
 
   const activate = async (input: ActivateInput): Promise<SessionResult> => {
     const precheck = await opts.invites.findByToken(input.activationToken);
     if (precheck.kind === 'not_found') {throw new AuthError('unknown_invite');}
     if (precheck.kind === 'invalid') {throw new AuthError('KB_AUTH_INVALID_INVITE');}
-    if (!isPasswordInviteAuthModeAllowed(precheck.invite.authMode)) {
-      throw new AuthError('KB_AUTH_INVALID_INVITE');
-    }
+    assertPasswordInviteEligible(precheck.invite, precheck.invite.tenantId);
 
     // Validate password policy BEFORE opening any transaction or consuming the invite
     // so weak passwords never burn a valid activation token.
@@ -390,8 +406,19 @@ export const createUserAuthService = (opts: UserAuthServiceOptions) => {
           if (tokenResult.kind === 'not_found') {throw new AuthError('unknown_invite');}
           if (tokenResult.kind === 'invalid') {throw new AuthError('KB_AUTH_INVALID_INVITE');}
           const invite = tokenResult.invite;
-          if (!isPasswordInviteAuthModeAllowed(invite.authMode)) {
-            throw new AuthError('KB_AUTH_INVALID_INVITE');
+          assertPasswordInviteEligible(invite, invite.tenantId);
+
+          if (opts.policyRevisions) {
+            const authRev = await opts.policyRevisions.getAuthoritativeRevision(
+              invite.tenantId,
+              tx,
+            );
+            if (authRev === null) {
+              throw new GatewayAuthError(
+                'KB_AUTH_CONFIG_SYNC_FAILED',
+                `Missing authoritative policy revision for tenant "${invite.tenantId}".`,
+              );
+            }
           }
 
           let normalizedOrgRoleIds: string[] = [];

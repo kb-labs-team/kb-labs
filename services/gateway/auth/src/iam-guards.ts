@@ -145,6 +145,14 @@ export interface AssertOwnerMutationOptions {
  * mutations or `authProvider` trust changes, or whenever `system:owner` permissions
  * are targeted for edit/removal.
  */
+export type OwnerProtectedReason =
+  | 'step_up_required'
+  | 'not_owner'
+  | 'immutable_role'
+  | 'self_lockout'
+  | 'cross_tenant'
+  | 'non_human';
+
 export async function assertOwnerMutationAllowed(
   callerPrincipal: AuthenticatedPrincipal,
   targetUser: Pick<User, 'userId' | 'tenantId' | 'isOwner'> | null | undefined,
@@ -164,7 +172,10 @@ export async function assertOwnerMutationAllowed(
   const actorId = extractCallerActorId(callerPrincipal);
   const actorType = extractCallerActorType(callerPrincipal);
 
-  const rejectOwnerProtected = async (reason: string): Promise<never> => {
+  const rejectOwnerProtected = async (
+    reasonCode: OwnerProtectedReason,
+    reason: string,
+  ): Promise<never> => {
     if (options.audit) {
       let actorLabel: string | undefined;
       let targetLabel: string | undefined = options.targetRoleId;
@@ -188,34 +199,34 @@ export async function assertOwnerMutationAllowed(
         ...(targetLabel !== undefined ? { targetLabel } : {}),
         outcome: 'conflict',
         code: 'KB_AUTH_OWNER_PROTECTED',
-        details: { operation, reason },
+        details: { operation, reason: reasonCode, detail: reason },
       });
     }
     throw new GatewayAuthError(
       'KB_AUTH_OWNER_PROTECTED',
       `Root Owner protection blocked operation "${operation}" (${reason}).`,
-      { details: { operation } },
+      { details: { operation, reason: reasonCode } },
     );
   };
 
   // `system:owner` role permissions are immutable for everyone, including Owner (`ADR-0063` §3.2).
   if (operation === 'edit-system-owner-role') {
-    return rejectOwnerProtected('system:owner role permissions are immutable');
+    return rejectOwnerProtected('immutable_role', 'system:owner role permissions are immutable');
   }
 
   if (callerPrincipal.kind === 'local') {
     if (!doesPrincipalSatisfyAssurance(callerPrincipal, 'owner-reauthenticated')) {
-      return rejectOwnerProtected('local principal lacks owner-reauthenticated assurance');
+      return rejectOwnerProtected('step_up_required', 'local principal lacks owner-reauthenticated assurance');
     }
     return;
   }
 
   if (callerPrincipal.kind !== 'human') {
-    return rejectOwnerProtected(`non-human principal "${callerPrincipal.kind}" cannot mutate Owner`);
+    return rejectOwnerProtected('non_human', `non-human principal "${callerPrincipal.kind}" cannot mutate Owner`);
   }
 
   if (callerPrincipal.tenantId !== tenantId) {
-    return rejectOwnerProtected('cross-tenant Owner mutation denied');
+    return rejectOwnerProtected('cross_tenant', 'cross-tenant Owner mutation denied');
   }
 
   let isLiveOwner = callerPrincipal.isOwner === true;
@@ -229,11 +240,11 @@ export async function assertOwnerMutationAllowed(
   }
 
   if (!isLiveOwner) {
-    return rejectOwnerProtected('caller is not the root Owner');
+    return rejectOwnerProtected('not_owner', 'caller is not the root Owner');
   }
 
   if (!doesPrincipalSatisfyAssurance(callerPrincipal, 'owner-reauthenticated')) {
-    return rejectOwnerProtected('caller lacks step-up owner-reauthenticated assurance');
+    return rejectOwnerProtected('step_up_required', 'caller lacks step-up owner-reauthenticated assurance');
   }
 
   // Single-Owner invariant: active Owner cannot disable/delete self or strip `system:owner`
@@ -245,6 +256,7 @@ export async function assertOwnerMutationAllowed(
     targetUser?.isOwner === true
   ) {
     await rejectOwnerProtected(
+      'self_lockout',
       'cannot disable, delete, or remove system:owner from the active root Owner without ownership transfer',
     );
   }

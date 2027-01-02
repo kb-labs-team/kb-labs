@@ -122,7 +122,7 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 ## 📊 Component Stats
 
 - **Total Components:** 64
-- **With Tests:** 35/64 (55%)
+- **With Tests:** 36/64 (56%)
 
 **By Category:**
 
@@ -247,7 +247,7 @@ Modal and overlay components
 |-----------|-------------|-------|
 | **UICommandPalette** | UICommandPalette | ✅ |
 | **UIConfirmModal** | Standardized confirmation dialog for destructive or irreversible actions. | ✅ |
-| **UIDrawer** | UIDrawer component - Side panel overlay | ❌ |
+| **UIDrawer** | UIDrawer component - Side panel overlay | ✅ |
 | **UIModal** | UIModal component - Modal dialog | ❌ |
 | **UIPopconfirm** | UIPopconfirm component - Confirmation popover | ❌ |
 | **UIPopover** | UIPopover component - Popover overlay | ❌ |

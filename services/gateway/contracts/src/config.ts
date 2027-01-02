@@ -198,6 +198,8 @@ export const AuthConfigSchema = z.object({
   trustedProxyCidrs: z.array(z.string().min(1)).optional(),
   /** External identity account provisioning policy (`invite-only` default vs `jit`, `S-399.4`). */
   provisioning: AuthProvisioningConfigSchema.optional(),
+  /** Allowlisted env-var prefixes for UI-configured provider `clientSecretEnv` (`S-506.4`). */
+  allowedSecretEnvPrefixes: z.array(z.string().min(1)).optional(),
   /** Supply-chain policy for external `IAuthAdapter` packages (`INV-15`, `S-398.10`). */
   adapterPackagePolicy: AuthAdapterPackagePolicySchema.optional(),
 });

@@ -76,6 +76,8 @@ export interface GatewayWsUserAuthDeps {
   authProviderInstances?: AuthProviderInstancesStore;
   trustedProxyCidrs?: readonly string[];
   provisioning?: AccountProvisioningConfig;
+  getProvisioning?: (tenantId?: string) => AccountProvisioningConfig;
+  ensureAuthConfigFresh?: (tenantId: string) => Promise<unknown>;
 }
 
 export interface GatewayWsOptions {
@@ -124,7 +126,8 @@ function parseCookieValue(cookieHeader: string | undefined, name: string): strin
 type WsAuthResult =
   | { kind: 'ok'; auth: AuthContext }
   | { kind: 'unauthorized' }
-  | { kind: 'forbidden' };
+  | { kind: 'forbidden' }
+  | { kind: 'service_unavailable' };
 
 async function authenticateWsUpgrade(
   req: IncomingMessage,
@@ -147,6 +150,17 @@ async function authenticateWsUpgrade(
   const bearer = extractBearerToken(req.headers.authorization) ?? (cookieToken ? undefined : queryToken);
   const userAuth = options?.userAuth;
   const hostHeader = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+
+  // Reconcile replica-fresh runtime auth config BEFORE the first provider registry read (`S-506.9`).
+  if (userAuth?.ensureAuthConfigFresh) {
+    const resolvedTenant = userAuth.tenantResolver.resolve(hostHeader);
+    const tenantId = resolvedTenant ?? userAuth.bootstrapTenantId ?? 'default';
+    try {
+      await userAuth.ensureAuthConfigFresh(tenantId);
+    } catch {
+      return { kind: 'service_unavailable' };
+    }
+  }
 
   const activeProviders = userAuth?.getProviders?.() ?? userAuth?.providers;
   const claimedProxyHeaders = activeProviders?.claimedIdentityHeaderNames() ?? [];
@@ -222,7 +236,7 @@ async function authenticateWsUpgrade(
                 headers: req.headers,
               },
               accountResolver: userAuth.accountResolver,
-              provisioning: userAuth.provisioning,
+              provisioning: userAuth.getProvisioning?.(tenantId) ?? userAuth.provisioning,
               ...(concurrentUserId !== undefined
                 ? { concurrentAuthenticatedUserId: concurrentUserId }
                 : {}),
@@ -264,6 +278,9 @@ async function authenticateWsUpgrade(
               };
             }
           } catch (err) {
+            if (err instanceof GatewayAuthError && err.code === 'KB_AUTH_CONFIG_SYNC_FAILED') {
+              return { kind: 'service_unavailable' };
+            }
             if (err instanceof GatewayAuthError && err.code === 'KB_AUTH_FORBIDDEN') {
               return { kind: 'forbidden' };
             }
@@ -572,6 +589,10 @@ export function attachGatewayWs(
             if (socket.destroyed) {
               return;
             }
+            if (result.kind === 'service_unavailable') {
+              socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+              return;
+            }
             if (result.kind === 'forbidden') {
               socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
               return;
@@ -589,7 +610,11 @@ export function attachGatewayWs(
               { rawPath },
             );
             if (!socket.destroyed) {
-              socket.end('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+              const status =
+                err instanceof GatewayAuthError && err.code === 'KB_AUTH_CONFIG_SYNC_FAILED'
+                  ? '503 Service Unavailable'
+                  : '500 Internal Server Error';
+              socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
             }
           });
         return;
@@ -657,6 +682,12 @@ export function attachGatewayWs(
             if (socket.destroyed) {
               return;
             }
+            if (result.kind === 'service_unavailable') {
+              socket.end(
+                'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+              );
+              return;
+            }
             if (result.kind === 'forbidden') {
               socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
               return;
@@ -676,8 +707,12 @@ export function attachGatewayWs(
               { pathname },
             );
             if (!socket.destroyed) {
+              const status =
+                err instanceof GatewayAuthError && err.code === 'KB_AUTH_CONFIG_SYNC_FAILED'
+                  ? '503 Service Unavailable'
+                  : '500 Internal Server Error';
               socket.end(
-                'HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+                `HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
               );
             }
           });
@@ -857,6 +892,12 @@ export function attachGatewayWs(
         if (socket.destroyed) {
           return;
         }
+        if (result.kind === 'service_unavailable') {
+          socket.end(
+            'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+          );
+          return;
+        }
         if (result.kind === 'forbidden') {
           socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
           return;
@@ -876,8 +917,12 @@ export function attachGatewayWs(
           { pathname },
         );
         if (!socket.destroyed) {
+          const status =
+            err instanceof GatewayAuthError && err.code === 'KB_AUTH_CONFIG_SYNC_FAILED'
+              ? '503 Service Unavailable'
+              : '500 Internal Server Error';
           socket.end(
-            'HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+            `HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
           );
         }
       });

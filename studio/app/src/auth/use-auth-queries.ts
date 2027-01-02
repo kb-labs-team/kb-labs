@@ -10,6 +10,12 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authClient } from './shared-client.js';
+import {
+  authAdminClient,
+  type AuthProvisioningSettings,
+  type CreateOidcProviderPayload,
+  type UpdateAuthProviderPayload,
+} from './auth-admin-client.js';
 
 export const authQueryKeys = {
   all: ['auth'] as const,
@@ -22,6 +28,10 @@ export const authQueryKeys = {
   roles: () => ['auth', 'roles'] as const,
   platformApps: () => ['auth', 'platform-apps'] as const,
   projectAccess: (projectId: string) => ['auth', 'project-access', projectId] as const,
+  authProviders: () => ['auth', 'admin-providers'] as const,
+  authProvisioning: () => ['auth', 'admin-provisioning'] as const,
+  idpMappings: () => ['auth', 'idp-mappings'] as const,
+  userIdentities: (userId: string) => ['auth', 'user-identities', userId] as const,
 };
 
 // ── Shared Envelope Helpers ──────────────────────────────────────────────────
@@ -232,6 +242,160 @@ export function useProjectAccessQuery<T extends { members?: unknown[] }>(
         await authClient.fetch<unknown>(`/v1/projects/${encodeURIComponent(projectId!)}/access`),
       ),
     staleTime: 10_000,
+  });
+}
+
+// ── Authentication Admin & Self-Service Identities (`S-506`) ────────────────
+
+export function useAdminAuthProvidersQuery(enabled = true) {
+  return useQuery({
+    queryKey: authQueryKeys.authProviders(),
+    enabled,
+    queryFn: () => authAdminClient.listProviders(),
+    staleTime: 10_000,
+  });
+}
+
+export function useCreateOidcProviderMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CreateOidcProviderPayload) => authAdminClient.createOidcProvider(payload),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: authQueryKeys.authProviders() }),
+        queryClient.invalidateQueries({ queryKey: authQueryKeys.authProvisioning() }),
+      ]);
+    },
+  });
+}
+
+export function useUpdateAuthProviderMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      providerId,
+      payload,
+    }: {
+      providerId: string;
+      payload: UpdateAuthProviderPayload;
+    }) => authAdminClient.updateProvider(providerId, payload),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: authQueryKeys.authProviders() }),
+        queryClient.invalidateQueries({ queryKey: authQueryKeys.authProvisioning() }),
+      ]);
+    },
+  });
+}
+
+export function useDeleteAuthProviderMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      providerId,
+      expectedRevision,
+    }: {
+      providerId: string;
+      expectedRevision: number;
+    }) => authAdminClient.deleteProvider(providerId, expectedRevision),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: authQueryKeys.authProviders() }),
+        queryClient.invalidateQueries({ queryKey: authQueryKeys.authProvisioning() }),
+        queryClient.invalidateQueries({ queryKey: authQueryKeys.idpMappings() }),
+      ]);
+    },
+  });
+}
+
+export function useAdminProvisioningQuery(enabled = true) {
+  return useQuery({
+    queryKey: authQueryKeys.authProvisioning(),
+    enabled,
+    queryFn: () => authAdminClient.getProvisioning(),
+    staleTime: 10_000,
+  });
+}
+
+export function useUpdateProvisioningMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: {
+      expectedRevision: number;
+      provisioning: AuthProvisioningSettings;
+      autoRedirectSso?: boolean;
+    }) => authAdminClient.updateProvisioning(payload),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: authQueryKeys.authProvisioning() }),
+        queryClient.invalidateQueries({ queryKey: authQueryKeys.authProviders() }),
+      ]);
+    },
+  });
+}
+
+export function useIdpMappingsQuery(enabled = true) {
+  return useQuery({
+    queryKey: authQueryKeys.idpMappings(),
+    enabled,
+    queryFn: () => authAdminClient.listIdpMappings(),
+    staleTime: 10_000,
+  });
+}
+
+export function useCreateIdpMappingMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: Parameters<typeof authAdminClient.createIdpMapping>[0]) =>
+      authAdminClient.createIdpMapping(payload),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: authQueryKeys.idpMappings() });
+    },
+  });
+}
+
+export function useUpdateIdpMappingMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      mappingId,
+      payload,
+    }: {
+      mappingId: string;
+      payload: Parameters<typeof authAdminClient.updateIdpMapping>[1];
+    }) => authAdminClient.updateIdpMapping(mappingId, payload),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: authQueryKeys.idpMappings() });
+    },
+  });
+}
+
+export function useDeleteIdpMappingMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (mappingId: string) => authAdminClient.deleteIdpMapping(mappingId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: authQueryKeys.idpMappings() });
+    },
+  });
+}
+
+export function useUserIdentitiesQuery(userId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: authQueryKeys.userIdentities(userId ?? ''),
+    enabled: Boolean(userId) && enabled,
+    queryFn: () => authAdminClient.listUserIdentities(userId!),
+    staleTime: 10_000,
+  });
+}
+
+export function useUnlinkUserIdentityMutation(userId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (identityId: string) => authAdminClient.unlinkUserIdentity(userId, identityId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: authQueryKeys.userIdentities(userId) });
+    },
   });
 }
 

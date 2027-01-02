@@ -1,7 +1,7 @@
 {
   "source": "core/platform/src/error-envelope/errors.catalog.json",
   "version": 1,
-  "totalCodes": 352,
+  "totalCodes": 358,
   "environmentVariables": [
     "KB_API_TOKEN",
     "KB_AUTH_NO_BROWSER",
@@ -117,6 +117,36 @@
           "hint": "Check the system time and time zone."
         },
         {
+          "code": "KB_AUTH_CONFIG_CONFLICT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "Authentication configuration changed concurrently.",
+          "hint": "Reload the latest authentication configuration and review your changes before saving again."
+        },
+        {
+          "code": "KB_AUTH_CONFIG_MANAGED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 409,
+          "message": "This authentication provider is managed declaratively by configuration.",
+          "hint": "Update it in kb.config.jsonc or manage a separate provider through Studio."
+        },
+        {
+          "code": "KB_AUTH_CONFIG_SYNC_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "Authentication configuration could not be synchronized safely.",
+          "hint": "Check persistent database availability and policy revision state, then retry."
+        },
+        {
           "code": "KB_AUTH_FORBIDDEN",
           "stage": "run",
           "severity": "error",
@@ -197,6 +227,16 @@
           "hint": "Add another active tenant administrator before changing this account."
         },
         {
+          "code": "KB_AUTH_LAST_METHOD_LOCKOUT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 409,
+          "message": "Cannot remove the last usable sign-in method for this account.",
+          "hint": "Link another active sign-in method before removing this identity."
+        },
+        {
           "code": "KB_AUTH_LOCKED_OUT",
           "stage": "run",
           "severity": "error",
@@ -225,6 +265,16 @@
           "httpStatus": 500,
           "message": "The client expects authentication mode {expected} but the host runs in {actual}.",
           "hint": "Align the client with the installed access mode."
+        },
+        {
+          "code": "KB_AUTH_OWNER_LOCKOUT_PREVENTED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 409,
+          "message": "This change would remove the last live sign-in method for the installation Owner.",
+          "hint": "Ensure another operational provider is linked to the Owner account before disabling or deleting this method."
         },
         {
           "code": "KB_AUTH_OWNER_PROTECTED",
@@ -315,6 +365,16 @@
           "httpStatus": 401,
           "message": "The user account for this Gateway session is inactive.",
           "hint": "Ask an administrator to reactivate the account, then run \"kb auth login --gateway-url {gatewayUrl} --email <email>\" and enter your password at the prompt, or provide it with --password-stdin."
+        },
+        {
+          "code": "KB_AUTH_VAULT_KEY_MISSING",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Authentication secret encryption key is not configured.",
+          "hint": "Set GATEWAY_AUTH_SECRET_KEY (or use an allowlisted env variable reference) before saving inline secrets."
         },
         {
           "code": "KB_BACKEND_NEEDS_LOGIN",

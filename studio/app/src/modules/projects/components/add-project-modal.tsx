@@ -1,7 +1,10 @@
 /** Project creation and connection dialog. Folder work is delegated to Host APIs. */
 
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
+import { AuthContext } from '@/auth/guards';
+import { getStudioAccess } from '@/auth/studio-access';
 import {
   UIAlert,
   UIAuthShell,
@@ -41,6 +44,11 @@ export interface AddProjectModalProps {
 
 export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal' }: AddProjectModalProps) {
   const { t } = useLocale();
+  const auth = React.useContext(AuthContext);
+  const access = auth ? getStudioAccess(auth) : null;
+  const canOpenAdminFromOnboarding = Boolean(
+    access && (access.canViewAdminSection || access.canViewAuthProviders || access.canManageUsers),
+  );
   const { projects: projectsSource } = useDataSources();
   const createProject = useCreateProject(projectsSource);
   const addProject = useAddProject(projectsSource);
@@ -295,6 +303,40 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
         maxWidth={540}
       >
         {formContent}
+        {canOpenAdminFromOnboarding && (
+          <div
+            style={{
+              marginTop: 18,
+              paddingTop: 14,
+              borderTop: '1px solid var(--border-primary)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+              flexWrap: 'wrap',
+              fontSize: 12.5,
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <span>
+              {t(
+                'admin.auth.onboardingAdminPrompt',
+                undefined,
+                'Need to configure SSO, users, or platform adapters first?',
+              )}
+            </span>
+            <Link
+              to="/admin/authentication"
+              style={{
+                color: 'var(--text-primary)',
+                fontWeight: 500,
+                textDecoration: 'none',
+              }}
+            >
+              {t('admin.auth.onboardingOpenAdmin', undefined, 'Open Administration →')}
+            </Link>
+          </div>
+        )}
       </UIAuthShell>
     );
   }

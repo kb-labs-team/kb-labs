@@ -1281,6 +1281,13 @@ async function main() {
         },
         providers: {
           'email-password': { type: 'email-password', enabled: true },
+          'corp-ldap': {
+            type: adaptersPkg.verifiedPkg,
+            mode: 'ldap',
+            id: 'corp-ldap',
+            label: 'Corporate LDAP',
+            issuer: 'ldaps://ldap.corp.test',
+          },
           'corp-sso': {
             type: adaptersPkg.verifiedPkg,
             mode: 'sso',

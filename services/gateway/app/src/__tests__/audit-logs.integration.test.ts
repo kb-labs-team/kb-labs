@@ -135,6 +135,8 @@ describe("Gateway unified actor-attributed logs and audit API (S-479)", () => {
     const authTransactions = new AuthTransactionStore(kv);
     const recoveryTokens = new RecoveryTokensStore(docs);
 
+    await policyRevisions.initializeForNewTenant(TENANT_A);
+    await policyRevisions.initializeForNewTenant(TENANT_B);
     await roles.ensureBuiltInRoles(TENANT_A);
     await roles.ensureBuiltInRoles(TENANT_B);
 
@@ -145,6 +147,8 @@ describe("Gateway unified actor-attributed logs and audit API (S-479)", () => {
       projectMemberships,
       policyRevisions,
       idpGroupMappings,
+      authProviderInstances,
+      userIdentities,
       automationGrants,
       pluginCatalog: rbacPluginCatalog,
       apiTokens,
