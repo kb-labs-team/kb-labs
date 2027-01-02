@@ -84,4 +84,49 @@ describe('Studio plugin WebSocket project scope', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('defers close() until onopen when disconnecting or unmounting a CONNECTING socket', async () => {
+    let instance: {
+      readyState: number;
+      close: ReturnType<typeof vi.fn>;
+      onopen: ((event: Event) => void) | null;
+      onmessage: unknown;
+      onclose: unknown;
+      onerror: unknown;
+    } | null = null;
+
+    class ConnectingWebSocket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      readyState = 0;
+      close = vi.fn();
+      onopen: ((event: Event) => void) | null = null;
+      onmessage: unknown = null;
+      onclose: unknown = null;
+      onerror: unknown = null;
+      constructor() {
+        instance = this;
+      }
+    }
+
+    vi.stubGlobal('WebSocket', ConnectingWebSocket);
+    try {
+      const { result, unmount } = renderHook(
+        () => useWebSocket('/api/v1/ws/plugins/agents/session/session-connecting'),
+        { wrapper: projectWrapper(null) },
+      );
+
+      await waitFor(() => expect(instance).not.toBeNull());
+      result.current.disconnect(1000, 'user-left');
+      expect(instance!.close).not.toHaveBeenCalled();
+
+      instance!.readyState = 1;
+      instance!.onopen?.(new Event('open'));
+      expect(instance!.close).toHaveBeenCalledWith(1000, 'user-left');
+
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

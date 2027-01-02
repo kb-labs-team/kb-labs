@@ -93,6 +93,20 @@ export class QueuedLLM implements ILLM {
     private realLLM: ILLM
   ) {}
 
+  get model(): string | undefined {
+    const inner = this.realLLM as { model?: unknown; getModel?: () => unknown };
+    if (typeof inner.model === 'string' && inner.model.trim()) {
+      return inner.model;
+    }
+    if (typeof inner.getModel === 'function') {
+      const m = inner.getModel();
+      if (typeof m === 'string' && m.trim()) {
+        return m;
+      }
+    }
+    return undefined;
+  }
+
   private resolveResource(options?: LLMOptions): string {
     // Use resource from metadata if provided (set by LLMRouter), fallback to 'llm'
     const routedResource = options?.metadata?.resource;

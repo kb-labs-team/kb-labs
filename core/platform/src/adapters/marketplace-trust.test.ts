@@ -432,4 +432,69 @@ describe('marketplace-trust', () => {
       rmSync(platformRoot, { recursive: true, force: true });
     }
   });
+
+  // case: S-350.4
+  it('approves adapter matched by entry.package when trust grant is stored under canonical lockKey', () => {
+    const platformRoot = makeTempRoot();
+    const digest = 'c'.repeat(64);
+    mkdirSync(path.join(platformRoot, '.kb'), { recursive: true });
+    writeFileSync(
+      path.join(platformRoot, '.kb', 'marketplace.lock'),
+      JSON.stringify({
+        adapters: {
+          'custom-vendor-id': {
+            package: '@vendor/trusted-by-pkg',
+            version: '1.2.3',
+            artifactSha256: digest,
+            source: 'marketplace',
+            signatureStatus: 'unsigned',
+            enabled: true,
+          },
+        },
+      }),
+    );
+
+    upsertMarketplaceTrustGrant(platformRoot, {
+      id: 'custom-vendor-id',
+      kind: 'adapter',
+      scope: 'platform',
+      mode: 'pinned',
+      version: '1.2.3',
+      artifactSha256: digest,
+      source: 'marketplace',
+      permissionsFingerprint: computePermissionsFingerprint(undefined),
+      grantedAt: '2026-12-30T00:00:00.000Z',
+      grantedBy: 'admin@example.com',
+    });
+
+    expect(getInstalledAdapterTrustBlockReason('@vendor/trusted-by-pkg', platformRoot)).toBeUndefined();
+
+    // Drift on the lockKey grant must stay blocked rather than falling back to entry.package.
+    upsertMarketplaceTrustGrant(platformRoot, {
+      id: 'custom-vendor-id',
+      kind: 'adapter',
+      scope: 'platform',
+      mode: 'pinned',
+      version: '1.2.3',
+      artifactSha256: 'd'.repeat(64),
+      source: 'marketplace',
+      permissionsFingerprint: computePermissionsFingerprint(undefined),
+      grantedAt: '2026-12-30T00:00:00.000Z',
+      grantedBy: 'admin@example.com',
+    });
+    upsertMarketplaceTrustGrant(platformRoot, {
+      id: '@vendor/trusted-by-pkg',
+      kind: 'adapter',
+      scope: 'platform',
+      mode: 'pinned',
+      version: '1.2.3',
+      artifactSha256: digest,
+      source: 'marketplace',
+      permissionsFingerprint: computePermissionsFingerprint(undefined),
+      grantedAt: '2026-12-30T00:00:00.000Z',
+      grantedBy: 'admin@example.com',
+    });
+
+    expect(getInstalledAdapterTrustBlockReason('@vendor/trusted-by-pkg', platformRoot)).toContain('digest drift');
+  });
 });

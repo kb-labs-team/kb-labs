@@ -11,6 +11,7 @@ import {
 } from '../unread-count-cache.js';
 import { describeSession } from '../session-organization.js';
 import type { AgentSessionInfo } from '../../contracts/index.js';
+import { agentSessionNotFound } from './session-errors.js';
 
 export function validSessionId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(value)) { throw new Error('Invalid session ID'); }
@@ -19,7 +20,7 @@ export function validSessionId(value: unknown): string {
 async function requireSession(ctx: PluginContextV3, input: RestInput): Promise<AgentSessionInfo> {
   const id = validSessionId((input.params as Record<string, unknown> | undefined)?.sessionId);
   const session = await createProjectSessionManager(ctx).getSessionInfo(id);
-  if (!session) { throw new Error('Session not found'); }
+  if (!session) { throw agentSessionNotFound(id); }
   return session;
 }
 export const organizeHandler = defineHandler({

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { DataSourcesContext } from '@/providers/data-sources-provider';
 import { ProjectContextProvider } from '@/providers/project-context-provider';
 import { ProjectContextSelector } from '../project-context-selector';
@@ -44,5 +45,42 @@ describe('ProjectContextSelector collapsed dropdown', () => {
     await user.click(await screen.findByRole('button', { name: /Active project/ }));
     await user.click(await screen.findByRole('menuitem', { name: 'another-project-with-a-long-name' }));
     expect(await screen.findByRole('button', { name: /Active project: another-project-with-a-long-name/ })).toBeTruthy();
+  });
+
+  it('strips session search param when switching to a different project', async () => {
+    window.localStorage.setItem('kb-studio-active-project', 'project-a');
+    let latestSearch = '';
+    function LocationProbe() {
+      const loc = useLocation();
+      latestSearch = loc.search;
+      return null;
+    }
+    const sources = {
+      projects: {
+        listProjects: vi.fn().mockResolvedValue([
+          { id: 'project-a', name: 'Alpha' },
+          { id: 'project-b', name: 'Beta' },
+        ]),
+      },
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter initialEntries={['/p/agents?session=sess-123&tab=chat']}>
+        <QueryClientProvider client={client}>
+          <DataSourcesContext.Provider value={sources as never}>
+            <ProjectContextProvider>
+              <ProjectContextSelector />
+              <LocationProbe />
+            </ProjectContextProvider>
+          </DataSourcesContext.Provider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Active project: Alpha/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Beta' }));
+    expect(await screen.findByRole('button', { name: /Active project: Beta/ })).toBeTruthy();
+    expect(latestSearch).toBe('?tab=chat');
   });
 });

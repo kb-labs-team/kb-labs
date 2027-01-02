@@ -51,6 +51,20 @@ export class DefaultExecutionPolicyLLM implements ILLM {
     return (this.realLLM as { hasQueuedBroker?: boolean }).hasQueuedBroker === true;
   }
 
+  get model(): string | undefined {
+    const inner = this.realLLM as { model?: unknown; getModel?: () => unknown };
+    if (typeof inner.model === 'string' && inner.model.trim()) {
+      return inner.model;
+    }
+    if (typeof inner.getModel === 'function') {
+      const m = inner.getModel();
+      if (typeof m === 'string' && m.trim()) {
+        return m;
+      }
+    }
+    return undefined;
+  }
+
   async complete(prompt: string, options?: LLMOptions): Promise<LLMResponse> {
     return this.realLLM.complete(prompt, withExecutionDefaults(options, this.defaults));
   }

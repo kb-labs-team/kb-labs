@@ -1412,4 +1412,67 @@ describe('Quota governance HTTP routes (ADR-0076 Rev 10)', () => {
       await app.close();
     }
   });
+
+  it('returns policyId, resetGeneration, and balance from admin and project reset-window routes', async () => {
+    const fixedNow = Date.UTC(2027, 0, 15, 12, 0, 0);
+    const { app } = await createQuotaTestApp({
+      grants: {
+        usr_owner: { org: [WILDCARD_PERMISSION] },
+      },
+      now: () => fixedNow,
+    });
+
+    try {
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/quotas',
+        headers: authHeader(TENANT_OWNER),
+        payload: {
+          scopeType: 'user',
+          scopeId: 'usr_dev',
+          projectId: 'prj_a',
+          resource: 'llm',
+          metric: 'ai.cost_nano_usd',
+          window: 'day',
+          mode: 'hard',
+          limitUsd: '10',
+        },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const { policy } = createRes.json<{ data: { policy: QuotaPolicyRecord } }>().data;
+
+      const adminReset = await app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/quotas/${policy.policyId}/reset-window`,
+        headers: authHeader(TENANT_OWNER),
+        payload: { reason: 'unit_test_admin_reset' },
+      });
+      expect(adminReset.statusCode).toBe(200);
+      const adminBody = adminReset.json<{
+        ok: boolean;
+        data: { policyId: string; resetGeneration: number; balance: { resetGeneration: number } };
+      }>();
+      expect(adminBody.ok).toBe(true);
+      expect(adminBody.data.policyId).toBe(policy.policyId);
+      expect(adminBody.data.resetGeneration).toBe(adminBody.data.balance.resetGeneration);
+
+      const projectReset = await app.inject({
+        method: 'POST',
+        url: `/api/v1/projects/prj_a/quotas/${policy.policyId}/reset-window`,
+        headers: authHeader(TENANT_OWNER),
+        payload: { reason: 'unit_test_project_reset' },
+      });
+      expect(projectReset.statusCode).toBe(200);
+      const projectBody = projectReset.json<{
+        ok: boolean;
+        data: { policyId: string; resetGeneration: number; balance: { resetGeneration: number } };
+      }>();
+      expect(projectBody.ok).toBe(true);
+      expect(projectBody.data.policyId).toBe(policy.policyId);
+      expect(projectBody.data.resetGeneration).toBe(projectBody.data.balance.resetGeneration);
+      expect(projectBody.data.resetGeneration).toBeGreaterThan(adminBody.data.resetGeneration);
+    } finally {
+      await app.close();
+    }
+  });
 });

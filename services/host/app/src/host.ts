@@ -1300,6 +1300,7 @@ export async function createHostConfig(
               userAuth.projectMemberships &&
               "enumerateScopedPermissions" in userAuth.pdp
             ) {
+              const effectiveTenantId = authEnabled ? userAuth.bootstrapTenantId : "local";
               hostRbacDeps = {
                 pdp: userAuth.pdp as UnifiedPolicyDecisionPoint,
                 docs: userAuth.docs,
@@ -1312,10 +1313,10 @@ export async function createHostConfig(
                 rbacPluginCatalog: userAuth.rbacPluginCatalog,
                 policyRevisions: userAuth.policyRevisions,
                 securityAudit: userAuth.securityAudit,
-                bootstrapTenantId: userAuth.bootstrapTenantId,
+                bootstrapTenantId: effectiveTenantId,
               };
               if (authEnabled || components === undefined || components.length > 0) {
-                void syncHostPluginRbacCatalog(getPluginsRbac, userAuth.bootstrapTenantId);
+                void syncHostPluginRbacCatalog(getPluginsRbac, effectiveTenantId);
               }
             }
           },

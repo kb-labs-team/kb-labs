@@ -6,11 +6,12 @@ import { describeSession } from '../session-organization.js';
 import { validSessionId } from './session-organization-handler.js';
 import { effortsForTier, modelCapabilities, validateEffort } from '../model-capabilities.js';
 import { assertHumanOperator } from './operator-gate.js';
+import { agentSessionNotFound } from './session-errors.js';
 
 async function sessionFor(ctx: PluginContextV3, input: RestInput) {
   const id = validSessionId((input.params as Record<string, unknown> | undefined)?.sessionId);
   const session = await createProjectSessionManager(ctx).getSessionInfo(id);
-  if (!session) { throw new Error('Session not found'); }
+  if (!session) { throw agentSessionNotFound(id); }
   return session;
 }
 export const getSettingsHandler = defineHandler({

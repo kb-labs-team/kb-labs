@@ -942,7 +942,7 @@ export async function startGateway(
       ensureAuthConfigFresh: (tenantId: string) => runtimeAuthConfig.ensureFresh(tenantId),
       pdp,
       tenantResolver,
-      bootstrapTenantId,
+      bootstrapTenantId: access.authEnabled ? bootstrapTenantId : "local",
       cookieSecure,
       accessTtlSec,
       refreshTtlSec,

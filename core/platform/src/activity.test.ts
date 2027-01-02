@@ -371,3 +371,32 @@ it('validates ActivityInteraction.surface strictly before hashing and redacts it
   expect(acceptedRead.record).toMatchObject({ status: 'accepted' });
   expect(Object.hasOwn(acceptedRead.record, 'surface')).toBe(false);
 });
+
+it('acknowledges an interaction receipt by receipt.id as well as interactionId', async () => {
+  const service = new ActivityService(new InMemoryDocumentDatabase());
+  const root = await create(service, 'ack-root');
+
+  const firstReq = await service.execute(context, 'activity.interaction.open', {
+    activityId: root.id, kind: 'acknowledgement', prompt: 'Confirm by receipt id', inputSchema: { type: 'boolean' }, requestKey: 'ack-open-1',
+  });
+  const firstReceipt = await service.execute(context, 'activity.interaction.answer', {
+    id: firstReq.id, expectedVersion: 1, answer: true, requestKey: 'ack-ans-1',
+  });
+  const ackByReceiptId = await service.execute(context, 'activity.interaction.acknowledge', {
+    id: firstReceipt.id, outcome: 'acknowledged', requestKey: 'ack-by-rcpt',
+  });
+  expect(ackByReceiptId).toMatchObject({ id: firstReceipt.id, interactionId: firstReq.id, status: 'acknowledged' });
+
+  const secondReq = await create(service, 'ack-root-2').then((r) =>
+    service.execute(context, 'activity.interaction.open', {
+      activityId: r.id, kind: 'acknowledgement', prompt: 'Confirm by interaction id', inputSchema: { type: 'boolean' }, requestKey: 'ack-open-2',
+    }),
+  );
+  const secondReceipt = await service.execute(context, 'activity.interaction.answer', {
+    id: secondReq.id, expectedVersion: 1, answer: true, requestKey: 'ack-ans-2',
+  });
+  const ackByInteractionId = await service.execute(context, 'activity.interaction.acknowledge', {
+    id: secondReq.id, outcome: 'acknowledged', requestKey: 'ack-by-int',
+  });
+  expect(ackByInteractionId).toMatchObject({ id: secondReceipt.id, interactionId: secondReq.id, status: 'acknowledged' });
+});

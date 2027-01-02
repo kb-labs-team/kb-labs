@@ -1,10 +1,30 @@
 import * as React from 'react';
+import { useInRouterContext, useSearchParams } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { UIButton, UIDrawer, UIDropdown, UIIcon, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useProjects } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import styles from './ui/kb-sidebar.module.css';
+
+function RouterSessionParamCleaner({ clearRef }: { clearRef: React.MutableRefObject<(() => void) | null> }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const paramsRef = React.useRef(searchParams);
+  paramsRef.current = searchParams;
+  React.useEffect(() => {
+    clearRef.current = () => {
+      if (paramsRef.current.has('session')) {
+        const next = new URLSearchParams(paramsRef.current);
+        next.delete('session');
+        setSearchParams(next, { replace: true });
+      }
+    };
+    return () => {
+      clearRef.current = null;
+    };
+  }, [clearRef, setSearchParams]);
+  return null;
+}
 
 export function ProjectContextSelector({
   ariaLabel: ariaLabelProp,
@@ -31,7 +51,26 @@ export function ProjectContextSelector({
   const { projects } = useDataSources();
   const { data, isLoading } = useProjects(projects);
   const { projectId, setProjectId } = useProjectContext();
+  const inRouter = useInRouterContext();
+  const routerClearSessionRef = React.useRef<(() => void) | null>(null);
   const [dropdownOpen, setDropdownOpen] = React.useState(false);
+
+  const selectProject = React.useCallback((nextProjectId: string) => {
+    if (nextProjectId !== projectId) {
+      if (routerClearSessionRef.current) {
+        routerClearSessionRef.current();
+      } else if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has('session')) {
+          url.searchParams.delete('session');
+          window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+        }
+      }
+    }
+    setProjectId(nextProjectId);
+  }, [projectId, setProjectId]);
+
+  const sessionCleaner = inRouter ? <RouterSessionParamCleaner clearRef={routerClearSessionRef} /> : null;
 
   React.useEffect(() => {
     if (data?.length && (!projectId || !data.some((project) => project.id === projectId))) {
@@ -51,6 +90,7 @@ export function ProjectContextSelector({
     const initial = activeProject?.name?.trim().charAt(0).toUpperCase();
     return (
       <>
+        {sessionCleaner}
         <UIButton
           variant="text"
           htmlType="button"
@@ -87,7 +127,7 @@ export function ProjectContextSelector({
                   className={[styles.projectSheetItem, selected && styles.projectSheetItemActive].filter(Boolean).join(' ')}
                   disabled={isLoading}
                   onClick={() => {
-                    setProjectId(project.id);
+                    selectProject(project.id);
                     setDropdownOpen(false);
                   }}
                 >
@@ -122,23 +162,70 @@ export function ProjectContextSelector({
   if (variant === 'bar') {
     const initial = activeProject?.name?.trim().charAt(0).toUpperCase();
     return (
+      <>
+        {sessionCleaner}
+        <UIDropdown
+          trigger={['click']}
+          open={dropdownOpen}
+          onOpenChange={setDropdownOpen}
+          placement="bottomLeft"
+          destroyOnHidden
+          menu={{
+            selectedKeys: projectId ? [projectId] : [],
+            items: [
+              ...projectsList.map((project) => ({
+                key: project.id,
+                label: project.name,
+                disabled: isLoading,
+                onClick: () => {
+                  setDropdownOpen(false);
+                  selectProject(project.id);
+                },
+              })),
+              { type: 'divider' as const, key: 'manage-projects-divider' },
+              {
+                key: 'manage-projects',
+                label: manageProjectsLabel,
+                icon: <UIIcon name="folder-kanban" size="sm" />,
+                onClick: handleManageProjects,
+              },
+            ],
+          }}
+        >
+          <UIButton
+            variant="text"
+            htmlType="button"
+            className={styles.projectBar}
+            aria-label={`${ariaLabel}: ${label}`}
+            disabled={isLoading || projectsList.length === 0}
+          >
+            <span className={styles.projectBarMark} aria-hidden="true">
+              {initial || <UIIcon name="flask" size="xs" />}
+            </span>
+            <span className={styles.projectBarLabel}>{label}</span>
+            <UIIcon name="chevrons-up-down" size="xs" className={styles.projectSelectorChevron} />
+          </UIButton>
+        </UIDropdown>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {sessionCleaner}
       <UIDropdown
         trigger={['click']}
         open={dropdownOpen}
         onOpenChange={setDropdownOpen}
         placement="bottomLeft"
         destroyOnHidden
+        align={collapsed ? { offset: [80, -40] } : undefined}
         menu={{
           selectedKeys: projectId ? [projectId] : [],
           items: [
-            ...projectsList.map((project) => ({
-              key: project.id,
-              label: project.name,
-              disabled: isLoading,
-              onClick: () => {
-                setDropdownOpen(false);
-                setProjectId(project.id);
-              },
+            ...projectsList.map(project => ({
+              key: project.id, label: project.name, disabled: isLoading,
+              onClick: () => { setDropdownOpen(false); selectProject(project.id); },
             })),
             { type: 'divider' as const, key: 'manage-projects-divider' },
             {
@@ -150,55 +237,14 @@ export function ProjectContextSelector({
           ],
         }}
       >
-        <UIButton
-          variant="text"
-          htmlType="button"
-          className={styles.projectBar}
-          aria-label={`${ariaLabel}: ${label}`}
-          disabled={isLoading || projectsList.length === 0}
-        >
-          <span className={styles.projectBarMark} aria-hidden="true">
-            {initial || <UIIcon name="flask" size="xs" />}
-          </span>
-          <span className={styles.projectBarLabel}>{label}</span>
-          <UIIcon name="chevrons-up-down" size="xs" className={styles.projectSelectorChevron} />
-        </UIButton>
+        <UITooltip title={label} placement="right" trigger={['hover', 'focus']} open={dropdownOpen ? false : undefined}>
+          <UIButton variant="text" htmlType="button" className={`${styles.projectSelector} ${collapsed ? styles.projectSelectorCollapsed : ''}`} aria-label={`${ariaLabel}: ${label}`} disabled={isLoading || projectsList.length === 0}>
+            <span className={styles.projectMark}><UIIcon name="flask" size="sm" /></span>
+            {!collapsed && <span className={styles.projectSelectorLabel}>{label}</span>}
+            {!collapsed && <UIIcon name="chevrons-up-down" size="sm" className={styles.projectSelectorChevron} />}
+          </UIButton>
+        </UITooltip>
       </UIDropdown>
-    );
-  }
-
-  return (
-    <UIDropdown
-      trigger={['click']}
-      open={dropdownOpen}
-      onOpenChange={setDropdownOpen}
-      placement="bottomLeft"
-      destroyOnHidden
-      align={collapsed ? { offset: [80, -40] } : undefined}
-      menu={{
-        selectedKeys: projectId ? [projectId] : [],
-        items: [
-          ...projectsList.map(project => ({
-            key: project.id, label: project.name, disabled: isLoading,
-            onClick: () => { setDropdownOpen(false); setProjectId(project.id); },
-          })),
-          { type: 'divider' as const, key: 'manage-projects-divider' },
-          {
-            key: 'manage-projects',
-            label: manageProjectsLabel,
-            icon: <UIIcon name="folder-kanban" size="sm" />,
-            onClick: handleManageProjects,
-          },
-        ],
-      }}
-    >
-      <UITooltip title={label} placement="right" trigger={['hover', 'focus']} open={dropdownOpen ? false : undefined}>
-        <UIButton variant="text" htmlType="button" className={`${styles.projectSelector} ${collapsed ? styles.projectSelectorCollapsed : ''}`} aria-label={`${ariaLabel}: ${label}`} disabled={isLoading || projectsList.length === 0}>
-          <span className={styles.projectMark}><UIIcon name="flask" size="sm" /></span>
-          {!collapsed && <span className={styles.projectSelectorLabel}>{label}</span>}
-          {!collapsed && <UIIcon name="chevrons-up-down" size="sm" className={styles.projectSelectorChevron} />}
-        </UIButton>
-      </UITooltip>
-    </UIDropdown>
+    </>
   );
 }
