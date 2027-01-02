@@ -129,7 +129,7 @@ describe('S-381.9 — route-mounter error stack hygiene', () => {
   });
 
   async function invokeFailingRoute(
-    envOverrides: Record<string, string>,
+    envOverrides: Record<string, string | undefined>,
     opts: { identitySecuredMode?: boolean; throwInExecute?: boolean } = {},
   ) {
     vi.stubEnv('KB_SECURED_MODE', '');
@@ -138,7 +138,9 @@ describe('S-381.9 — route-mounter error stack hygiene', () => {
     vi.stubEnv('GATEWAY_INTERNAL_SECRET', '');
     vi.stubEnv('NODE_ENV', 'test');
     for (const [k, v] of Object.entries(envOverrides)) {
-      vi.stubEnv(k, v);
+      if (v !== undefined) {
+        vi.stubEnv(k, v);
+      }
     }
     const server = Fastify();
     const producerErr = new Error('internal boom detail');
