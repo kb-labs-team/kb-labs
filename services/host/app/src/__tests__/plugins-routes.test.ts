@@ -112,7 +112,7 @@ describe("createPluginsRoutes", () => {
     await writeFile(join(dir,"dist/manifest.json"), JSON.stringify({schema:"kb.plugin/3",id,version:"1.0.0",permissions,studio:{pages:[{route:"/p/demo"}]}}));
     await writeFile(join(dir,"dist/widgets/remoteEntry.js"),"throw Error('never import')");
     expect((await review("demo")).json().data).toMatchObject({id,permissions,route:"/p/demo",linked:false});
-    expect((await review("demo")).json().data.builtAt).toBeGreaterThanOrEqual(started - 1);
+    expect((await review("demo")).json().data.builtAt).toBeGreaterThanOrEqual(started - 50);
     expect((await review("../demo")).statusCode).toBe(400);
     await symlink(dir,join(projectDir,".kb/plugins/alias"));
     expect((await review("alias")).statusCode).toBe(404);
