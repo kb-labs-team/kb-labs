@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PluginError, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
-import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { mockLogger } from '@kb-labs/sdk/testing';
 import { getSettingsHandler } from '../model-settings-handler.js';
 import { contextHandler } from '../session-context-handler.js';
 import declineSessionPlanHandler from '../decline-session-plan-handler.js';
@@ -16,7 +16,7 @@ function makeContext(cwd: string): PluginContextV3 {
     host: 'rest',
     actor: { kind: 'local', id: 'local-admin' },
     platform: {
-      logger: new NoOpLogger(),
+      logger: mockLogger(),
     },
   } as unknown as PluginContextV3;
 }
