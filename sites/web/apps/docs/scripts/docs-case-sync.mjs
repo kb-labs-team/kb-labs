@@ -21,7 +21,6 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import matter from 'gray-matter';
 import { writeCheckResult } from '../../../../../scripts/checks/lib/check-result.mjs';
 import { computeSourceHash } from '../lib/expand-doc-sources.mjs';
 
@@ -61,6 +60,73 @@ function parseScalar(raw) {
     return trimmed.slice(1, -1);
   }
   return trimmed;
+}
+
+function parseYamlStringScalar(raw) {
+  const trimmed = stripUnquotedYamlComment(String(raw ?? '')).trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    }
+  }
+  if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).replace(/''/g, "'");
+  }
+  return trimmed;
+}
+
+function parseMdxFrontmatter(raw) {
+  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!match) return { data: {}, content: raw };
+  const fm = match[1] ?? '';
+  const content = raw.slice(match[0].length);
+  const lines = fm.split(/\r?\n/);
+  const data = {};
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    const keyMatch = line.match(/^(title|description|caseRefs):\s*(.*)$/);
+    if (!keyMatch) continue;
+    const key = keyMatch[1];
+    const rest = keyMatch[2] ?? '';
+
+    if (key === 'caseRefs') {
+      data.caseRefs = parseList(rest, lines, i + 1);
+      continue;
+    }
+
+    const trimmedRest = stripUnquotedYamlComment(rest).trim();
+    if (/^[>|][-+]?$/.test(trimmedRest)) {
+      const folded = trimmedRest.startsWith('>');
+      const blockLines = [];
+      let baseIndent = null;
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const nextLine = lines[j] ?? '';
+        if (nextLine.trim() === '') {
+          blockLines.push('');
+          continue;
+        }
+        const indentMatch = nextLine.match(/^(\s+)/);
+        if (!indentMatch) break;
+        const indent = indentMatch[1].length;
+        if (baseIndent === null) baseIndent = indent;
+        if (indent < baseIndent) break;
+        blockLines.push(nextLine.slice(baseIndent));
+        i = j;
+      }
+      const joined = folded
+        ? blockLines.map((l) => l.trim()).join(' ').replace(/\s+/g, ' ').trim()
+        : blockLines.join('\n').trimEnd();
+      data[key] = joined;
+      continue;
+    }
+
+    data[key] = parseYamlStringScalar(rest);
+  }
+
+  return { data, content };
 }
 
 function parseList(rawValue, lines, startLine, onInvalidScalar) {
@@ -546,7 +612,7 @@ export function runDocsCaseSync({
     const enFile = resolveMdxFile(docsDir, 'en', slug);
     let enRefs = [];
     if (enFile) {
-      const parsedEn = matter(readFileSync(enFile, 'utf8'));
+      const parsedEn = parseMdxFrontmatter(readFileSync(enFile, 'utf8'));
       const rawEnRefs = (parsedEn.data.caseRefs ?? []).map((r) => String(r ?? '').trim()).filter(Boolean);
       for (const ref of rawEnRefs) {
         const resolvedId = bind(slug, ref, path.relative(repoRoot, enFile).split(path.sep).join('/'));
@@ -567,7 +633,7 @@ export function runDocsCaseSync({
         const mdxFile = resolveMdxFile(docsDir, locale, slug);
         if (!mdxFile) continue;
         const rawMdx = readFileSync(mdxFile, 'utf8');
-        const parsedMdx = matter(rawMdx);
+        const parsedMdx = parseMdxFrontmatter(rawMdx);
         if (parsedMdx.data.caseRefs !== undefined || ordered.length > 0) {
           const updated = replaceFrontmatterCaseRefs(rawMdx, ordered);
           if (updated !== rawMdx) writeFileSync(mdxFile, updated);
@@ -593,7 +659,7 @@ export function runDocsCaseSync({
       }
       const ruFile = resolveMdxFile(docsDir, 'ru', slug);
       if (ruFile && page.translation !== 'shared') {
-        const parsedRu = matter(readFileSync(ruFile, 'utf8'));
+        const parsedRu = parseMdxFrontmatter(readFileSync(ruFile, 'utf8'));
         const rawRuRefs = (parsedRu.data.caseRefs ?? []).map((r) => String(r ?? '').trim()).filter(Boolean);
         for (const ref of rawRuRefs) {
           bind(slug, ref, path.relative(repoRoot, ruFile).split(path.sep).join('/'));
@@ -673,7 +739,7 @@ export function ackRuSourceHash({ docsDir = defaultDocsDir, slug } = {}) {
   if (!enFile) throw new Error(`EN page not found for slug "${normalized}"`);
   if (!ruFile) throw new Error(`RU page not found for slug "${normalized}"`);
 
-  const enParsed = matter(readFileSync(enFile, 'utf8'));
+  const enParsed = parseMdxFrontmatter(readFileSync(enFile, 'utf8'));
   const hash = computeSourceHash(enParsed.data, enParsed.content);
   const rawRu = readFileSync(ruFile, 'utf8');
   const match = rawRu.match(/^---\r?\n([\s\S]*?)\r?\n---/);
