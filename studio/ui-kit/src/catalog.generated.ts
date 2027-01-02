@@ -750,6 +750,22 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       },
       {
+        "name": "filePath",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Optional file path for toolbar display and language auto-detection",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "language",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Explicit syntax language override",
+        "kind": "string",
+        "options": []
+      },
+      {
         "name": "showLineNumbers",
         "type": "boolean | undefined",
         "required": false,
@@ -759,10 +775,80 @@ export const uiKitCatalog: UIComponentManifest[] = [
       },
       {
         "name": "maxHeight",
-        "type": "number | undefined",
+        "type": "string | number | undefined",
         "required": false,
-        "description": "Max height in pixels (default: 500)",
+        "description": "Max height in pixels or CSS length (default: 500)",
         "kind": "number",
+        "options": []
+      },
+      {
+        "name": "viewMode",
+        "type": "DiffViewMode | undefined",
+        "required": false,
+        "description": "Controlled view mode",
+        "kind": "enum",
+        "options": [
+          "unified",
+          "split"
+        ]
+      },
+      {
+        "name": "defaultViewMode",
+        "type": "DiffViewMode | undefined",
+        "required": false,
+        "description": "Initial view mode when uncontrolled (default: 'unified')",
+        "kind": "enum",
+        "options": [
+          "unified",
+          "split"
+        ]
+      },
+      {
+        "name": "onViewModeChange",
+        "type": "((mode: DiffViewMode) => void) | undefined",
+        "required": false,
+        "description": "View mode change callback",
+        "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "searchable",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Enable scoped Mod+F in-viewer search (default: true)",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "showToolbar",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Show compact toolbar with stats, Unified/Split toggle, and search button (default: true)",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "onLineAction",
+        "type": "((target: DiffLineTarget) => void) | undefined",
+        "required": false,
+        "description": "Callback invoked when clicking the subtle `+` line action button",
+        "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "renderInlineSlot",
+        "type": "((target: DiffLineTarget) => ReactNode) | undefined",
+        "required": false,
+        "description": "Render an inline slot directly underneath a diff line",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "tokenizeLines",
+        "type": "CodeLineTokenizer | undefined",
+        "required": false,
+        "description": "Optional line tokenizer injected by `@kb-labs/studio-ui-kit/code`",
+        "kind": "json",
         "options": []
       },
       {
@@ -784,7 +870,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
     ],
     "examples": [],
     "args": {
-      "diff": "- const enabled = false;\n+ const enabled = true;",
+      "diff": "@@ -1,3 +1,3 @@\n export function greet() {\n-  return 'old';\n+  return 'new';\n }",
       "showLineNumbers": true,
       "maxHeight": 320
     }

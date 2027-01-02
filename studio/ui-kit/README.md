@@ -122,7 +122,7 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 ## 📊 Component Stats
 
 - **Total Components:** 64
-- **With Tests:** 35/64 (55%)
+- **With Tests:** 37/64 (58%)
 
 **By Category:**
 
@@ -247,7 +247,7 @@ Modal and overlay components
 |-----------|-------------|-------|
 | **UICommandPalette** | UICommandPalette | ✅ |
 | **UIConfirmModal** | Standardized confirmation dialog for destructive or irreversible actions. | ✅ |
-| **UIDrawer** | UIDrawer component - Side panel overlay | ❌ |
+| **UIDrawer** | UIDrawer component - Side panel overlay | ✅ |
 | **UIModal** | UIModal component - Modal dialog | ❌ |
 | **UIPopconfirm** | UIPopconfirm component - Confirmation popover | ❌ |
 | **UIPopover** | UIPopover component - Popover overlay | ❌ |
@@ -260,7 +260,7 @@ Content display components
 | Component | Description | Tests |
 |-----------|-------------|-------|
 | **UICodeBlock** | UICodeBlock | ✅ |
-| **UIDiffViewer** | UIDiffViewer | ❌ |
+| **UIDiffViewer** | UIDiffViewer | ✅ |
 | **UIJsonViewer** | UIJsonViewer component - JSON content viewer | ✅ |
 | **UIMarkdownEditor** | UIMarkdownEditor | ✅ |
 | **UIMarkdownViewer** | @demoArgs {"content":"# Architecture note\n\nThe **gateway** validates access tokens before routing requests.\n\n- REST API\n- MCP API"} | ✅ |
