@@ -6,7 +6,7 @@ import type { StateBroker, BrokerStats, HealthStatus } from '../index';
 
 interface CacheEntry {
   value: unknown;
-  expiresAt: number;
+  expiresAt: number | null;
   size: number; // estimated size in bytes
   namespace: string;
 }
@@ -24,6 +24,7 @@ export class InMemoryStateBroker implements StateBroker {
   ) {
     this.startTime = Date.now();
     this.cleanupInterval = setInterval(() => this.cleanup(), cleanupIntervalMs);
+    this.cleanupInterval.unref?.();
   }
 
   async get<T>(key: string): Promise<T | null> {
@@ -39,7 +40,7 @@ export class InMemoryStateBroker implements StateBroker {
     }
 
     // Check expiration
-    if (Date.now() > entry.expiresAt) {
+    if (entry.expiresAt !== null && Date.now() > entry.expiresAt) {
       this.store.delete(key);
       this.misses++;
       return null;
@@ -49,17 +50,17 @@ export class InMemoryStateBroker implements StateBroker {
     return entry.value as T;
   }
 
-  async set<T>(key: string, value: T, ttl = 300_000): Promise<void> {
+  async set<T>(key: string, value: T, ttl: number | null = 300_000): Promise<void> {
     this.write(key, value, ttl);
   }
 
-  private write<T>(key: string, value: T, ttl = 300_000): void {
+  private write<T>(key: string, value: T, ttl: number | null = 300_000): void {
     const namespace = this.extractNamespace(key);
     const size = this.estimateSize(value);
 
     this.store.set(key, {
       value,
-      expiresAt: Date.now() + ttl,
+      expiresAt: ttl === null ? null : Date.now() + ttl,
       size,
       namespace,
     });
@@ -84,12 +85,12 @@ export class InMemoryStateBroker implements StateBroker {
     }
   }
 
-  async setIfNotExists<T>(key: string, value: T, ttl = 300_000): Promise<boolean> {
+  async setIfNotExists<T>(key: string, value: T, ttl: number | null = 300_000): Promise<boolean> {
     const existing = this.store.get(key);
-    if (existing && Date.now() <= existing.expiresAt) {
+    if (existing && (existing.expiresAt === null || Date.now() <= existing.expiresAt)) {
       return false;
     }
-    await this.set(key, value, ttl);
+    this.write(key, value, ttl);
     return true;
   }
 
@@ -141,9 +142,11 @@ export class InMemoryStateBroker implements StateBroker {
       ns.size += entry.size;
       totalSize += entry.size;
 
-      const entryAge = entry.expiresAt - now;
-      if (entryAge < ns.oldestEntry) {
-        ns.oldestEntry = entryAge;
+      if (entry.expiresAt !== null) {
+        const entryAge = entry.expiresAt - now;
+        if (entryAge < ns.oldestEntry) {
+          ns.oldestEntry = entryAge;
+        }
       }
 
       // Tenant stats (new - multi-tenancy support)
@@ -153,7 +156,7 @@ export class InMemoryStateBroker implements StateBroker {
       }
       byTenant[tenant].entries++;
       byTenant[tenant].size += entry.size;
-      if (entry.expiresAt > byTenant[tenant].lastAccess) {
+      if (entry.expiresAt !== null && entry.expiresAt > byTenant[tenant].lastAccess) {
         byTenant[tenant].lastAccess = entry.expiresAt;
       }
     }
@@ -191,16 +194,16 @@ export class InMemoryStateBroker implements StateBroker {
   protected hasLiveEntry(key: string): boolean {
     const entry = this.store.get(key);
     if (!entry) {return false;}
-    if (Date.now() > entry.expiresAt) {
+    if (entry.expiresAt !== null && Date.now() > entry.expiresAt) {
       this.store.delete(key);
       return false;
     }
     return true;
   }
 
-  protected snapshotEntries(): Array<{ key: string; value: unknown; expiresAt: number }> {
+  protected snapshotEntries(): Array<{ key: string; value: unknown; expiresAt: number | null }> {
     const now = Date.now();
-    return [...this.store].flatMap(([key, entry]) => entry.expiresAt < now
+    return [...this.store].flatMap(([key, entry]) => entry.expiresAt !== null && entry.expiresAt < now
       ? []
       : [{ key, value: entry.value, expiresAt: entry.expiresAt }]);
   }
@@ -211,7 +214,7 @@ export class InMemoryStateBroker implements StateBroker {
   private cleanup() {
     const now = Date.now();
     for (const [key, entry] of this.store.entries()) {
-      if (now > entry.expiresAt) {
+      if (entry.expiresAt !== null && now > entry.expiresAt) {
         this.store.delete(key);
         this.evictions++;
       }

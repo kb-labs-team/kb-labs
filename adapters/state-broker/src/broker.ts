@@ -51,7 +51,10 @@ class MemoryBroker implements Broker {
   }
 
   async set<T>(key: string, value: T, ttl?: number): Promise<void> {
-    const now = Date.now();
+    this.writeEntry(key, value, ttl, Date.now());
+  }
+
+  private writeEntry<T>(key: string, value: T, ttl: number | undefined, now: number): void {
     this.sweepExpired(now);
     const cloned = structuredClone(value);
     if (this.entries.has(key)) {
@@ -80,8 +83,10 @@ class MemoryBroker implements Broker {
   }
 
   async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
-    if ((await this.get(key)) !== null) {return false;}
-    await this.set(key, value, ttl);
+    const now = Date.now();
+    const existing = this.entries.get(key);
+    if (existing && !this.expired(key, existing, now)) {return false;}
+    this.writeEntry(key, value, ttl, now);
     return true;
   }
 
@@ -157,11 +162,12 @@ class HttpBroker implements Broker {
   }
 
   async set<T>(key: string, value: T, ttl?: number): Promise<void> {
+    const wireTtl = ttl === undefined ? null : ttl;
     if (isLegacyShareTokenCacheKey(key)) {
-      await this.read(await this.postByKey("store", { key, value, ttl }));
+      await this.read(await this.postByKey("store", { key, value, ttl: wireTtl }));
       return;
     }
-    await this.read(await this.fetchWithTimeout(this.path(key), { method: "PUT", headers: this.headers({ "content-type": "application/json" }), body: JSON.stringify({ value, ttl }) }));
+    await this.read(await this.fetchWithTimeout(this.path(key), { method: "PUT", headers: this.headers({ "content-type": "application/json" }), body: JSON.stringify({ value, ttl: wireTtl }) }));
   }
 
   async delete(key: string): Promise<void> {
@@ -177,13 +183,14 @@ class HttpBroker implements Broker {
   }
 
   async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
+    const wireTtl = ttl === undefined ? null : ttl;
     if (isLegacyShareTokenCacheKey(key)) {
-      const response = await this.postByKey("put-if-absent", { key, value, ttl });
+      const response = await this.postByKey("put-if-absent", { key, value, ttl: wireTtl });
       if (response.status === 409) {return false;}
       await this.read(response);
       return true;
     }
-    const response = await this.fetchWithTimeout(`${this.path(key)}/if-absent`, { method: "PUT", headers: this.headers({ "content-type": "application/json" }), body: JSON.stringify({ value, ttl }) });
+    const response = await this.fetchWithTimeout(`${this.path(key)}/if-absent`, { method: "PUT", headers: this.headers({ "content-type": "application/json" }), body: JSON.stringify({ value, ttl: wireTtl }) });
     if (response.status === 409) {return false;}
     await this.read(response);
     return true;

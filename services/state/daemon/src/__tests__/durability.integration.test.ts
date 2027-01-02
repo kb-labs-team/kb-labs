@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ILogger } from '@kb-labs/core-platform';
 import { createDurableStateDaemon } from '../server.js';
 
@@ -416,6 +416,116 @@ describe('StateDaemon durability', () => {
     const files = await readdir(root, { recursive: true });
     expect(files).toContain(path.join('state-broker', 'journal.jsonl'));
     expect(files.every((file) => !path.isAbsolute(file))).toBe(true);
+  });
+
+  // case: S-280.15
+  it('persists ttl: null entries past the 5-minute default and restart while preserving omitted-TTL default and v1 journal records', async () => {
+    const root = await makeRoot();
+    const port = await getFreePort();
+    const baseNow = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow);
+    try {
+      const first = await start(port, root);
+      const putNull = await fetch(`http://127.0.0.1:${port}/state/no-ttl-put`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: { ok: true }, ttl: null }),
+      });
+      expect(putNull.status).toBe(204);
+
+      const nxNull = await fetch(`http://127.0.0.1:${port}/state/no-ttl-nx/if-absent`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: { nx: true }, ttl: null }),
+      });
+      expect(nxNull.status).toBe(204);
+
+      const postNull = await fetch(`http://127.0.0.1:${port}/state/store`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'no-ttl-post', value: 'kept', ttl: null }),
+      });
+      expect(postNull.status).toBe(204);
+
+      const postNxNull = await fetch(`http://127.0.0.1:${port}/state/put-if-absent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'no-ttl-post-nx', value: 'kept-nx', ttl: null }),
+      });
+      expect(postNxNull.status).toBe(204);
+
+      const rawDefault = await setValue(port, 'raw-default', 'five-min');
+      expect(rawDefault.status).toBe(204);
+
+      for (const invalidTtl of [-1, 0, 1.5, Number.MAX_SAFE_INTEGER, Number.MAX_VALUE, '60000']) {
+        const badRes = await fetch(`http://127.0.0.1:${port}/state/bad-ttl`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value: 'nope', ttl: invalidTtl }),
+        });
+        expect(badRes.status, `expected 400 for ttl=${String(invalidTtl)}`).toBe(400);
+      }
+
+      const journalText = await readFile(path.join(root, 'state-broker', 'journal.jsonl'), 'utf8');
+      const records = journalText.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(records.length).toBeGreaterThanOrEqual(5);
+      for (const record of records) {
+        expect(record.version).toBe(1);
+        expect(typeof record.expiresAt).toBe('number');
+        expect(Number.isFinite(record.expiresAt)).toBe(true);
+        expect(Number.isInteger(record.expiresAt)).toBe(true);
+      }
+
+      // Advance wall clock past the 5-minute default window (6 minutes).
+      nowSpy.mockReturnValue(baseNow + 360_000);
+      expect((await getValue(port, 'no-ttl-put')).status).toBe(200);
+      expect((await getValue(port, 'no-ttl-nx')).status).toBe(200);
+      expect((await getValue(port, 'no-ttl-post')).status).toBe(200);
+      expect((await getValue(port, 'no-ttl-post-nx')).status).toBe(200);
+      expect((await getValue(port, 'raw-default')).status).toBe(404);
+
+      await first.stop();
+      activeServers.splice(activeServers.indexOf(first), 1);
+
+      const restartPort = await getFreePort();
+      await start(restartPort, root);
+      const putRes = await getValue(restartPort, 'no-ttl-put');
+      expect(putRes.status).toBe(200);
+      await expect(putRes.json()).resolves.toEqual({ ok: true });
+      const nxRes = await getValue(restartPort, 'no-ttl-nx');
+      expect(nxRes.status).toBe(200);
+      await expect(nxRes.json()).resolves.toEqual({ nx: true });
+      expect((await getValue(restartPort, 'no-ttl-post')).status).toBe(200);
+      expect((await getValue(restartPort, 'no-ttl-post-nx')).status).toBe(200);
+      expect((await getValue(restartPort, 'raw-default')).status).toBe(404);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  // case: S-280.15
+  it('returns HTTP 503 on GET /ready and non-ok /health when a journal write failure is latched', async () => {
+    const root = await makeRoot();
+    const stateDirectory = path.join(root, 'state-broker');
+    const port = await getFreePort();
+    await start(port, root);
+
+    expect((await fetch(`http://127.0.0.1:${port}/ready`)).status).toBe(200);
+    await rm(stateDirectory, { recursive: true, force: true });
+
+    const failedWrite = await setValue(port, 'trigger-failure', 'boom', 60_000);
+    expect(failedWrite.status).toBeGreaterThanOrEqual(500);
+
+    await mkdir(stateDirectory, { recursive: true });
+    const healthRes = await fetch(`http://127.0.0.1:${port}/health`);
+    const health = await healthRes.json() as { status: string };
+    expect(health.status).not.toBe('ok');
+
+    const readyRes = await fetch(`http://127.0.0.1:${port}/ready`);
+    expect(readyRes.status).toBe(503);
+    const readyBody = await readyRes.json() as { ready: boolean; status: string };
+    expect(readyBody.ready).toBe(false);
+    expect(readyBody.status).toBe('degraded');
   });
 });
 

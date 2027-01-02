@@ -1,6 +1,7 @@
 import { createServer, type RequestListener } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBroker } from '../broker.js';
+import { StateBrokerCacheAdapter } from '../index.js';
 import { manifest } from '../manifest.js';
 
 describe('StateBroker hardening', () => {
@@ -76,5 +77,53 @@ describe('StateBroker hardening', () => {
     expect(await broker.get('a')).toBeNull();
     expect(await broker.get('b')).toEqual({ v: 2 });
     expect(await broker.get('c')).toEqual({ v: 3 });
+  });
+
+  // case: S-280.15
+  it('makes MemoryBroker.setIfNotExists atomic across concurrent same-process callers', async () => {
+    const broker = createBroker({});
+    const results = await Promise.all(
+      Array.from({ length: 16 }, (_, idx) => broker.setIfNotExists('race-key', { winner: idx })),
+    );
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const winningIdx = results.findIndex(Boolean);
+    expect(await broker.get('race-key')).toEqual({ winner: winningIdx });
+  });
+
+  // case: S-280.15
+  it('sends ttl: null from HttpBroker when ICache omits ttl', async () => {
+    const captured: Array<{ method?: string; url?: string; body: Record<string, unknown> }> = [];
+    const { url } = await listen((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        captured.push({
+          method: req.method,
+          url: req.url,
+          body: raw ? (JSON.parse(raw) as Record<string, unknown>) : {},
+        });
+        res.writeHead(204);
+        res.end();
+      });
+    });
+
+    const adapter = new StateBrokerCacheAdapter({
+      namespace: 'kb:',
+      hostServiceEnvironment: { KB_STATE_DAEMON_URL: url },
+    });
+
+    await adapter.set('no-ttl-set', { ok: true });
+    await adapter.setIfNotExists('no-ttl-nx', { nx: true });
+    await adapter.set('explicit-ttl', { ok: true }, 12_345);
+    await adapter.set('registry:sharetoken:legacy-secret', { ok: true });
+    await adapter.setIfNotExists('registry:sharetoken:legacy-secret-nx', { nx: true });
+
+    expect(captured).toHaveLength(5);
+    expect(captured[0]!.body).toEqual({ value: { ok: true }, ttl: null });
+    expect(captured[1]!.body).toEqual({ value: { nx: true }, ttl: null });
+    expect(captured[2]!.body).toEqual({ value: { ok: true }, ttl: 12_345 });
+    expect(captured[3]!.body.ttl).toBeNull();
+    expect(captured[4]!.body.ttl).toBeNull();
   });
 });

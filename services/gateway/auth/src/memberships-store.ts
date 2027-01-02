@@ -61,7 +61,7 @@ export class MembershipsStore {
 
   async ensureSchema(): Promise<void> {
     if (!this.initialised) {
-      this.initialised = (async () => {
+      const pending = (async () => {
         await this.docs.ensureCollection(COLLECTION, {
           indexes: [
             { path: ['userId', 'tenantId'], unique: true },
@@ -70,6 +70,12 @@ export class MembershipsStore {
           ],
         });
       })();
+      this.initialised = pending;
+      void pending.catch(() => {
+        if (this.initialised === pending) {
+          this.initialised = null;
+        }
+      });
     }
     await this.initialised;
   }

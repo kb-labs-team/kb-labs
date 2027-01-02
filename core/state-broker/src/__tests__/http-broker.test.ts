@@ -94,6 +94,70 @@ describe('HTTPStateBroker - Graceful Degradation', () => {
       await expect(broker.stop()).resolves.toBeUndefined();
     });
   });
+
+  describe('Timeout and non-expiring TTL', () => {
+    // case: S-280.15
+    it('times out hung requests using timeoutMs', async () => {
+      const { createServer } = await import('node:http');
+      const server = createServer((_req, _res) => {
+        // Intentionally hang without sending a response.
+      });
+      await new Promise<void>((resolve) => {
+        server.listen(0, '127.0.0.1', resolve);
+      });
+      try {
+        const addr = server.address();
+        if (!addr || typeof addr === 'string') {
+          throw new Error('Expected TCP listener');
+        }
+        const broker = new HTTPStateBroker({ KB_STATE_DAEMON_URL: `http://127.0.0.1:${addr.port}` }, 100);
+        await expect(broker.get('hung-key')).rejects.toThrow(/timeout|abort/i);
+      } finally {
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+        });
+      }
+    }, 1500);
+
+    // case: S-280.15
+    it('serializes ttl: null on the wire for set and setIfNotExists', async () => {
+      const { createServer } = await import('node:http');
+      const captured: Array<{ method?: string; url?: string; body: Record<string, unknown> }> = [];
+      const server = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          captured.push({
+            method: req.method,
+            url: req.url,
+            body: raw ? (JSON.parse(raw) as Record<string, unknown>) : {},
+          });
+          res.writeHead(204);
+          res.end();
+        });
+      });
+      await new Promise<void>((resolve) => {
+        server.listen(0, '127.0.0.1', resolve);
+      });
+      try {
+        const addr = server.address();
+        if (!addr || typeof addr === 'string') {
+          throw new Error('Expected TCP listener');
+        }
+        const broker = new HTTPStateBroker({ KB_STATE_DAEMON_URL: `http://127.0.0.1:${addr.port}` }, 1000);
+        await broker.set('perm-key', { ok: true }, null);
+        await expect(broker.setIfNotExists('perm-nx', { nx: true }, null)).resolves.toBe(true);
+        expect(captured).toHaveLength(2);
+        expect(captured[0]!.body).toEqual({ value: { ok: true }, ttl: null });
+        expect(captured[1]!.body).toEqual({ value: { nx: true }, ttl: null });
+      } finally {
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+        });
+      }
+    });
+  });
 });
 
 /**

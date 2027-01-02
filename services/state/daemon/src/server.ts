@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import {
   InMemoryStateBroker,
+  type HealthStatus,
   type StateBroker,
 } from "@kb-labs/core-state-broker";
 import { AppendOnlyJournalStateBroker } from "./backends/append-only-journal.js";
@@ -365,9 +366,12 @@ class StateDaemonRuntime {
       return redacted;
     });
 
-    server.get("/ready", { config: { kbRequestKind: "probe" } }, async () => {
+    server.get("/ready", { config: { kbRequestKind: "probe" } }, async (_request, reply) => {
       const health = await this.getBrokerHealth();
       const degraded = health.status !== "ok";
+      if (degraded) {
+        reply.code(503);
+      }
       return createServiceReadyResponse({
         ready: health.status === "ok",
         status: degraded ? "degraded" : "ready",
@@ -439,9 +443,14 @@ class StateDaemonRuntime {
 
     server.put("/state/:key", { config: { kbRequestKind: "polling" } }, async (request, reply) => {
       const { key } = request.params as { key: string };
-      const { value, ttl } = request.body as { value: unknown; ttl?: number };
+      const { value, ttl } = request.body as { value: unknown; ttl?: unknown };
+      const parsedTtl = parseRequestTtl(ttl);
+      if (!parsedTtl.ok) {
+        reply.code(400);
+        return invalidTtlResponse();
+      }
       await this.observability.observeOperation("state.set", () =>
-        this.broker.set(key, value, ttl),
+        this.broker.set(key, value, parsedTtl.ttl),
       );
       reply.code(204);
       return null;
@@ -449,10 +458,15 @@ class StateDaemonRuntime {
 
     server.put("/state/:key/if-absent", { config: { kbRequestKind: "polling" } }, async (request, reply) => {
       const { key } = request.params as { key: string };
-      const { value, ttl } = request.body as { value: unknown; ttl?: number };
+      const { value, ttl } = request.body as { value: unknown; ttl?: unknown };
+      const parsedTtl = parseRequestTtl(ttl);
+      if (!parsedTtl.ok) {
+        reply.code(400);
+        return invalidTtlResponse();
+      }
       const inserted = await this.observability.observeOperation(
         "state.setIfNotExists",
-        () => this.broker.setIfNotExists(key, value, ttl),
+        () => this.broker.setIfNotExists(key, value, parsedTtl.ttl),
       );
       reply.code(inserted ? 204 : 409);
       return null;
@@ -553,8 +567,13 @@ class StateDaemonRuntime {
     });
 
     server.post("/state/store", { config: { kbRequestKind: "polling" } }, async (request, reply) => {
-      const { key, value, ttl } = request.body as { key: string; value: unknown; ttl?: number };
-      await this.observability.observeOperation("state.set", () => this.broker.set(key, value, ttl));
+      const { key, value, ttl } = request.body as { key: string; value: unknown; ttl?: unknown };
+      const parsedTtl = parseRequestTtl(ttl);
+      if (!parsedTtl.ok) {
+        reply.code(400);
+        return invalidTtlResponse();
+      }
+      await this.observability.observeOperation("state.set", () => this.broker.set(key, value, parsedTtl.ttl));
       reply.code(204);
       return null;
     });
@@ -567,9 +586,14 @@ class StateDaemonRuntime {
     });
 
     server.post("/state/put-if-absent", { config: { kbRequestKind: "polling" } }, async (request, reply) => {
-      const { key, value, ttl } = request.body as { key: string; value: unknown; ttl?: number };
+      const { key, value, ttl } = request.body as { key: string; value: unknown; ttl?: unknown };
+      const parsedTtl = parseRequestTtl(ttl);
+      if (!parsedTtl.ok) {
+        reply.code(400);
+        return invalidTtlResponse();
+      }
       const inserted = await this.observability.observeOperation("state.setIfNotExists", () =>
-        this.broker.setIfNotExists(key, value, ttl));
+        this.broker.setIfNotExists(key, value, parsedTtl.ttl));
       reply.code(inserted ? 204 : 409);
       return null;
     });
@@ -604,8 +628,32 @@ export function createDurableStateDaemon(
   };
 }
 
+const MAX_TTL_MS = 365 * 24 * 60 * 60 * 1000 * 100;
+
+function parseRequestTtl(
+  raw: unknown,
+): { ok: true; ttl: number | null | undefined } | { ok: false } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, ttl: raw };
+  }
+  if (typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0 && raw <= MAX_TTL_MS) {
+    return { ok: true, ttl: raw };
+  }
+  return { ok: false };
+}
+
+function invalidTtlResponse() {
+  return {
+    ok: false,
+    error: createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+      message: "ttl must be a positive safe integer within bounds or null.",
+      hint: "Omit ttl for the 5-minute default, pass null for a non-expiring entry, or pass a positive integer millisecond duration up to 100 years.",
+    }),
+  };
+}
+
 function mapBrokerHealthStatus(
-  status: "ok" | "degraded" | "shutting_down",
+  status: HealthStatus["status"],
 ): ServiceHealthStatus {
   if (status === "ok") {
     return "healthy";

@@ -103,13 +103,19 @@ export class AuthorRecoveryCodesStore {
 
   async ensureSchema(): Promise<void> {
     if (!this.initialised) {
-      this.initialised = this.docs.ensureCollection(COLLECTION, {
+      const pending = this.docs.ensureCollection(COLLECTION, {
         indexes: [
           { path: 'codeId', unique: true },
           { path: 'codeHash', unique: true },
           { path: 'userId' },
           { path: ['tenantId', 'userId'] },
         ],
+      });
+      this.initialised = pending;
+      void pending.catch(() => {
+        if (this.initialised === pending) {
+          this.initialised = null;
+        }
       });
     }
     await this.initialised;

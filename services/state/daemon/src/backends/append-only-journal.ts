@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
 import { link, lstat, mkdir, open, readFile, rename, rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
-import { InMemoryStateBroker } from '@kb-labs/core-state-broker';
+import { InMemoryStateBroker, type HealthStatus } from '@kb-labs/core-state-broker';
 
 export type JournalCorruptionKind = 'TORN_TAIL' | 'CORRUPT_RECORD';
 
@@ -27,6 +27,7 @@ type JournalRecord =
   | { version: 1; operation: 'clear'; pattern?: string };
 
 const DEFAULT_TTL_MS = 300_000;
+const NON_EXPIRING_EXPIRES_AT = Number.MAX_SAFE_INTEGER;
 const DEFAULT_SORTED_SET_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_COMPACT_AFTER_RECORDS = 1_000;
 const DEFAULT_COMPACT_AFTER_BYTES = 32 * 1024 * 1024;
@@ -153,13 +154,21 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
     };
   }
 
-  override async set<T>(key: string, value: T, ttl = DEFAULT_TTL_MS): Promise<void> {
-    const expiresAt = Date.now() + ttl;
+  override async getHealth(): Promise<HealthStatus> {
+    const health = await super.getHealth();
+    if (this.journalWriteFailure !== undefined) {
+      return { ...health, status: 'error' };
+    }
+    return health;
+  }
+
+  override async set<T>(key: string, value: T, ttl: number | null = DEFAULT_TTL_MS): Promise<void> {
+    const expiresAt = computeExpiresAt(ttl);
     const record: JournalRecord = { version: 1, operation: 'set', key, value, expiresAt };
     await this.enqueue(async () => {
       await this.append(record);
       this.keyExpiries.set(key, expiresAt);
-      await super.set(key, value, Math.max(0, expiresAt - Date.now()));
+      await super.set(key, value, ttl === null ? null : Math.max(0, expiresAt - Date.now()));
       await this.compactIfNeeded();
     });
   }
@@ -184,13 +193,13 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
     });
   }
 
-  override async setIfNotExists<T>(key: string, value: T, ttl = DEFAULT_TTL_MS): Promise<boolean> {
+  override async setIfNotExists<T>(key: string, value: T, ttl: number | null = DEFAULT_TTL_MS): Promise<boolean> {
     return this.enqueue(async () => {
       if (this.hasLiveEntry(key)) {return false;}
-      const expiresAt = Date.now() + ttl;
+      const expiresAt = computeExpiresAt(ttl);
       await this.append({ version: 1, operation: 'set', key, value, expiresAt });
       this.keyExpiries.set(key, expiresAt);
-      await super.set(key, value, Math.max(0, expiresAt - Date.now()));
+      await super.set(key, value, ttl === null ? null : Math.max(0, expiresAt - Date.now()));
       await this.compactIfNeeded();
       return true;
     });
@@ -420,7 +429,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
       await this.append({ version: 1, operation: 'set', key, value: next, expiresAt });
       this.keyExpiries.set(key, expiresAt);
       // This mutation already runs inside writeQueue; bypass the public set override.
-      await super.set(key, next, Math.max(0, expiresAt - Date.now()));
+      await super.set(key, next, expiresAt >= NON_EXPIRING_EXPIRES_AT ? null : Math.max(0, expiresAt - Date.now()));
       await this.compactIfNeeded();
       return removed;
     });
@@ -538,7 +547,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
         operation: 'set',
         key: entry.key,
         value: entry.value,
-        expiresAt: entry.expiresAt,
+        expiresAt: entry.expiresAt ?? NON_EXPIRING_EXPIRES_AT,
       })}\n`;
       liveBytes += Buffer.byteLength(serialized, 'utf8');
     }
@@ -551,14 +560,19 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
   private async apply(record: JournalRecord): Promise<void> {
     switch (record.operation) {
       case 'set': {
-        const ttl = record.expiresAt - Date.now();
-        if (ttl > 0) {
-          this.keyExpiries.set(record.key, record.expiresAt);
-          await super.set(record.key, record.value, ttl);
+        if (record.expiresAt >= NON_EXPIRING_EXPIRES_AT) {
+          this.keyExpiries.set(record.key, NON_EXPIRING_EXPIRES_AT);
+          await super.set(record.key, record.value, null);
         } else {
-          // A newer expired write supersedes any earlier live value for this key.
-          this.keyExpiries.delete(record.key);
-          await super.delete(record.key);
+          const ttl = record.expiresAt - Date.now();
+          if (ttl > 0) {
+            this.keyExpiries.set(record.key, record.expiresAt);
+            await super.set(record.key, record.value, ttl);
+          } else {
+            // A newer expired write supersedes any earlier live value for this key.
+            this.keyExpiries.delete(record.key);
+            await super.delete(record.key);
+          }
         }
         return;
       }
@@ -582,7 +596,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
     const entries = this.snapshotEntries();
     this.keyExpiries.clear();
     for (const entry of entries) {
-      this.keyExpiries.set(entry.key, entry.expiresAt);
+      this.keyExpiries.set(entry.key, entry.expiresAt ?? NON_EXPIRING_EXPIRES_AT);
     }
     const temporaryPath = `${this.journalPath}.${process.pid}.${Date.now()}.tmp`;
     const compactionStartedAt = Date.now();
@@ -597,7 +611,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
             operation: 'set',
             key: entry.key,
             value: entry.value,
-            expiresAt: entry.expiresAt,
+            expiresAt: entry.expiresAt ?? NON_EXPIRING_EXPIRES_AT,
           })}\n`;
           await handle.writeFile(line, 'utf8');
           writtenBytes += Buffer.byteLength(line, 'utf8');
@@ -681,6 +695,13 @@ async function pathExists(filePath: string): Promise<boolean> {
     if (isMissingPath(error)) {return false;}
     throw error;
   }
+}
+
+function computeExpiresAt(ttl: number | null): number {
+  if (ttl === null) {
+    return NON_EXPIRING_EXPIRES_AT;
+  }
+  return Math.min(NON_EXPIRING_EXPIRES_AT - 1, Math.floor(Date.now() + ttl));
 }
 
 function isJournalRecord(value: unknown): value is JournalRecord {
