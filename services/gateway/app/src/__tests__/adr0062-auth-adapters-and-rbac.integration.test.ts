@@ -176,6 +176,7 @@ describe("ADR-0063 Gateway Auth Adapters, Transactions, Proxy SSO, Recovery, Sco
     const authTransactions = new AuthTransactionStore(kv);
     const recoveryTokens = new RecoveryTokensStore(docs);
 
+    await policyRevisions.initializeForNewTenant(TENANT_ID);
     await roles.ensureBuiltInRoles(TENANT_ID);
     await rbacPluginCatalog.syncInstalledPlugins(TENANT_ID, [
       {
@@ -196,6 +197,8 @@ describe("ADR-0063 Gateway Auth Adapters, Transactions, Proxy SSO, Recovery, Sco
       projectMemberships,
       policyRevisions,
       idpGroupMappings,
+      authProviderInstances,
+      userIdentities,
       automationGrants,
       pluginCatalog: rbacPluginCatalog,
       apiTokens,
@@ -210,6 +213,8 @@ describe("ADR-0063 Gateway Auth Adapters, Transactions, Proxy SSO, Recovery, Sco
       projectMemberships,
       policyRevisions,
       idpGroupMappings,
+      authProviderInstances,
+      userIdentities,
       automationGrants,
       pluginCatalog: rbacPluginCatalog,
       apiTokens,

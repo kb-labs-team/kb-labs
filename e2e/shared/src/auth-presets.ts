@@ -229,7 +229,7 @@ export function extractActivationToken(payload: unknown): string {
   const rawUrl = data?.activationUrl ?? data?.invite?.activationUrl ?? ''
   if (rawUrl) {
     const parsed = new URL(rawUrl, 'http://localhost')
-    const queryToken = parsed.searchParams.get('inviteToken') ?? parsed.searchParams.get('token')
+    const queryToken = parsed.searchParams.get('token')
     if (queryToken) return queryToken
     const marker = '/activate/'
     const idx = parsed.pathname.indexOf(marker)

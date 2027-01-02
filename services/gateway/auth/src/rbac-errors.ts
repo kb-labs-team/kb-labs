@@ -17,6 +17,12 @@ export type GatewayAuthCatalogCode =
   | 'KB_AUTH_LOCKED_OUT'
   | 'KB_AUTH_IDENTITY_CONFLICT'
   | 'KB_AUTH_OWNER_PROTECTED'
+  | 'KB_AUTH_CONFIG_CONFLICT'
+  | 'KB_AUTH_CONFIG_SYNC_FAILED'
+  | 'KB_AUTH_CONFIG_MANAGED'
+  | 'KB_AUTH_OWNER_LOCKOUT_PREVENTED'
+  | 'KB_AUTH_LAST_METHOD_LOCKOUT'
+  | 'KB_AUTH_VAULT_KEY_MISSING'
   | 'KB_AUTH_PRIVILEGE_ESCALATION'
   | 'KB_AUTH_PROJECT_SCOPE_REQUIRED'
   | 'KB_AUTH_RECOVERY_INVALID'
@@ -42,6 +48,12 @@ const HTTP_STATUS_BY_CODE: Readonly<Record<GatewayAuthCatalogCode, number>> = Ob
   KB_AUTH_LOCKED_OUT: 500,
   KB_AUTH_IDENTITY_CONFLICT: 403,
   KB_AUTH_OWNER_PROTECTED: 409,
+  KB_AUTH_CONFIG_CONFLICT: 409,
+  KB_AUTH_CONFIG_SYNC_FAILED: 503,
+  KB_AUTH_CONFIG_MANAGED: 409,
+  KB_AUTH_OWNER_LOCKOUT_PREVENTED: 409,
+  KB_AUTH_LAST_METHOD_LOCKOUT: 409,
+  KB_AUTH_VAULT_KEY_MISSING: 500,
   KB_AUTH_PRIVILEGE_ESCALATION: 403,
   KB_AUTH_PROJECT_SCOPE_REQUIRED: 400,
   KB_AUTH_RECOVERY_INVALID: 401,
@@ -64,6 +76,7 @@ export interface GatewayAuthErrorDetails {
   readonly dependency?: string;
   readonly deviceStatus?: string;
   readonly expectedRevision?: number;
+  readonly currentRevision?: number;
   readonly expectedVersion?: string;
   readonly field?: string;
   readonly forbiddenDependency?: string;

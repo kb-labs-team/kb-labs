@@ -2459,7 +2459,12 @@ async function reconcilePackageManagerState(
   if (pnpm) {
     await execa(pnpm.node, [pnpm.script, ...args], { cwd: root, timeout: 5 * 60 * 1000, extendEnv: false, env: bootstrapPnpmEnv(pnpm) });
   } else {
-    await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000, ...(resolvedStoreDir ? { extendEnv: false, env: pnpmStoreEnvironment(resolvedStoreDir) } : {}) });
+    await runPnpmWithFallback(args, {
+      cwd: root,
+      timeout: 5 * 60 * 1000,
+      platformRoot: root,
+      ...(resolvedStoreDir ? { extendEnv: false, env: pnpmStoreEnvironment(resolvedStoreDir) } : {}),
+    });
   }
 }
 
@@ -2474,12 +2479,50 @@ function isSpawnEnoentFor(error: unknown, executable: string): boolean {
   return matches(error) || matches(cause);
 }
 
-async function resolveFallbackPnpmCandidates(cwd: string, platformRoot?: string): Promise<string[]> {
+interface FallbackPnpmCandidate {
+  command: string;
+  argsPrefix: string[];
+}
+
+function compareVersionsDesc(a: string, b: string): number {
+  const pa = a.split('.').map(part => Number.parseInt(part, 10));
+  const pb = b.split('.').map(part => Number.parseInt(part, 10));
+  const maxLen = Math.max(pa.length, pb.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const na = Number.isFinite(pa[i]) ? pa[i]! : -1;
+    const nb = Number.isFinite(pb[i]) ? pb[i]! : -1;
+    if (na !== nb) { return nb - na; }
+  }
+  return b.localeCompare(a);
+}
+
+export async function resolveFallbackPnpmCandidates(cwd: string, platformRoot?: string): Promise<FallbackPnpmCandidate[]> {
   const exe = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
   const candidates: string[] = [];
+  const corepackScripts: string[] = [];
   const addCandidate = (value: string | undefined) => {
     if (!value) { return; }
     if (!candidates.includes(value)) { candidates.push(value); }
+  };
+  const collectCorepackScripts = async (corepackPnpmDir: string) => {
+    let entries: string[];
+    try {
+      entries = await fs.readdir(corepackPnpmDir);
+    } catch {
+      return;
+    }
+    const sorted = [...entries].sort(compareVersionsDesc);
+    for (const ver of sorted) {
+      const scriptPath = path.join(corepackPnpmDir, ver, 'bin', 'pnpm.cjs');
+      if (!corepackScripts.includes(scriptPath)) {
+        try {
+          await fs.access(scriptPath, fs.constants.R_OK);
+          corepackScripts.push(scriptPath);
+        } catch {
+          // Ignore missing or unreadable corepack pnpm.cjs.
+        }
+      }
+    }
   };
 
   if (process.env.PNPM_HOME) {
@@ -2488,6 +2531,7 @@ async function resolveFallbackPnpmCandidates(cwd: string, platformRoot?: string)
   addCandidate(path.join(path.dirname(process.execPath), exe));
   if (process.env.COREPACK_HOME) {
     addCandidate(path.join(process.env.COREPACK_HOME, 'shims', exe));
+    await collectCorepackScripts(path.join(process.env.COREPACK_HOME, 'v1', 'pnpm'));
   }
   const searchRoots = [platformRoot, cwd].filter((value): value is string => Boolean(value));
   for (const searchRoot of searchRoots) {
@@ -2500,6 +2544,7 @@ async function resolveFallbackPnpmCandidates(cwd: string, platformRoot?: string)
       addCandidate(path.join(installRoot, 'state', 'package-manager', exe));
       addCandidate(path.join(installRoot, 'current', '.kb', 'v2', 'package-manager', 'bin', exe));
       addCandidate(path.join(installRoot, 'current', '.kb', 'v2', 'package-manager', exe));
+      await collectCorepackScripts(path.join(installRoot, 'state', 'package-manager', 'corepack', 'v1', 'pnpm'));
     }
   }
   const home = os.homedir();
@@ -2508,25 +2553,29 @@ async function resolveFallbackPnpmCandidates(cwd: string, platformRoot?: string)
     addCandidate(path.join(home, '.local', 'share', 'pnpm', exe));
   }
 
-  const executable: string[] = [];
+  const executable: FallbackPnpmCandidate[] = [];
   for (const candidate of candidates) {
     try {
       await fs.access(candidate, fs.constants.X_OK);
-      executable.push(candidate);
+      executable.push({ command: candidate, argsPrefix: [] });
     } catch {
       // Ignore missing or non-executable candidates.
     }
   }
+  for (const scriptPath of corepackScripts) {
+    executable.push({ command: process.execPath, argsPrefix: [scriptPath] });
+  }
   return executable;
 }
 
-async function runPnpmWithFallback(
+export async function runPnpmWithFallback(
   args: string[],
-  options: { cwd: string; timeout: number; env?: NodeJS.ProcessEnv; platformRoot?: string },
+  options: { cwd: string; timeout: number; env?: NodeJS.ProcessEnv; extendEnv?: boolean; platformRoot?: string },
 ): Promise<void> {
   const execOpts = {
     cwd: options.cwd,
     timeout: options.timeout,
+    ...(options.extendEnv !== undefined ? { extendEnv: options.extendEnv } : {}),
     ...(options.env ? { env: options.env } : {}),
   };
   try {
@@ -2543,10 +2592,10 @@ async function runPnpmWithFallback(
     let lastError: unknown = error;
     for (const candidate of candidates) {
       try {
-        await execa(candidate, args, execOpts);
+        await execa(candidate.command, [...candidate.argsPrefix, ...args], execOpts);
         return;
       } catch (candidateError) {
-        if (isSpawnEnoentFor(candidateError, candidate)) {
+        if (isSpawnEnoentFor(candidateError, candidate.command)) {
           lastError = candidateError;
           continue;
         }

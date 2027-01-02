@@ -536,6 +536,25 @@ scenarios:
           jsonPath:
             ok: true
           noSecret: true
+      - id: trust-adapter-platform
+        name: Grant explicit dev-path trust to linked local adapter before binding
+        cases:
+          - S-346.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - trust
+            - grant
+            - "${{ vars.adapterPackage }}"
+            - --dev-path
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
       - id: bind-llm-adapter
         name: Bind llm slot to @acme/demo-adapter via reusable bind-adapter step
         cases:

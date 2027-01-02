@@ -7,6 +7,7 @@
       "documentDatabase": "@kb-labs/adapters-sqlite",
       "kvStore": "@kb-labs/adapters-sqlite/kv",
       "vectorStore": "@kb-labs/adapters-sqlite/vector-store",
+      "embeddings": "@kb-labs/adapters-openai/embeddings",
       "logger": "@kb-labs/adapters-pino",
       "logRingBuffer": "@kb-labs/adapters-log-ringbuffer",
       "logPersistence": "@kb-labs/adapters-log-document",

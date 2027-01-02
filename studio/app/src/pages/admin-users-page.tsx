@@ -32,6 +32,7 @@ import { RequirePermission } from '@/auth/guards';
 import { getStudioAccess } from '@/auth/studio-access';
 import {
   authQueryKeys,
+  useAdminAuthProvidersQuery,
   useAdminRolesQuery,
   useAdminUsersQuery,
 } from '@/auth/use-auth-queries.js';
@@ -152,11 +153,29 @@ function UsersList() {
 
   const usersQuery = useAdminUsersQuery<UserRecord>();
   const rolesQuery = useAdminRolesQuery<RoleRecord>();
+  const providersQuery = useAdminAuthProvidersQuery(Boolean(access.canViewAuthProviders));
   const users = usersQuery.data ?? [];
+  const providerDisplayById = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of providersQuery.data?.providers ?? []) {
+      map.set(p.id, p.displayName);
+    }
+    return map;
+  }, [providersQuery.data]);
   const orgRoles = React.useMemo(
     () => (rolesQuery.data ?? []).filter((r) => r.scope === 'organization'),
     [rolesQuery.data],
   );
+  const roleTitleById = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of rolesQuery.data ?? []) {
+      map.set(r.roleId, r.title || r.slug || r.roleId);
+      if (r.slug) {
+        map.set(r.slug, r.title || r.slug);
+      }
+    }
+    return map;
+  }, [rolesQuery.data]);
   const loading = usersQuery.isLoading;
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [resetMessage, setResetMessage] = React.useState<string | null>(null);
@@ -325,6 +344,39 @@ function UsersList() {
     const roleEntries: ReadonlyArray<string | UserRoleAssignment | UserRoleBindingSummary> =
       user.roleBindings ?? user.roles ?? [];
 
+    const seenRoleBadges = new Set<string>();
+    const dedupedRoleTags: Array<{ key: string; label: string; isSynced: boolean }> = [];
+    for (const entry of roleEntries) {
+      const rawId =
+        typeof entry === 'string'
+          ? entry
+          : entry.roleId || ('slug' in entry && entry.slug ? entry.slug : '');
+      const isSynced = typeof entry !== 'string' && entry.originType === 'idp-sync';
+      const originKey = typeof entry !== 'string' && entry.originType ? entry.originType : 'manual';
+      if (
+        isOwner &&
+        (rawId === 'system:owner' || rawId === 'Owner' || rawId === 'org-admin')
+      ) {
+        continue;
+      }
+      // Manual built-in base roles (`org-member`, `org-admin`) are already shown in the Role column;
+      // keep `idp-sync` grants and custom organization roles visible as explicit provenance badges.
+      if (!isSynced && (rawId === 'org-member' || rawId === 'org-admin' || rawId === 'tenant-member' || rawId === 'tenant-admin')) {
+        continue;
+      }
+      const dedupKey = `${originKey}:${rawId}`;
+      if (seenRoleBadges.has(dedupKey)) {
+        continue;
+      }
+      seenRoleBadges.add(dedupKey);
+      const humanLabel =
+        (typeof entry !== 'string' && 'title' in entry && entry.title) ||
+        roleTitleById.get(rawId) ||
+        (typeof entry !== 'string' && 'slug' in entry && entry.slug) ||
+        rawId;
+      dedupedRoleTags.push({ key: dedupKey, label: humanLabel, isSynced });
+    }
+
     return (
       <UISpace size="small" wrap>
         {isOwner && (
@@ -332,23 +384,12 @@ function UsersList() {
             <UIIcon name="lock" /> {t('admin.users.ownerBadge', undefined, 'Owner')}
           </UITag>
         )}
-        {roleEntries.map((entry, idx) => {
-          const label =
-            typeof entry === 'string'
-              ? entry
-              : ('title' in entry && entry.title) || ('slug' in entry && entry.slug) || entry.roleId;
-          const isSynced = typeof entry !== 'string' && entry.originType === 'idp-sync';
-          if (isOwner && (label === 'system:owner' || label === 'Owner' || label === 'org-admin')) {
-            return null;
-          }
-          const originKey = typeof entry !== 'string' && entry.originType ? entry.originType : 'role';
-          return (
-            <UITag key={`${originKey}:${label}:${idx}`} variant={isSynced ? 'info' : 'neutral'}>
-              {label}
-              {isSynced ? ` ${t('admin.users.idpSuffix', undefined, '(IdP)')}` : ''}
-            </UITag>
-          );
-        })}
+        {dedupedRoleTags.map((tag) => (
+          <UITag key={tag.key} variant={tag.isSynced ? 'info' : 'neutral'}>
+            {tag.label}
+            {tag.isSynced ? ` ${t('admin.users.idpSuffix', undefined, '(IdP)')}` : ''}
+          </UITag>
+        ))}
         {(user.identities ?? [])
           .filter((identity) => identity.providerId !== 'email-password' || identity.conflictStatus === 'email_collision')
           .map((identity) => (
@@ -356,7 +397,7 @@ function UsersList() {
             key={`${identity.providerNamespaceId ?? identity.providerId}:${identity.externalId ?? ''}`}
             variant="default"
           >
-            {identity.providerId}
+            {providerDisplayById.get(identity.providerId) ?? identity.providerId}
           </UITag>
         ))}
         {collision && (

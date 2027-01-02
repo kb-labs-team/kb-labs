@@ -1281,6 +1281,13 @@ async function main() {
         },
         providers: {
           'email-password': { type: 'email-password', enabled: true },
+          'corp-ldap': {
+            type: adaptersPkg.verifiedPkg,
+            mode: 'ldap',
+            id: 'corp-ldap',
+            label: 'Corporate LDAP',
+            issuer: 'ldaps://ldap.corp.test',
+          },
           'corp-sso': {
             type: adaptersPkg.verifiedPkg,
             mode: 'sso',
@@ -1578,6 +1585,7 @@ async function main() {
   };
 
   // Seed roles, plugin catalog, personas, provider instances, IdP mappings
+  await liveUserAuth.policyRevisions.initializeForNewTenant(TENANT_ID);
   await liveUserAuth.roles.ensureBuiltInRoles(TENANT_ID);
   await liveUserAuth.rbacPluginCatalog.syncInstalledPlugins(
     TENANT_ID,

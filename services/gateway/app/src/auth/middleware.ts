@@ -59,6 +59,8 @@ const PUBLIC_ROUTES = new Map<string, ReadonlySet<string>>([
   ['/auth/refresh/cli', new Set(['POST'])],
   ['/auth/logout/cli', new Set(['POST'])],
   ['/auth/activate', new Set(['POST'])],
+  ['/auth/invites/inspect', new Set(['POST'])],
+  ['/auth/invites/start-sso', new Set(['POST'])],
   ['/auth/password/reset', new Set(['POST'])],
   ['/auth/recover', new Set(['POST'])],
   ['/auth/providers', new Set(['GET'])],
@@ -477,6 +479,32 @@ export function createAuthMiddleware(
       attachActorToRequestLogger(request, request.authContext);
       Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
       return;
+    }
+
+    // Reconcile replica-fresh runtime auth configuration BEFORE the first provider registry
+    // read, claimed-header stripping, and public-route early return (`S-507.9`).
+    const isLivenessProbe = routePath === '/health' || routePath === '/ready';
+    if (!isLivenessProbe && options.userAuth?.ensureAuthConfigFresh) {
+      const hostHeader = typeof request.headers.host === 'string' ? request.headers.host : undefined;
+      const tenantId =
+        options.userAuth.tenantResolver.resolve(hostHeader) ??
+        options.userAuth.bootstrapTenantId ??
+        'default';
+      try {
+        await options.userAuth.ensureAuthConfigFresh(tenantId);
+      } catch (err) {
+        request.kbLogger?.error('Auth configuration synchronization failed', {
+          error: err instanceof Error ? err.message : String(err),
+          tenantId,
+        });
+        return reply.code(503).send({
+          ok: false,
+          error: createErrorEnvelope('KB_AUTH_CONFIG_SYNC_FAILED', {
+            message: 'Authentication configuration could not be synchronized safely.',
+            correlationId: String(request.id),
+          }),
+        });
+      }
     }
 
     // Strip untrusted reverse-proxy claimed headers on public routes too so downstream never sees spoofed headers.

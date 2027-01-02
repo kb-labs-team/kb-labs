@@ -312,7 +312,59 @@ export function sendGatewayAuthError(
           correlationId,
         }),
       });
-    case 'KB_AUTH_OWNER_PROTECTED':
+    case 'KB_AUTH_OWNER_PROTECTED': {
+      const operation =
+        typeof error.details?.operation === 'string' ? error.details.operation : undefined;
+      const reason =
+        typeof error.details?.reason === 'string' ? error.details.reason : undefined;
+      const details =
+        operation !== undefined || reason !== undefined
+          ? {
+              ...(operation !== undefined ? { operation } : {}),
+              ...(reason !== undefined ? { reason } : {}),
+            }
+          : undefined;
+      return reply.code(status).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_OWNER_PROTECTED', {
+          ...(details ? { details } : {}),
+          message: error.message,
+          ...(error.hint ? { hint: error.hint } : {}),
+          correlationId,
+        }),
+      });
+    }
+    case 'KB_AUTH_CONFIG_CONFLICT': {
+      const expectedRevision =
+        error.details?.expectedRevision !== undefined
+          ? String(error.details.expectedRevision)
+          : undefined;
+      const currentRevision =
+        error.details?.currentRevision !== undefined
+          ? String(error.details.currentRevision)
+          : undefined;
+      const details =
+        expectedRevision !== undefined || currentRevision !== undefined
+          ? {
+              ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+              ...(currentRevision !== undefined ? { currentRevision } : {}),
+            }
+          : undefined;
+      return reply.code(status).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_CONFIG_CONFLICT', {
+          ...(details ? { details } : {}),
+          message: error.message,
+          ...(error.hint ? { hint: error.hint } : {}),
+          correlationId,
+        }),
+      });
+    }
+    case 'KB_AUTH_CONFIG_SYNC_FAILED':
+    case 'KB_AUTH_CONFIG_MANAGED':
+    case 'KB_AUTH_OWNER_LOCKOUT_PREVENTED':
+    case 'KB_AUTH_LAST_METHOD_LOCKOUT':
+    case 'KB_AUTH_VAULT_KEY_MISSING':
     case 'KB_AUTH_PRIVILEGE_ESCALATION':
     case 'KB_AUTH_PROJECT_SCOPE_REQUIRED':
     case 'KB_AUTH_RECOVERY_INVALID':

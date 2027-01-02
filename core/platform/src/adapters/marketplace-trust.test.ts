@@ -407,4 +407,29 @@ describe('marketplace-trust', () => {
     expect(isPluginExecutionApprovedForRoots('@kb-labs/default-plugin-untrusted', { platformRoot }).approved).toBe(true);
     expect(isPluginExecutionApprovedForRoots('@vendor/unsigned-plugin', { platformRoot }).approved).toBe(false);
   });
+
+  // case: S-350.4
+  it('matches adapter trust entry by entry.package when lockfile key is the manifest id', async () => {
+    const platformRoot = mkdtempSync(path.join(tmpdir(), 'kb-trust-pkg-fallback-'));
+    try {
+      mkdirSync(path.join(platformRoot, '.kb'), { recursive: true });
+      writeFileSync(
+        path.join(platformRoot, '.kb', 'marketplace.lock'),
+        JSON.stringify({
+          adapters: {
+            'custom-vendor-id': {
+              package: '@vendor/unsigned-by-pkg',
+              source: 'marketplace',
+              signatureStatus: 'unsigned',
+              enabled: true,
+            },
+          },
+        }),
+      );
+
+      expect(getInstalledAdapterTrustBlockReason('@vendor/unsigned-by-pkg', platformRoot)).toContain('untrusted');
+    } finally {
+      rmSync(platformRoot, { recursive: true, force: true });
+    }
+  });
 });

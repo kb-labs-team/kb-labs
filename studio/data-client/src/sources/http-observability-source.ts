@@ -186,9 +186,27 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
       };
     };
 
+    const handlePageHide = () => {
+      closed = true;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
+      eventSource?.close();
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', handlePageHide);
+      window.addEventListener('beforeunload', handlePageHide);
+    }
+
     connect();
 
     return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', handlePageHide);
+        window.removeEventListener('beforeunload', handlePageHide);
+      }
       closed = true;
       if (retryTimer) {
         clearTimeout(retryTimer);
@@ -348,9 +366,27 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
       };
     };
 
+    const handlePageHide = () => {
+      closed = true;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
+      eventSource?.close();
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', handlePageHide);
+      window.addEventListener('beforeunload', handlePageHide);
+    }
+
     connect();
 
     return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', handlePageHide);
+        window.removeEventListener('beforeunload', handlePageHide);
+      }
       closed = true;
       if (retryTimer) {
         clearTimeout(retryTimer);

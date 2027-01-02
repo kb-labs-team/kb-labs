@@ -250,6 +250,7 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
       const users = new UsersStore(docs);
       const roles = new RolesStore(docs);
       const policyRevisions = new PolicyRevisionsStore(docs);
+      await policyRevisions.initializeForNewTenant(ns);
       const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
       const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
       await roles.ensureBuiltInRoles(ns);
@@ -410,6 +411,7 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
       const passwordResets = new PasswordResetStore(docs);
       const roles = new RolesStore(docs);
       const policyRevisions = new PolicyRevisionsStore(docs);
+      await policyRevisions.initializeForNewTenant(TENANT_ID);
       const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
       const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
       const idpGroupMappings = new IdpGroupMappingsStore(docs, { policyRevisions });
@@ -488,6 +490,7 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
         projectMemberships,
         policyRevisions,
         idpGroupMappings,
+        authProviderInstances,
         userIdentities,
         apiTokens,
         sessions,
@@ -630,11 +633,23 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
           }),
         ).toHaveLength(0);
 
-        // 2. SSO activation via OAuth start -> callback fails closed without consuming invite
+        // 2. SSO activation via POST /auth/invites/start-sso -> OAuth start -> callback fails closed without consuming invite
+        const startSsoRes = await app.inject({
+          method: 'POST',
+          url: '/auth/invites/start-sso',
+          headers: { host: HOST },
+          payload: { token: ssoInvite.activationToken, providerId: 'corp-sso' },
+        });
+        expect(startSsoRes.statusCode).toBe(200);
+        expect(startSsoRes.json()).toEqual({
+          redirectUrl: '/api/auth/oauth/corp-sso/start',
+        });
+        const startSsoCookies = parseSetCookies(startSsoRes.headers['set-cookie']);
+
         const startRes = await app.inject({
           method: 'GET',
-          url: `/auth/oauth/corp-sso/start?inviteToken=${encodeURIComponent(ssoInvite.activationToken)}`,
-          headers: { host: HOST },
+          url: '/auth/oauth/corp-sso/start',
+          headers: { host: HOST, cookie: cookieHeader(startSsoCookies) },
         });
         expect(startRes.statusCode).toBe(302);
         const location = String(startRes.headers.location ?? '');
@@ -647,7 +662,7 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
           headers: { host: HOST, cookie: cookieHeader(startCookies) },
         });
         expect(cbRes.statusCode).toBe(302);
-        expect(cbRes.headers.location).toBe('/login?error=oauth');
+        expect(cbRes.headers.location).toMatch(/^\/login\?error=oauth(?:&reason=|$)/);
         expect((await invites.findById(ssoInvite.inviteId))?.status).toBe('active');
         expect(await users.findByEmailTenant('sso-vanished@corp.test', TENANT_ID)).toBeNull();
         expect(
@@ -670,9 +685,12 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
       const apiTokens = new ApiTokensStore(docs);
       const roles = new RolesStore(docs);
       const policyRevisions = new PolicyRevisionsStore(docs);
+      await policyRevisions.initializeForNewTenant(TENANT_ID);
       const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
       const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
       const idpGroupMappings = new IdpGroupMappingsStore(docs, { policyRevisions });
+      const authProviderInstances = new AuthProviderInstancesStore(docs);
+      const userIdentities = new UserIdentitiesStore(docs);
       const rbacPluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions });
       const securityAudit = new SecurityAuditStore(docs);
       const jwtConfig = { secret: JWT_SECRET };
@@ -840,6 +858,8 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
         projectMemberships,
         policyRevisions,
         idpGroupMappings,
+        authProviderInstances,
+        userIdentities,
         pluginCatalog: rbacPluginCatalog,
         apiTokens,
         sessions,
@@ -971,9 +991,12 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
       const apiTokens = new ApiTokensStore(docs);
       const roles = new RolesStore(docs);
       const policyRevisions = new PolicyRevisionsStore(docs);
+      await policyRevisions.initializeForNewTenant(TENANT_ID);
       const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
       const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
       const idpGroupMappings = new IdpGroupMappingsStore(docs, { policyRevisions });
+      const authProviderInstances = new AuthProviderInstancesStore(docs);
+      const userIdentities = new UserIdentitiesStore(docs);
       const rbacPluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions });
       const securityAudit = new SecurityAuditStore(docs);
       const jwtConfig = { secret: JWT_SECRET };
@@ -1064,6 +1087,8 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
         projectMemberships,
         policyRevisions,
         idpGroupMappings,
+        authProviderInstances,
+        userIdentities,
         pluginCatalog: rbacPluginCatalog,
         apiTokens,
         sessions,
@@ -1309,6 +1334,7 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
       const users = new UsersStore(docs);
       const roles = new RolesStore(docs);
       const policyRevisions = new PolicyRevisionsStore(docs);
+      await policyRevisions.initializeForNewTenant(ns);
       const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
       const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
       await roles.ensureBuiltInRoles(ns);
@@ -1421,9 +1447,12 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
       const apiTokens = new ApiTokensStore(docs);
       const roles = new RolesStore(docs);
       const policyRevisions = new PolicyRevisionsStore(docs);
+      await policyRevisions.initializeForNewTenant(TENANT_ID);
       const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
       const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
       const idpGroupMappings = new IdpGroupMappingsStore(docs, { policyRevisions });
+      const authProviderInstances = new AuthProviderInstancesStore(docs);
+      const userIdentities = new UserIdentitiesStore(docs);
       const rbacPluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions });
       const securityAudit = new SecurityAuditStore(docs);
       const jwtConfig = { secret: JWT_SECRET };
@@ -1554,6 +1583,8 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
         projectMemberships,
         policyRevisions,
         idpGroupMappings,
+        authProviderInstances,
+        userIdentities,
         pluginCatalog: rbacPluginCatalog,
         apiTokens,
         sessions,

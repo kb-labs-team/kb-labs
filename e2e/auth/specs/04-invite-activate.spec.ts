@@ -94,15 +94,11 @@ test('AUTH-14: expired invite → "invalid or expired" message', async ({
   const anonPage = await anonCtx.newPage()
   try {
     await anonPage.goto(activationUrl)
-    await anonPage.waitForSelector('input[id="activate-password"]')
-    await anonPage.fill('input[id="activate-password"]', 'SomePass123!')
-    await anonPage.fill('input[id="activate-confirm"]', 'SomePass123!')
-    await anonPage.click('button[type="submit"]')
-
     await expect(anonPage.locator('[role="alert"]')).toContainText(
       /invalid or expired/i,
       { timeout: 10_000 },
     )
+    await expect(anonPage.locator('input[id="activate-password"]')).toHaveCount(0)
   } finally {
     await anonCtx.close()
   }
@@ -135,15 +131,11 @@ test('AUTH-15: reused invite (already consumed) → "invalid or expired" message
   const page2 = await ctx2.newPage()
   try {
     await page2.goto(activationUrl)
-    await page2.waitForSelector('input[id="activate-password"]')
-    await page2.fill('input[id="activate-password"]', 'AnotherPass123!')
-    await page2.fill('input[id="activate-confirm"]', 'AnotherPass123!')
-    await page2.click('button[type="submit"]')
-
     await expect(page2.locator('[role="alert"]')).toContainText(
       /invalid or expired/i,
       { timeout: 10_000 },
     )
+    await expect(page2.locator('input[id="activate-password"]')).toHaveCount(0)
   } finally {
     await ctx2.close()
   }

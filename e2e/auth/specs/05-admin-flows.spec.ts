@@ -162,7 +162,7 @@ test('AUTH-19: member cannot create invites → 403 Forbidden', async ({
       request,
       '/api/auth/invites',
       memberCookieHeader,
-      { email: uniqueEmail('forbidden') },
+      { email: uniqueEmail('forbidden'), authMode: 'password' },
     )
     expect(res.status).toBe(403)
   } finally {

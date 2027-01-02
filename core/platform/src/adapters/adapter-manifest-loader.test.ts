@@ -215,4 +215,33 @@ describe('loadAdapterManifest', () => {
       await fs.rm(outsideRoot, { recursive: true, force: true });
     }
   });
+
+  // case: S-350.4
+  it('falls back to matching entry.package when lockfile adapter key is the manifest id', async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-adapter-manifest-pkg-'));
+    try {
+      const adapterRoot = path.join(tempRoot, 'node_modules', '@kb-labs', 'adapters-custom');
+      await fs.mkdir(path.join(adapterRoot, 'dist'), { recursive: true });
+      await fs.mkdir(path.join(tempRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(adapterRoot, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-custom',
+        version: '1.0.0',
+        kb: { adapter: { manifest: './dist/manifest.js' } },
+      }));
+      await fs.writeFile(path.join(tempRoot, '.kb', 'marketplace.lock'), JSON.stringify({
+        adapters: {
+          'custom-manifest-id': {
+            package: '@kb-labs/adapters-custom',
+            resolvedPath: 'node_modules/@kb-labs/adapters-custom',
+            enabled: true,
+            source: 'local',
+          },
+        },
+      }));
+
+      expect(resolveInstalledAdapterPackageRoot('@kb-labs/adapters-custom', tempRoot)).toBe(adapterRoot);
+    } finally {
+      await fs.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
 });

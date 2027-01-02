@@ -518,8 +518,9 @@ func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error
 
 	parent := baseContext(ctx.Ctx)
 	status, invite, err := adminDo(parent, http.MethodPost, "/auth/invites", map[string]any{
-		"email": memberEmail,
-		"role":  "member",
+		"email":    memberEmail,
+		"role":     "member",
+		"authMode": "password",
 	})
 	if err != nil {
 		return fmt.Errorf("invite disposable MCP auth member: %w", err)

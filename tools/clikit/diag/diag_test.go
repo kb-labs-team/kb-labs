@@ -43,16 +43,54 @@ func TestDiagnosticCauseAndReasonRedactCredentialShapes(t *testing.T) {
 		"request failed token=ghp_123456789abcdef",
 		"connect https://deploy-user:super-secret@registry.example.test/v1",
 		"GATEWAY_INTERNAL_SECRET=live-secret-value",
+		`{"apiKey":"sk-secret-value-12345","ok":true}`,
+		`{"access_token":"split-pattern-secret","ok":true}`,
+		`{"private_key":"priv-val","access_key":"acc-val","secretKey":"sec-val","signing-key":"sig-val","clientSecret":"cli-val"}`,
 	} {
 		d := New("KB_RUNTIME_INPUT_INVALID", "Request failed.", WithCause(secret), WithReason(secret))
 		for field, value := range map[string]string{"cause": d.Cause, "reason": d.Reason} {
-			if strings.Contains(value, "ghp_123456789abcdef") || strings.Contains(value, "super-secret") || strings.Contains(value, "live-secret-value") {
-				t.Errorf("%s retained secret from %q: %q", field, secret, value)
+			for _, leak := range []string{
+				"ghp_123456789abcdef",
+				"super-secret",
+				"live-secret-value",
+				"sk-secret-value-12345",
+				"split-pattern-secret",
+				"priv-val",
+				"acc-val",
+				"sec-val",
+				"sig-val",
+				"cli-val",
+			} {
+				if strings.Contains(value, leak) {
+					t.Errorf("%s retained secret %q from %q: %q", field, leak, secret, value)
+				}
 			}
 			if !strings.Contains(value, "[REDACTED]") {
 				t.Errorf("%s was not redacted: %q", field, value)
 			}
 		}
+	}
+}
+
+func TestRedactTextPreservesNonSecretKeysAndJSONLiterals(t *testing.T) {
+	in := `{"registry":"https://registry.npmjs.org","flow":"platform","pluginId":"@kb-labs/release","key":"platform.adapters.llm","scopeKey":"tenant:a","secret":true,"password":false,"token":null,"apiKey":"sk-proj-secret-999"}`
+	got := RedactText(in)
+	for _, keep := range []string{
+		`"registry":"https://registry.npmjs.org"`,
+		`"flow":"platform"`,
+		`"pluginId":"@kb-labs/release"`,
+		`"key":"platform.adapters.llm"`,
+		`"scopeKey":"tenant:a"`,
+		`"secret":true`,
+		`"password":false`,
+		`"token":null`,
+	} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("expected %q preserved in %q", keep, got)
+		}
+	}
+	if strings.Contains(got, "sk-proj-secret-999") {
+		t.Errorf("expected apiKey secret redacted in %q", got)
 	}
 }
 

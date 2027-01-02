@@ -79,6 +79,8 @@ export interface UserAuthMiddlewareDeps {
   authProviderInstances?: AuthProviderInstancesStore;
   trustedProxyCidrs?: readonly string[];
   provisioning?: AccountProvisioningConfig;
+  getProvisioning?: (tenantId?: string) => AccountProvisioningConfig;
+  ensureAuthConfigFresh?: (tenantId: string) => Promise<unknown>;
   cookieSecure?: boolean;
   /** Operator-configured public URL; accepted as a valid Origin behind host-rewriting proxies. */
   publicUrl?: string;
@@ -364,7 +366,7 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
                   protocol: proto,
                 },
                 accountResolver: deps.accountResolver,
-                provisioning: deps.provisioning,
+                provisioning: deps.getProvisioning?.(tenantId) ?? deps.provisioning,
                 ...(concurrentUserId !== undefined
                   ? { concurrentAuthenticatedUserId: concurrentUserId }
                   : {}),
@@ -429,6 +431,15 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
               }
             } catch (err) {
               if (err instanceof GatewayAuthError) {
+                if (err.code === 'KB_AUTH_CONFIG_SYNC_FAILED') {
+                  return reply.code(503).send({
+                    ok: false,
+                    error: createErrorEnvelope('KB_AUTH_CONFIG_SYNC_FAILED', {
+                      message: err.message,
+                      correlationId: String(request.id),
+                    }),
+                  });
+                }
                 if (err.code === 'KB_AUTH_FORBIDDEN') {
                   return sendForbidden(request, reply, 'csrf', err.message);
                 }

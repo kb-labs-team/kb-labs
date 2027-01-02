@@ -315,6 +315,7 @@ function makeFreshStores(docs, opts = {}) {
     projectMemberships,
     policyRevisions,
     idpGroupMappings,
+    authProviderInstances,
     pluginCatalog,
     automationGrants,
     userIdentities,
@@ -369,6 +370,7 @@ async function runTxJitTests() {
   const docs = createSqliteDocumentDatabase({ filename: path.join(dir, 'tx.sqlite') });
   try {
     const s = makeFreshStores(docs);
+    await s.policyRevisions.initializeForNewTenant(TENANT_ID);
     await s.roles.ensureBuiltInRoles(TENANT_ID);
     await s.pluginCatalog.syncInstalledPlugins(TENANT_ID, []);
     await s.projectMemberships.ensureSchema?.();
@@ -436,6 +438,7 @@ async function runInviteRaceTests() {
   const docs = createSqliteDocumentDatabase({ filename: path.join(dir, 'inv.sqlite') });
   try {
     const s = makeFreshStores(docs);
+    await s.policyRevisions.initializeForNewTenant(TENANT_ID);
     await s.roles.ensureBuiltInRoles(TENANT_ID);
     await s.pluginCatalog.syncInstalledPlugins(TENANT_ID, []);
     await s.projectMemberships.ensureSchema?.();
@@ -472,6 +475,7 @@ async function runInviteRaceTests() {
     const inv1 = await s.invites.createInvite({
       tenantId: TENANT_ID,
       email: 'race@corp.test',
+      authMode: 'sso-only',
       role: 'member',
       createdBy: inviter.userId,
       ttlMs: 3_600_000,
@@ -508,6 +512,7 @@ async function runInviteRaceTests() {
     const inv2 = await s.invites.createInvite({
       tenantId: TENANT_ID,
       email: 'revoke-race@corp.test',
+      authMode: 'sso-only',
       role: 'member',
       createdBy: inviter.userId,
       ttlMs: 3_600_000,
@@ -547,6 +552,7 @@ async function runTxRollbackTests() {
   const docs = createSqliteDocumentDatabase({ filename: path.join(dir, 'rb.sqlite') });
   try {
     const s = makeFreshStores(docs);
+    await s.policyRevisions.initializeForNewTenant(TENANT_ID);
     await s.roles.ensureBuiltInRoles(TENANT_ID);
     await s.pluginCatalog.syncInstalledPlugins(TENANT_ID, []);
     await s.projectMemberships.ensureSchema?.();
@@ -612,6 +618,7 @@ async function runPolicyRevisionSplitBrainTests() {
     const w1 = makeFreshStores(docs, { eventBus: new InMemoryEventBus(), kv: new InMemoryKVStore() });
     const w2 = makeFreshStores(docs, { eventBus: new InMemoryEventBus(), kv: new InMemoryKVStore() });
 
+    await w1.policyRevisions.initializeForNewTenant(TENANT_ID);
     await w1.roles.ensureBuiltInRoles(TENANT_ID);
     const user = await w1.users.create({ userId: randomUUID(), tenantId: TENANT_ID, email: 'sb-alice@corp.test', status: 'active' });
     await w1.projectMemberships.setMembership({
@@ -673,6 +680,7 @@ async function runDemotionVsGrantRaceTest() {
   const docs = createSqliteDocumentDatabase({ filename: path.join(dir, 'demote.sqlite') });
   try {
     const s = makeFreshStores(docs);
+    await s.policyRevisions.initializeForNewTenant(TENANT_ID);
     await s.roles.ensureBuiltInRoles(TENANT_ID);
     await s.pluginCatalog.syncInstalledPlugins(TENANT_ID, []);
     await s.projectMemberships.ensureSchema?.();
@@ -997,6 +1005,7 @@ async function withRealWorkflowDaemon(manifests, fn) {
     });
 
     const s = makeFreshStores(docs, { eventBus });
+    await s.policyRevisions.initializeForNewTenant(TENANT_ID);
     await s.roles.ensureBuiltInRoles(TENANT_ID);
     await s.pluginCatalog.syncInstalledPlugins(
       TENANT_ID,
@@ -1504,6 +1513,7 @@ async function runFreshClaimsClockBoundaryTest() {
   const clock = () => nowMs;
   try {
     const s = makeFreshStores(docs, { now: clock });
+    await s.policyRevisions.initializeForNewTenant(TENANT_ID);
     await s.roles.ensureBuiltInRoles(TENANT_ID);
     const providerNs = `ns-fresh-${randomUUID().slice(0, 8)}`;
     await s.authProviderInstances.registerOrVerifyInstance({
@@ -1672,6 +1682,7 @@ async function runRecoverySymlinkAndRollbackTest() {
   const docs = createSqliteDocumentDatabase({ filename: path.join(dir, 'rec.sqlite') });
   try {
     const s = makeFreshStores(docs);
+    await s.policyRevisions.initializeForNewTenant(TENANT_ID);
     await s.roles.ensureBuiltInRoles(TENANT_ID);
     await s.pluginCatalog.syncInstalledPlugins(TENANT_ID, []);
     await s.projectMemberships.ensureSchema?.();
@@ -3485,6 +3496,7 @@ async function main() {
         const seedDocs = createSqliteDocumentDatabase({ filename: body.dbPath });
         try {
           const s = makeFreshStores(seedDocs);
+          await s.policyRevisions.initializeForNewTenant(tenantId);
           await s.roles.ensureBuiltInRoles(tenantId);
           await s.sessions.ensureSchema();
           await s.recoveryTokens.ensureSchema();

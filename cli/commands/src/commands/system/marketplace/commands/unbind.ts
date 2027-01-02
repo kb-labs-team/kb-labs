@@ -1,6 +1,6 @@
 /** Remove an adapter binding from platform config. */
 
-import { configErrorEnvelope, unsetUserConfigValue } from '@kb-labs/core-config';
+import { configErrorEnvelope, setUserConfigValue, unsetUserConfigValue } from '@kb-labs/core-config';
 import { PlatformUserConfigSchema } from '@kb-labs/core-runtime';
 import { defineSystemCommand, throwSystemCataloguedError, throwSystemCommandError, type CommandResult } from '@kb-labs/shared-command-kit';
 import { getContextCwd } from '@kb-labs/shared-cli-ui';
@@ -46,9 +46,10 @@ export const adapterUnbind = defineSystemCommand<Flags, UnbindResult>({
     try {
       const roots = await resolveConfigRoots(getContextCwd(ctx), 'platform');
       const filePath = await userConfigFileForScope(roots, 'platform');
-      const binding = await unsetUserConfigValue({
+      const binding = await setUserConfigValue({
         filePath,
         path: ['platform', 'adapters', slot],
+        value: null,
         schema: PlatformUserConfigSchema,
         dryRun: Boolean(flags['dry-run']),
       });

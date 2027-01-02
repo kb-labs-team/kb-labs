@@ -544,6 +544,7 @@ describe('Bearer user token (from /auth/login/cli) → POST /auth/register', () 
     const inviteRes = await ctx.invites.createInvite({
       email: 'member@test.com',
       tenantId: TENANT_ID,
+      authMode: 'password',
       groupId: 'tenant-member',
       createdBy: 'admin-1',
       ttlMs: HOUR,
@@ -827,6 +828,7 @@ describe('GET /auth/permissions', () => {
     const inviteRes = await ctx.invites.createInvite({
       email: 'perm-member@test.com',
       tenantId: TENANT_ID,
+      authMode: 'password',
       groupId: 'tenant-member',
       createdBy: 'admin-1',
       ttlMs: HOUR,
@@ -896,6 +898,7 @@ describe('POST /auth/activate', () => {
     const inviteRes = await ctx.invites.createInvite({
       email: 'new@test.com',
       tenantId: TENANT_ID,
+      authMode: 'password',
       groupId: 'tenant-member',
       createdBy: 'admin-1',
       ttlMs: HOUR,
@@ -932,7 +935,7 @@ describe('POST /auth/activate', () => {
   // case: S-042.3
   it('returns the catalogued invite error when an activation token is reused', async () => {
     const invite = await ctx.invites.createInvite({
-      email: 'reused@test.com', tenantId: TENANT_ID, groupId: 'tenant-member', createdBy: 'admin-1', ttlMs: HOUR,
+      email: 'reused@test.com', tenantId: TENANT_ID, authMode: 'password', groupId: 'tenant-member', createdBy: 'admin-1', ttlMs: HOUR,
     });
     const payload = { token: invite.activationToken, password: 'NewPassword123!' };
     const accepted = await ctx.app.inject({ method: 'POST', url: '/auth/activate', headers: { host: HOST }, payload });
@@ -945,7 +948,7 @@ describe('POST /auth/activate', () => {
   // case: S-107.4
   it('returns a catalogued password-policy failure without consuming the invite', async () => {
     const invite = await ctx.invites.createInvite({
-      email: 'weak-password@test.com', tenantId: TENANT_ID, groupId: 'tenant-member', createdBy: 'admin-1', ttlMs: HOUR,
+      email: 'weak-password@test.com', tenantId: TENANT_ID, authMode: 'password', groupId: 'tenant-member', createdBy: 'admin-1', ttlMs: HOUR,
     });
     const weak = await ctx.app.inject({
       method: 'POST',
@@ -1326,7 +1329,7 @@ describe('POST /auth/invites (admin only)', () => {
       method: 'POST',
       url: '/auth/invites',
       headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
-      payload: { email: 'newguy@test.com', role: 'member' },
+      payload: { email: 'newguy@test.com', role: 'member', authMode: 'password' },
     });
 
     expect(r.statusCode).toBe(201);
@@ -1349,7 +1352,7 @@ describe('POST /auth/invites (admin only)', () => {
       method: 'POST',
       url: '/auth/invites',
       headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
-      payload: { email: 'dup@test.com', role: 'member' },
+      payload: { email: 'dup@test.com', role: 'member', authMode: 'password' },
     });
     expect(first.statusCode).toBe(201);
 
@@ -1357,7 +1360,7 @@ describe('POST /auth/invites (admin only)', () => {
       method: 'POST',
       url: '/auth/invites',
       headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
-      payload: { email: 'DUP@test.com', role: 'member' },
+      payload: { email: 'DUP@test.com', role: 'member', authMode: 'password' },
     });
     expect(second.statusCode).toBe(409);
     expect(second.json()).toMatchObject({
@@ -1379,7 +1382,7 @@ describe('POST /auth/invites (admin only)', () => {
       method: 'POST',
       url: '/auth/invites',
       headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
-      payload: { email: 'new-admin@example.test', role: 'admin' },
+      payload: { email: 'new-admin@example.test', role: 'admin', authMode: 'password' },
     });
 
     expect(r.statusCode).toBe(201);
@@ -1390,12 +1393,36 @@ describe('POST /auth/invites (admin only)', () => {
     expect(created?.groupId).toBe('tenant-admin');
   });
 
+  // case: S-507.13
+  it('rejects POST /auth/invites without explicit authMode with 400 KB_RUNTIME_INPUT_INVALID', async () => {
+    const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, {
+      email: 'admin@test.com',
+      password: 'Password123!',
+    });
+
+    const r = await ctx.app.inject({
+      method: 'POST',
+      url: '/auth/invites',
+      headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
+      payload: { email: 'no-mode@example.test', role: 'member' },
+    });
+
+    expect(r.statusCode).toBe(400);
+    expect(r.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_RUNTIME_INPUT_INVALID',
+      },
+    });
+  });
+
   // case: S-104.5
   it('returns 403 for a non-admin member', async () => {
     // Create a member via invite flow (they get a real bcrypt hash via activate).
     const inviteRes = await ctx.invites.createInvite({
       email: 'member@test.com',
       tenantId: TENANT_ID,
+      authMode: 'password',
       groupId: 'tenant-member',
       createdBy: 'admin-1',
       ttlMs: HOUR,
@@ -1422,7 +1449,7 @@ describe('POST /auth/invites (admin only)', () => {
       method: 'POST',
       url: '/auth/invites',
       headers: { host: HOST, cookie: memberCookies, 'x-csrf-token': memberCsrf },
-      payload: { email: 'another@test.com', role: 'member' },
+      payload: { email: 'another@test.com', role: 'member', authMode: 'password' },
     });
 
     expect(r.statusCode).toBe(403);
@@ -1493,7 +1520,7 @@ describe('GET /auth/users (admin only)', () => {
   // case: S-104.4
   it('returns the shared authorization envelope with the missing permission', async () => {
     const invite = await ctx.invites.createInvite({
-      email: 'member@test.com', tenantId: TENANT_ID, groupId: 'tenant-member',
+      email: 'member@test.com', tenantId: TENANT_ID, authMode: 'password', groupId: 'tenant-member',
       createdBy: 'admin-1', ttlMs: HOUR,
     });
     await ctx.app.inject({ method: 'POST', url: '/auth/activate', headers: { host: HOST },
@@ -1546,6 +1573,7 @@ describe('POST /auth/users/:id/disable (admin only, CD-1)', () => {
     const inviteRes = await ctx.invites.createInvite({
       email: 'victim@test.com',
       tenantId: TENANT_ID,
+      authMode: 'password',
       groupId: 'tenant-member',
       createdBy: 'admin-1',
       ttlMs: HOUR,
@@ -1641,6 +1669,7 @@ describe('POST /auth/invites/:id/revoke (admin only)', () => {
     const { inviteId } = await ctx.invites.createInvite({
       email: 'tobrevoked@test.com',
       tenantId: TENANT_ID,
+      authMode: 'password',
       groupId: 'tenant-member',
       createdBy: 'admin-1',
       ttlMs: HOUR,
@@ -1666,6 +1695,7 @@ describe('POST /auth/invites/:id/revoke (admin only)', () => {
     const { activationToken, expiresAt } = await ctx.invites.createInvite({
       email: 'expired-invite@test.com',
       tenantId: TENANT_ID,
+      authMode: 'password',
       groupId: 'tenant-member',
       createdBy: 'admin-1',
       ttlMs: 100,
@@ -1757,6 +1787,7 @@ describe('admin endpoints — cross-tenant isolation', () => {
     const { inviteId, activationToken } = await ctx.invites.createInvite({
       email: 'invitee@other.com',
       tenantId: OTHER_TENANT,
+      authMode: 'password',
       groupId: 'tenant-member',
       createdBy: 'someone-else',
       ttlMs: HOUR,

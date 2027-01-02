@@ -104,57 +104,18 @@ scenarios:
             data.assurance: owner-reauthenticated
           noSecret: true
       - id: configure-providers-as-owner
-        name: Apply external auth provider configuration as reauthenticated Owner
+        name: Inspect effective auth provider configuration as authenticated Owner
         cases:
           - S-398.1
         http:
-          method: PUT
+          method: GET
           url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers"
           headers:
             Cookie: "${{ steps.owner-login.out.cookieHeader }}"
-            Origin: "${{ vars.baseUrl }}"
-            Sec-Fetch-Site: same-origin
-            X-CSRF-Token: "${{ steps.owner-login.out.csrfToken }}"
-          json:
-            providers:
-              'email-password':
-                type: email-password
-                enabled: true
-              corp-ldap:
-                type: "${{ vars.verifiedAdapterPackage }}"
-                mode: ldap
-                id: corp-ldap
-                label: "Corporate LDAP"
-                issuer: "ldaps://ldap.corp.test"
-              corp-sso:
-                type: "${{ vars.verifiedAdapterPackage }}"
-                mode: sso
-                id: corp-sso
-                label: "Corporate SSO"
-                issuer: "${{ vars.corpIssuerUrl }}"
-                authorizeUrl: "${{ vars.corpAuthorizeUrl }}"
-                tokenUrl: "${{ vars.corpTokenUrl }}"
-                userinfoUrl: "${{ vars.corpUserinfoUrl }}"
-                redirectUrl: "${{ vars.corpRedirectUrl }}"
-              corp-proxy:
-                type: "${{ vars.verifiedAdapterPackage }}"
-                mode: proxy
-                id: corp-proxy
-                label: "Corporate Proxy"
-                issuer: "https://proxy.corp.test"
-              partner-oidc:
-                type: "${{ vars.verifiedAdapterPackage }}"
-                mode: sso
-                id: partner-oidc
-                label: "Partner OIDC"
-                issuer: "https://partner-idp.example.test"
-                authorizeUrl: "${{ vars.corpAuthorizeUrl }}"
-                tokenUrl: "${{ vars.corpTokenUrl }}"
-                userinfoUrl: "${{ vars.corpUserinfoUrl }}"
-                redirectUrl: "${{ vars.baseUrl }}/auth/oauth/partner-oidc/callback"
         expect:
           status: 200
           contains:
+            - configRevision
             - corp-ldap
             - corp-sso
             - corp-proxy
@@ -221,11 +182,11 @@ scenarios:
           role: admin
           mode: cookie
       - id: reject-provider-activation-as-org-admin
-        name: Reject PUT /api/v1/admin/auth/providers by secondary org-admin
+        name: Reject POST /api/v1/admin/auth/providers by secondary org-admin
         cases:
           - S-398.10
         http:
-          method: PUT
+          method: POST
           url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers"
           headers:
             Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
@@ -233,34 +194,25 @@ scenarios:
             Sec-Fetch-Site: same-origin
             X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
           json:
-            providers:
-              corp-ldap:
-                type: "${{ vars.verifiedAdapterPackage }}"
-                mode: ldap
-                id: corp-ldap
-                label: "Corporate LDAP"
-                issuer: "ldaps://ldap.corp.test"
-              corp-sso:
-                type: "${{ vars.verifiedAdapterPackage }}"
-                mode: sso
-                id: corp-sso
-                label: "Corporate SSO"
-                issuer: "${{ vars.corpIssuerUrl }}"
-                authorizeUrl: "${{ vars.corpAuthorizeUrl }}"
-                tokenUrl: "${{ vars.corpTokenUrl }}"
-                userinfoUrl: "${{ vars.corpUserinfoUrl }}"
-                redirectUrl: "${{ vars.corpRedirectUrl }}"
+            providerId: rogue-oidc
+            displayName: "Rogue OIDC"
+            expectedRevision: "${{ steps.configure-providers-as-owner.out.json.data.configRevision }}"
+            config:
+              issuer: "https://rogue.example.test"
+              clientId: "rogue-client"
+            secret:
+              action: none
         expect:
           status: 409
           contains:
             - KB_AUTH_OWNER_PROTECTED
           noSecret: true
       - id: reject-unverified-adapter-package
-        name: Reject authProvider package violating INV-15 or INV-02 before execution
+        name: Reject invalid OIDC provider configuration targeting metadata IP before activation
         cases:
           - S-398.10
         http:
-          method: PUT
+          method: POST
           url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers"
           headers:
             Cookie: "${{ steps.owner-login.out.cookieHeader }}"
@@ -268,9 +220,14 @@ scenarios:
             Sec-Fetch-Site: same-origin
             X-CSRF-Token: "${{ steps.owner-login.out.csrfToken }}"
           json:
-            providers:
-              corp-bad:
-                type: "${{ vars.invalidAdapterPackage }}"
+            providerId: corp-bad
+            displayName: "Bad OIDC"
+            expectedRevision: "${{ steps.configure-providers-as-owner.out.json.data.configRevision }}"
+            config:
+              issuer: "http://169.254.169.254/latest"
+              clientId: "bad-client"
+            secret:
+              action: none
         expect:
           status: 400
           contains:
@@ -466,15 +423,33 @@ scenarios:
             - inviteId
             - activationUrl
           noSecret: true
+      - id: init-invited-sso-cookie
+        name: Bind passwordless SSO invite token to one-time HttpOnly kb_invite_tx cookie
+        cases:
+          - S-399.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites/start-sso"
+          useAuth: false
+          json:
+            token: "${{ steps.create-passwordless-sso-invite.out.activationToken }}"
+            providerId: corp-sso
+        expect:
+          status: 200
+          contains:
+            - redirectUrl
+          noSecret: true
       - id: start-invited-sso-login
         name: Start OAuth transaction for passwordless SSO invite activation
         cases:
           - S-399.1
         http:
           method: GET
-          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start?inviteToken=${{ steps.create-passwordless-sso-invite.out.activationToken }}"
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start"
           useAuth: false
           followRedirects: false
+          headers:
+            Cookie: "kb_invite_tx=${{ steps.init-invited-sso-cookie.out.cookies.kb_invite_tx }}"
         expect:
           status: 302
           noSecret: true
@@ -621,15 +596,33 @@ scenarios:
             - inviteId
             - activationUrl
           noSecret: true
+      - id: init-unverified-sso-cookie
+        name: Bind unverified-email invite token to kb_invite_tx cookie
+        cases:
+          - S-399.7
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites/start-sso"
+          useAuth: false
+          json:
+            token: "${{ steps.create-unverified-sso-invite.out.activationToken }}"
+            providerId: corp-sso
+        expect:
+          status: 200
+          contains:
+            - redirectUrl
+          noSecret: true
       - id: start-unverified-sso-invite
         name: Start OAuth transaction for unverified email SSO invite activation
         cases:
           - S-399.7
         http:
           method: GET
-          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start?inviteToken=${{ steps.create-unverified-sso-invite.out.activationToken }}"
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start"
           useAuth: false
           followRedirects: false
+          headers:
+            Cookie: "kb_invite_tx=${{ steps.init-unverified-sso-cookie.out.cookies.kb_invite_tx }}"
         expect:
           status: 302
           noSecret: true
@@ -696,33 +689,21 @@ scenarios:
             - inviteId
             - activationUrl
           noSecret: true
-      - id: start-wrong-provider-sso-invite
-        name: Start OAuth transaction on disallowed provider partner-oidc
-        cases:
-          - S-399.7
-        http:
-          method: GET
-          url: "${{ vars.baseUrl }}/auth/oauth/partner-oidc/start?inviteToken=${{ steps.create-wrong-provider-sso-invite.out.activationToken }}"
-          useAuth: false
-          followRedirects: false
-        expect:
-          status: 302
-          noSecret: true
       - id: reject-wrong-provider-sso-invite-activation
-        name: Reject privileged SSO invite callback from disallowed provider partner-oidc
+        name: Reject POST /auth/invites/start-sso on disallowed provider partner-oidc with denial audit
         cases:
           - S-399.7
         http:
-          method: GET
-          url: "${{ vars.baseUrl }}/auth/oauth/partner-oidc/callback?state=${{ steps.start-wrong-provider-sso-invite.out.redirectQuery.state }}&code=${{ vars.ssoWrongProviderCode }}"
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites/start-sso"
           useAuth: false
-          followRedirects: false
-          headers:
-            Cookie: "kb_auth_tx=${{ steps.start-wrong-provider-sso-invite.out.cookies.kb_auth_tx }}"
+          json:
+            token: "${{ steps.create-wrong-provider-sso-invite.out.activationToken }}"
+            providerId: partner-oidc
         expect:
-          status: 302
+          status: 422
           contains:
-            - "/login?error=oauth"
+            - KB_AUTH_INVALID_INVITE
           noSecret: true
       - id: verify-wrong-provider-invite-remains-active
         name: Verify wrong-provider invite remains active with zero identity/binding mutations and denial audit recorded
@@ -772,12 +753,47 @@ scenarios:
           notContains:
             - merged
           noSecret: true
-      - id: reject-retargeted-issuer-takeover
-        name: Reject recycled externalId login after corp-sso issuer URL changes without explicit Owner migration
+      - id: read-revision-before-issuer-guards
+        name: Read current auth configRevision before testing config-managed and immutable-issuer guards
+        cases:
+          - S-399.8
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers"
+          headers:
+            Cookie: "${{ steps.owner-login-identity.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - configRevision
+          noSecret: true
+      - id: reject-config-managed-provider-mutation
+        name: Reject mutating config-owned corp-sso provider via PUT /api/v1/admin/auth/providers/:id
         cases:
           - S-399.8
         http:
           method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers/corp-sso"
+          headers:
+            Cookie: "${{ steps.owner-login-identity.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-identity.out.csrfToken }}"
+          json:
+            expectedRevision: "${{ steps.read-revision-before-issuer-guards.out.json.data.configRevision }}"
+            config:
+              issuer: "${{ vars.retargetedIssuerUrl }}"
+        expect:
+          status: 409
+          contains:
+            - KB_AUTH_CONFIG_MANAGED
+          noSecret: true
+      - id: create-ui-provider-for-issuer-pin-test
+        name: Create UI-managed OIDC provider ui-sso to verify immutable issuer pinning
+        cases:
+          - S-399.8
+        http:
+          method: POST
           url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers"
           headers:
             Cookie: "${{ steps.owner-login-identity.out.cookieHeader }}"
@@ -785,21 +801,59 @@ scenarios:
             Sec-Fetch-Site: same-origin
             X-CSRF-Token: "${{ steps.owner-login-identity.out.csrfToken }}"
           json:
-            providers:
-              corp-sso:
-                type: "${{ vars.verifiedAdapterPackage }}"
-                mode: sso
-                id: corp-sso
-                label: "Corporate SSO"
-                issuer: "${{ vars.retargetedIssuerUrl }}"
-                authorizeUrl: "${{ vars.corpAuthorizeUrl }}"
-                tokenUrl: "${{ vars.corpTokenUrl }}"
-                userinfoUrl: "${{ vars.corpUserinfoUrl }}"
-                redirectUrl: "${{ vars.corpRedirectUrl }}"
+            providerId: ui-sso
+            displayName: "UI SSO Pin Test"
+            expectedRevision: "${{ steps.read-revision-before-issuer-guards.out.json.data.configRevision }}"
+            config:
+              issuer: "https://ui-sso.example.test"
+              clientId: "ui-sso-client"
+              tokenAuthMethod: none
+              pkce: true
+            secret:
+              action: none
+        expect:
+          status: 201
+          contains:
+            - ui-sso
+          noSecret: true
+      - id: reject-retargeted-issuer-takeover
+        name: Reject changing issuer on existing UI-managed provider with 403 KB_AUTH_IDENTITY_CONFLICT
+        cases:
+          - S-399.8
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers/ui-sso"
+          headers:
+            Cookie: "${{ steps.owner-login-identity.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-identity.out.csrfToken }}"
+          json:
+            expectedRevision: "${{ steps.create-ui-provider-for-issuer-pin-test.out.json.data.configRevision }}"
+            config:
+              issuer: "${{ vars.retargetedIssuerUrl }}"
+              clientId: "ui-sso-client"
+              tokenAuthMethod: none
+              pkce: true
         expect:
           status: 403
           contains:
             - KB_AUTH_IDENTITY_CONFLICT
+          noSecret: true
+      - id: cleanup-ui-provider-for-issuer-pin-test
+        name: Delete temporary UI-managed provider ui-sso cleanly
+        http:
+          method: DELETE
+          url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers/ui-sso?expectedRevision=${{ steps.create-ui-provider-for-issuer-pin-test.out.json.data.configRevision }}"
+          headers:
+            Cookie: "${{ steps.owner-login-identity.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-identity.out.csrfToken }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
           noSecret: true
       - id: start-stale-issuer-sso
         name: Start OAuth transaction against mismatched issuer fixture

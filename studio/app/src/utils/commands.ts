@@ -78,6 +78,12 @@ export function getCommands(config: CommandsConfig): Command[] {
       icon: icon('mail'), tags: ['invites', 'members', 'onboarding'], priority: 69 },
     { id: 'nav-roles', title: 'Roles & permissions', category: 'navigation', path: '/admin/roles',
       icon: icon('shield-check'), tags: ['rbac', 'permissions', 'capabilities'], priority: 70 },
+    { id: 'nav-authentication', title: 'Authentication', description: 'Configure SSO, OIDC providers, provisioning, and group mappings',
+      category: 'navigation', path: '/admin/authentication', icon: icon('lock'),
+      tags: ['auth', 'sso', 'oidc', 'keycloak', 'google', 'provisioning', 'groups'], priority: 71 },
+    { id: 'nav-identities', title: 'Sign-in methods', description: 'Manage linked SSO accounts and sign-in methods',
+      category: 'setting', path: '/account/identities', icon: icon('shield-check'),
+      tags: ['auth', 'sso', 'identities', 'link', 'account'], priority: 69 },
     { id: 'nav-state-broker', title: tr('observability.stateBroker.title', 'State Broker'), category: 'navigation',
       path: OBSERVABILITY_PATHS.STATE_BROKER, icon: icon('radio'), priority: 70 },
     { id: 'nav-logs', title: tr('observability.logs.title', 'Logs'), category: 'navigation', path: OBSERVABILITY_PATHS.LOGS,
@@ -121,6 +127,8 @@ export function getCommands(config: CommandsConfig): Command[] {
       case 'nav-users': return access.canViewUsers;
       case 'nav-invites': return access.canViewInvites;
       case 'nav-roles': return Boolean(access.canViewRoles);
+      case 'nav-authentication': return Boolean(access.canViewAuthProviders || access.canManageIdpMappings);
+      case 'nav-identities': return !access.isMachine && !access.isLocalOperator;
       case 'nav-api-tokens': return Boolean(access.canManageApiTokens);
       case 'nav-personal-mcp': return Boolean(access.canManagePersonalConnections);
       case 'nav-project-access': return Boolean(config.canManageProjectAccess);

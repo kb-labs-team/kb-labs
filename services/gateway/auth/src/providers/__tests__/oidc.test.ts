@@ -175,7 +175,7 @@ describe('createOidcProvider — startAuthorization', () => {
     expect(url.searchParams.get('client_id')).toBe(CLIENT_ID);
     expect(url.searchParams.get('redirect_uri')).toBe(REDIRECT_URI);
     expect(url.searchParams.get('response_type')).toBe('code');
-    expect(url.searchParams.get('scope')).toBe('openid email');
+    expect(url.searchParams.get('scope')).toBe('openid email profile');
     expect(url.searchParams.get('state')).toBe('state-1');
     const nonce = url.searchParams.get('nonce');
     expect(nonce).toBeTruthy();
@@ -430,5 +430,223 @@ describe('createOidcProvider — security guarantees', () => {
         makeDeps(makeFetch({ publicJwk: keys.publicJwk })),
       ),
     ).toThrow();
+  });
+
+  it('bypasses 60s operational cache when forceRefresh is true', async () => {
+    let discoveryCalls = 0;
+    const fetchFn = (async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/.well-known/openid-configuration')) {
+        discoveryCalls += 1;
+      }
+      return makeFetch({ publicJwk: keys.publicJwk })(input, init);
+    }) as unknown as typeof globalThis.fetch;
+
+    const provider = createOidcProvider(baseConfig, makeDeps(fetchFn));
+    await provider.getOperationalState();
+    await provider.getOperationalState();
+    expect(discoveryCalls).toBe(1);
+    await provider.getOperationalState({ forceRefresh: true });
+    expect(discoveryCalls).toBe(2);
+  });
+
+  it('supports client_secret_basic and public PKCE none token auth methods', async () => {
+    const idToken = await signIdToken(keys.privateKey);
+    let capturedAuthHeader: string | undefined;
+    let capturedBody = '';
+    const fetchFn = (async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/token')) {
+        capturedAuthHeader = new Headers(init?.headers).get('authorization') ?? undefined;
+        capturedBody = String(init?.body ?? '');
+      }
+      return makeFetch({ publicJwk: keys.publicJwk, idToken })(input, init);
+    }) as unknown as typeof globalThis.fetch;
+
+    const basicProvider = createOidcProvider(
+      { ...baseConfig, tokenAuthMethod: 'client_secret_basic' },
+      makeDeps(fetchFn),
+    );
+    const basicRes = await basicProvider.authenticate(callbackInput());
+    expect(basicRes.ok).toBe(true);
+    expect(capturedAuthHeader).toBe(
+      `Basic ${Buffer.from(`${encodeURIComponent(CLIENT_ID)}:${encodeURIComponent(CLIENT_SECRET)}`).toString('base64')}`,
+    );
+    expect(capturedBody).not.toContain('client_secret=');
+
+    const publicProvider = createOidcProvider(
+      { type: 'oidc', id: 'pub', issuer: ISSUER, clientId: CLIENT_ID, tokenAuthMethod: 'none', pkce: true },
+      makeDeps(fetchFn),
+    );
+    const pubRes = await publicProvider.authenticate({
+      code: 'c',
+      redirectUri: REDIRECT_URI,
+      session: { nonce: NONCE, codeVerifier: 'verifier-123' },
+    });
+    expect(pubRes.ok).toBe(true);
+    expect(capturedBody).toContain('code_verifier=verifier-123');
+    expect(capturedBody).not.toContain('client_secret=');
+  });
+
+  it('enriches nested realm_access.roles from userinfo_endpoint and rejects sub mismatch', async () => {
+    const idToken = await signIdToken(keys.privateKey);
+    let uiSub = SUB;
+    const fetchFn = (async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/.well-known/openid-configuration')) {
+        return new Response(
+          JSON.stringify({
+            issuer: ISSUER,
+            authorization_endpoint: `${ISSUER}/authorize`,
+            token_endpoint: `${ISSUER}/token`,
+            jwks_uri: `${ISSUER}/jwks`,
+            userinfo_endpoint: `${ISSUER}/userinfo`,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url === `${ISSUER}/userinfo`) {
+        return new Response(
+          JSON.stringify({
+            sub: uiSub,
+            email: 'alice@example.com',
+            email_verified: true,
+            name: 'Alice Example',
+            preferred_username: 'alice',
+            realm_access: { roles: ['engineering', 'leads'] },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return makeFetch({ publicJwk: keys.publicJwk, idToken })(input, init);
+    }) as unknown as typeof globalThis.fetch;
+
+    const provider = createOidcProvider(
+      {
+        ...baseConfig,
+        claims: { groups: 'realm_access.roles' },
+        fetchUserInfo: 'always',
+      },
+      makeDeps(fetchFn),
+    );
+    const okRes = await provider.authenticate(callbackInput());
+    expect(okRes).toMatchObject({
+      ok: true,
+      displayName: 'Alice Example',
+      username: 'alice',
+      groups: ['engineering', 'leads'],
+      groupsComplete: true,
+    });
+
+    uiSub = 'attacker-sub';
+    const mismatchRes = await provider.authenticate(callbackInput());
+    expect(mismatchRes).toEqual({ ok: false, reason: 'invalid' });
+  });
+
+  it('marks groupsComplete: false on _claim_names.groups overage and rejects prototype-pollution claim paths', async () => {
+    const exp = Math.floor(Date.now() / 1000) + 300;
+    const overageToken = await new SignJWT({
+      email: 'alice@example.com',
+      email_verified: true,
+      nonce: NONCE,
+      _claim_names: { groups: 'src1' },
+    })
+      .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
+      .setIssuer(ISSUER)
+      .setAudience(CLIENT_ID)
+      .setSubject(SUB)
+      .setIssuedAt()
+      .setExpirationTime(exp)
+      .sign(keys.privateKey);
+
+    const provider = createOidcProvider(
+      baseConfig,
+      makeDeps(makeFetch({ publicJwk: keys.publicJwk, idToken: overageToken })),
+    );
+    const res = await provider.authenticate(callbackInput());
+    expect(res).toMatchObject({ ok: true, groupsComplete: false });
+    if (res.ok) {
+      expect(res.groups).toBeUndefined();
+    }
+
+    expect(() =>
+      createOidcProvider(
+        { ...baseConfig, claims: { groups: '__proto__.polluted' } },
+        makeDeps(makeFetch({ publicJwk: keys.publicJwk })),
+      ),
+    ).toThrow();
+  });
+
+  it('blocks SSRF metadata IPs/hostnames, validates CA PEM, and returns safe testOidcProviderConnection checklist', async () => {
+    const {
+      assertSafeOutboundUrl,
+      isBlockedOutboundIp,
+      validateCaCertPem,
+    } = await import('../oidc-http.js');
+    const { testOidcProviderConnection } = await import('../oidc.js');
+
+    for (const blocked of [
+      '169.254.169.254',
+      '100.100.100.200',
+      '168.63.129.16',
+      '192.0.0.192',
+      '::ffff:169.254.169.254',
+      '::169.254.169.254',
+      '64:ff9b::169.254.169.254',
+      '2002:a9fe:a9fe::1',
+      'fe80::1',
+      'fd00:ec2::254',
+      '0.0.0.0',
+    ]) {
+      expect(isBlockedOutboundIp(blocked), `expected ${blocked} to be blocked`).toBe(true);
+    }
+    for (const allowed of ['10.0.0.5', '192.168.1.10', '127.0.0.1', '::1']) {
+      expect(isBlockedOutboundIp(allowed)).toBe(false);
+    }
+    expect(() => assertSafeOutboundUrl('https://metadata.google.internal/computeMetadata')).toThrow();
+    expect(() => assertSafeOutboundUrl('https://[::ffff:169.254.169.254]/latest')).toThrow();
+    expect(() => assertSafeOutboundUrl('https://[64:ff9b::169.254.169.254]/latest')).toThrow();
+    expect(() => validateCaCertPem('not a pem')).toThrow();
+    expect(() => validateCaCertPem('x'.repeat(70 * 1024))).toThrow();
+
+    const probe = await testOidcProviderConnection(baseConfig, {
+      fetch: makeFetch({ publicJwk: keys.publicJwk }),
+    });
+    expect(probe.ok).toBe(true);
+    expect(probe.checks.map((c) => c.id)).toEqual([
+      'tls_ca',
+      'discovery',
+      'issuer_match',
+      'jwks',
+      'userinfo_endpoint',
+    ]);
+    expect(JSON.stringify(probe)).not.toContain(CLIENT_SECRET);
+
+    // L3: allowInsecureInternalHttp only permits HTTP on internalBackchannelUrl origin, never arbitrary third-party metadata endpoints
+    const thirdPartyHttpFetch = (async (input: Parameters<typeof globalThis.fetch>[0]) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/.well-known/openid-configuration')) {
+        return new Response(
+          JSON.stringify({
+            issuer: ISSUER,
+            authorization_endpoint: `${ISSUER}/authorize`,
+            token_endpoint: 'http://evil-third-party.internal:8080/token',
+            jwks_uri: 'http://keycloak.internal:8080/jwks',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('unexpected', { status: 500 });
+    }) as unknown as typeof globalThis.fetch;
+
+    const badOriginProbe = await testOidcProviderConnection(
+      {
+        ...baseConfig,
+        internalBackchannelUrl: 'http://keycloak.internal:8080',
+        allowInsecureInternalHttp: true,
+      },
+      { fetch: thirdPartyHttpFetch },
+    );
+    expect(badOriginProbe.ok).toBe(false);
   });
 });

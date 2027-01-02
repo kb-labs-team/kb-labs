@@ -673,7 +673,7 @@ export async function initPlatform(
     platform.initResourceBroker(resourceBroker);
 
     // Module loader function - defined before loop so we can pre-load manifests
-    const loadModule = async (modulePath: string): Promise<LoadedAdapterModule> => {
+    const loadModule = async (modulePath: string, slot?: string): Promise<LoadedAdapterModule> => {
       try {
 
         // Parse module path into base package and subpath (same logic as resolveAdapter)
@@ -688,6 +688,10 @@ export async function initPlatform(
         if (adapter && subpath) {
           return await loadDiscoveredAdapterModule(adapter, modulePath);
         } else if (adapter) {
+          const defaultEntrypoint = slot ? adapter.module.manifest?.defaultFor?.[slot] : undefined;
+          if (Array.isArray(defaultEntrypoint) && defaultEntrypoint.length > 0) {
+            return await loadDiscoveredAdapterModule(adapter, [basePkgName, ...defaultEntrypoint].join('/'));
+          }
           // Load base package (no subpath) via package.json#main or dist/index.js
           const mainEntry = await resolvePackageMainEntry(adapter.pkgRoot);
           const module = await import(pathToFileURL(mainEntry).href);
@@ -846,7 +850,7 @@ export async function initPlatform(
 
       try {
         // Pre-load module to access manifest (primary adapter only)
-        const module = await loadModule(primaryAdapter);
+        const module = await loadModule(primaryAdapter, name);
         const baseOptions = (adapterOptions as Record<string, unknown>)[name] ?? {};
         const hostServiceOptions = name === 'cache' && hostServiceEnvironment
           ? { hostServiceEnvironment }
@@ -921,8 +925,8 @@ export async function initPlatform(
     }
 
     const externalAdapterDependencies = new Map<string, unknown>();
-    for (const config of Object.values(adapterConfigs)) {
-      const module = await loadModule(config.module);
+    for (const [slotName, config] of Object.entries(adapterConfigs)) {
+      const module = await loadModule(config.module, slotName);
       for (const dependency of module.manifest.requires?.adapters ?? []) {
         const token = typeof dependency === 'string' ? dependency : dependency.id;
         if (adapterConfigs[token] || platform.getAdapter(token)) {continue;}

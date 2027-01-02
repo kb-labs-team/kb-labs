@@ -1048,7 +1048,7 @@ describe("kb-host project routing", () => {
           "x-csrf-token": csrfCookie(adminBrowserLogin),
           "content-type": "application/json",
         },
-        body: JSON.stringify({ email: "member@example.test", role: "member" }),
+        body: JSON.stringify({ email: "member@example.test", role: "member", authMode: "password" }),
       });
       expect(invite.status).toBe(201);
       const inviteBody = await readUxSuccessResult<{ activationUrl: string }>(invite);

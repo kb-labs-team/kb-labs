@@ -169,6 +169,7 @@ describe('S-381.8 cookieSecure default and gatewayUrl alignment', () => {
     const roleBindings = new RoleBindingsStore(docs, { policyRevisions, legacyMemberships: memberships });
     const authAudit = new PlatformAuditStore(docs);
     const tenantId = 'proxy-tenant';
+    await policyRevisions.initializeForNewTenant(tenantId);
     await roles.ensureBuiltInRoles(tenantId);
     const providers = await loadIdentityProviders(undefined, {
       users,
@@ -292,7 +293,7 @@ describe('S-381.8 cookieSecure default and gatewayUrl alignment', () => {
         cookie: cookieHeader,
         'x-csrf-token': csrfToken,
       },
-      payload: { email: 'invited@proxy.test', role: 'member' },
+      payload: { email: 'invited@proxy.test', role: 'member', authMode: 'password' },
     });
     expect(inviteRes.statusCode, inviteRes.body).toBe(201);
     expect(inviteRes.json().activationUrl.startsWith(`${publicUrl}/activate/`)).toBe(true);
@@ -482,6 +483,7 @@ describe('S-381.8 cookieSecure default and gatewayUrl alignment', () => {
       const roleBindings = new RoleBindingsStore(docs, { policyRevisions, legacyMemberships: memberships });
       const authAudit = new PlatformAuditStore(docs);
       const tenantId = 'test-tenant';
+      await policyRevisions.initializeForNewTenant(tenantId);
       await roles.ensureBuiltInRoles(tenantId);
       const providers = await loadIdentityProviders(undefined, {
         users,
@@ -604,7 +606,7 @@ describe('S-381.8 cookieSecure default and gatewayUrl alignment', () => {
           cookie: cookieHeader,
           'x-csrf-token': csrfToken,
         },
-        payload: { email: 'newuser@example.test', role: 'member' },
+        payload: { email: 'newuser@example.test', role: 'member', authMode: 'password' },
       });
       expect(inviteRes.statusCode, `${scenario.host}: ${inviteRes.body}`).toBe(201);
       const activationUrl: string = inviteRes.json().activationUrl;

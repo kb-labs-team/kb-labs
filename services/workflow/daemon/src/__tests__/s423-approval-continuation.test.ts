@@ -80,6 +80,7 @@ describe('POST /api/v1/runs/:runId/approvals/resolve continuation auth (S-423.3)
     const rbac = createWorkflowDaemonRbacDeps(docs, undefined, {
       defaultTenantId: TENANT_ID,
     });
+    await rbac.policyRevisions.initializeForNewTenant(TENANT_ID);
 
     await rbac.users.create({
       userId: 'u-initiator',

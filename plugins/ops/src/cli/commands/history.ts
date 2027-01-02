@@ -11,7 +11,7 @@ export default defineCommand({
         const since = typeof input.flags['since'] === 'string' ? input.flags['since'] : '24h';
         const entity = typeof input.flags['entity'] === 'string' ? input.flags['entity'] : undefined;
         const history = await getHistory({ hostId: overrides.hostId, since, entity });
-        return { exitCode: 0, result: history };
+        return history;
       } catch (err) {
         return formatOpsFailure(err);
       }

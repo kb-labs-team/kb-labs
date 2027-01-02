@@ -4,8 +4,10 @@ import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import {
   ApiTokensStore,
+  AuthProviderInstancesStore,
   AutomationGrantsStore,
   BUILTIN_ROLE_IDS,
+  IdpGroupMappingsStore,
   PolicyRevisionsStore,
   ProjectMembershipsStore,
   RbacPluginCatalogStore,
@@ -13,6 +15,7 @@ import {
   RolesStore,
   SecurityAuditStore,
   SessionsStore,
+  UserIdentitiesStore,
   UsersStore,
   createPolicyPDP,
 } from '@kb-labs/gateway-auth';
@@ -30,8 +33,11 @@ describe('Wave R6-2 R3-M3 — workflow automations-api grant identity guard', ()
     process.env.GATEWAY_INTERNAL_SECRET = INTERNAL_SECRET;
     const docs = createInMemoryDocumentDatabase();
     const users = new UsersStore(docs);
+    const userIdentities = new UserIdentitiesStore(docs);
+    const authProviderInstances = new AuthProviderInstancesStore(docs);
     const roles = new RolesStore(docs);
     const policyRevisions = new PolicyRevisionsStore(docs);
+    const idpGroupMappings = new IdpGroupMappingsStore(docs, { policyRevisions });
     const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
     const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
     const automationGrants = new AutomationGrantsStore(docs, { policyRevisions });
@@ -39,6 +45,7 @@ describe('Wave R6-2 R3-M3 — workflow automations-api grant identity guard', ()
     const sessions = new SessionsStore(docs, { refreshTtlMs: 3_600_000, graceWindowMs: 5_000 });
     const rbacPluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions });
     const securityAudit = new SecurityAuditStore(docs);
+    await policyRevisions.initializeForNewTenant(TENANT_ID);
     await roles.ensureBuiltInRoles(TENANT_ID);
 
     const owner = await users.create({
@@ -75,9 +82,12 @@ describe('Wave R6-2 R3-M3 — workflow automations-api grant identity guard', ()
         pdp,
         docs,
         users,
+        userIdentities,
+        authProviderInstances,
         roles,
         roleBindings,
         projectMemberships,
+        idpGroupMappings,
         automationGrants,
         rbacPluginCatalog,
         policyRevisions,
@@ -167,8 +177,11 @@ describe('Wave R6-2 R3-M3 — workflow automations-api grant identity guard', ()
     process.env.GATEWAY_INTERNAL_SECRET = INTERNAL_SECRET;
     const docs = createInMemoryDocumentDatabase();
     const users = new UsersStore(docs);
+    const userIdentities = new UserIdentitiesStore(docs);
+    const authProviderInstances = new AuthProviderInstancesStore(docs);
     const roles = new RolesStore(docs);
     const policyRevisions = new PolicyRevisionsStore(docs);
+    const idpGroupMappings = new IdpGroupMappingsStore(docs, { policyRevisions });
     const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
     const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
     const automationGrants = new AutomationGrantsStore(docs, { policyRevisions });
@@ -176,6 +189,7 @@ describe('Wave R6-2 R3-M3 — workflow automations-api grant identity guard', ()
     const sessions = new SessionsStore(docs, { refreshTtlMs: 3_600_000, graceWindowMs: 5_000 });
     const rbacPluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions });
     const securityAudit = new SecurityAuditStore(docs);
+    await policyRevisions.initializeForNewTenant(TENANT_ID);
     await roles.ensureBuiltInRoles(TENANT_ID);
 
     const owner = await users.create({
@@ -213,9 +227,12 @@ describe('Wave R6-2 R3-M3 — workflow automations-api grant identity guard', ()
         pdp,
         docs,
         users,
+        userIdentities,
+        authProviderInstances,
         roles,
         roleBindings,
         projectMemberships,
+        idpGroupMappings,
         automationGrants,
         rbacPluginCatalog,
         policyRevisions,

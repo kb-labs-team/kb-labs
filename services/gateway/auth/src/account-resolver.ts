@@ -41,6 +41,7 @@ import {
 import { assertMinimumAssurance, assertOwnerMutationAllowed } from './iam-guards.js';
 import type { IdpGroupMappingsStore } from './idp-group-mappings-store.js';
 import {
+  assertInviteEligibleForMode,
   assertInviteSnapshotValid,
   normalizeInviteRoles,
   orgInviteSnapshotKey,
@@ -114,6 +115,11 @@ export interface AccountResolverOptions {
   readonly policyRevisions: PolicyRevisionsStore;
   readonly pdp: UnifiedPolicyDecisionPoint;
   readonly audit?: SecurityAuditStore;
+  /** Optional dynamic tenant provisioning resolver (falls back to `input.provisioning`, then `invite-only`). */
+  readonly getProvisioning?: (
+    tenantId: string,
+    tx?: IDocumentTransaction,
+  ) => Promise<AccountProvisioningConfig>;
   readonly projectExists?: (
     tenantId: string,
     projectId: string,
@@ -528,7 +534,16 @@ export class AccountResolver {
             Array.isArray(input.identity.groups) && input.identity.groupsComplete !== false;
 
           await roles.ensureBuiltInRoles(input.tenantId, tx);
-          await policyRevisions.ensureRevision(input.tenantId, tx);
+          const authoritativeRevision = await policyRevisions.getAuthoritativeRevision(
+            input.tenantId,
+            tx,
+          );
+          if (authoritativeRevision === null) {
+            throw new GatewayAuthError(
+              'KB_AUTH_CONFIG_SYNC_FAILED',
+              `Missing authoritative policy revision for tenant "${input.tenantId}".`,
+            );
+          }
 
           // ── Branch 1: Primary `(tenantId, providerNamespaceId, externalId)` Lookup (`S-399.2`, `S-399.6`, `S-399.9`)
           const existingIdentity = await userIdentities.findByExternalSubject(
@@ -619,7 +634,7 @@ export class AccountResolver {
               await input.onBeforeCommitTx(tx);
             }
 
-            let rev = await policyRevisions.getRevision(input.tenantId, tx);
+            let rev = authoritativeRevision;
             if (groupMutated || isAuthoritativeGroups) {
               rev = await policyRevisions.bumpRevision(input.tenantId, {
                 tx,
@@ -725,7 +740,28 @@ export class AccountResolver {
             );
           }
 
-          if (candidateInvite && candidateInvite.authMode !== 'password') {
+          if (candidateInvite && (input.inviteToken || candidateInvite.authMode !== 'password')) {
+            try {
+              assertInviteEligibleForMode(candidateInvite, 'sso', {
+                passwordEnabled: true,
+                providerNamespaceId: input.providerNamespaceId,
+                activeExternalProviderNamespaces: new Set([providerInstance.providerNamespaceId]),
+              });
+            } catch (err) {
+              pendingDenialAudit = {
+                action:
+                  candidateInvite.authMode === 'password'
+                    ? 'auth.invite.mode_mismatch'
+                    : 'auth.invite.provider_not_allowed',
+                code: 'KB_AUTH_INVALID_INVITE',
+                targetId: candidateInvite.inviteId,
+                details: {
+                  providerNamespaceId: input.providerNamespaceId,
+                  authMode: candidateInvite.authMode,
+                },
+              };
+              throw err;
+            }
             return this.activatePasswordlessInvite(
               {
                 invite: candidateInvite,
@@ -829,7 +865,12 @@ export class AccountResolver {
           }
 
           // ── Branch 5: JIT Provisioning vs Invite-Only (`S-399.1`, `S-399.4`, `S-399.11`)
-          const provisioningMode = input.provisioning?.mode ?? 'invite-only';
+          const effectiveProvisioning =
+            input.provisioning ??
+            (this.opts.getProvisioning
+              ? await this.opts.getProvisioning(input.tenantId, tx)
+              : undefined);
+          const provisioningMode = effectiveProvisioning?.mode ?? 'invite-only';
           if (provisioningMode !== 'jit') {
             pendingDenialAudit = {
               action: 'auth.login.uninvited_denied',
@@ -839,6 +880,7 @@ export class AccountResolver {
             throw new GatewayAuthError(
               'KB_AUTH_INVALID_CREDENTIALS',
               'Authentication denied: user is not provisioned in invite-only mode.',
+              { details: { reason: 'uninvited' } },
             );
           }
 
@@ -855,14 +897,15 @@ export class AccountResolver {
             throw new GatewayAuthError(
               'KB_AUTH_INVALID_CREDENTIALS',
               'JIT provisioning requires a verified email or trusted directory identity.',
+              { details: { reason: 'unverified_identity' } },
             );
           }
 
-          if (input.provisioning?.allowedDomains && input.provisioning.allowedDomains.length > 0) {
+          if (effectiveProvisioning?.allowedDomains && effectiveProvisioning.allowedDomains.length > 0) {
             const atIdx = canonicalEmail ? canonicalEmail.lastIndexOf('@') : -1;
             const emailDomain = atIdx > 0 ? canonicalEmail!.slice(atIdx + 1).toLowerCase() : '';
             const allowedSet = new Set(
-              input.provisioning.allowedDomains.map((d) => d.trim().toLowerCase()),
+              effectiveProvisioning.allowedDomains.map((d) => d.trim().toLowerCase()),
             );
             if (!emailDomain || !allowedSet.has(emailDomain)) {
               pendingDenialAudit = {
@@ -873,13 +916,14 @@ export class AccountResolver {
               throw new GatewayAuthError(
                 'KB_AUTH_INVALID_CREDENTIALS',
                 `JIT provisioning denied for domain "${emailDomain || 'none'}".`,
+                { details: { reason: 'domain_not_allowed' } },
               );
             }
           }
 
-          if (input.provisioning?.requiredGroups && input.provisioning.requiredGroups.length > 0) {
+          if (effectiveProvisioning?.requiredGroups && effectiveProvisioning.requiredGroups.length > 0) {
             const groupSet = new Set(isAuthoritativeGroups ? input.identity.groups : []);
-            const hasAllRequired = input.provisioning.requiredGroups.every((g) => groupSet.has(g));
+            const hasAllRequired = effectiveProvisioning.requiredGroups.every((g) => groupSet.has(g));
             if (!hasAllRequired) {
               pendingDenialAudit = {
                 action: 'auth.jit.required_groups_denied',
@@ -888,12 +932,13 @@ export class AccountResolver {
               throw new GatewayAuthError(
                 'KB_AUTH_INVALID_CREDENTIALS',
                 'JIT provisioning denied: required upstream group membership missing.',
+                { details: { reason: 'required_groups_missing' } },
               );
             }
           }
 
           const defaultOrgRoleId =
-            input.provisioning?.defaultOrgRoleId ?? BUILTIN_ROLE_IDS.ORG_MEMBER;
+            effectiveProvisioning?.defaultOrgRoleId ?? BUILTIN_ROLE_IDS.ORG_MEMBER;
           if (
             defaultOrgRoleId === BUILTIN_ROLE_IDS.SYSTEM_OWNER ||
             defaultOrgRoleId === BUILTIN_ROLE_IDS.ORG_ADMIN

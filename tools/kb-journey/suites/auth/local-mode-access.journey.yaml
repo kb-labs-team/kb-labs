@@ -161,9 +161,10 @@ scenarios:
           contains:
             - '"project"'
             - '"id"'
-            - '"root"'
+            - '"path"'
           jsonPath:
             ok: true
+            data.project.path: "${{ vars.registeredProjectDir }}"
           noSecret: true
       - id: local-workflow-defs
         name: List workflow definitions in local mode without a session

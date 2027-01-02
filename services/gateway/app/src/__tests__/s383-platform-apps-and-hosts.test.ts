@@ -112,17 +112,19 @@ async function createHarness(): Promise<TestHarness> {
   const invites = new InvitesStore(docs);
   const authAudit = new PlatformAuditStore(docs);
   const providers = new ProviderRegistry();
+  const policyRevisions = new PolicyRevisionsStore(docs);
+  const tenantId = 'tenant-a';
+  await policyRevisions.initializeForNewTenant(tenantId);
   const pdp = createPolicyPDP({
     users,
     roles: new RolesStore(docs),
     roleBindings: new RoleBindingsStore(docs),
     projectMemberships: new ProjectMembershipsStore(docs),
-    policyRevisions: new PolicyRevisionsStore(docs),
+    policyRevisions,
     legacyMemberships: memberships,
     apiTokens,
   });
   const tenantResolver = createTenantResolver({ pattern: '{tenant}.kblabs.test' });
-  const tenantId = 'tenant-a';
 
   const admin = await users.create({ userId: 'admin-1', email: 'admin@tenant-a.test', tenantId, status: 'active' });
   await memberships.addMembership({ userId: admin.userId, tenantId, groupId: 'tenant-admin' });

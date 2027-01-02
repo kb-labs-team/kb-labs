@@ -385,17 +385,56 @@ describe('resolveDiscoveredAdapterDefaults', () => {
 
   it('allows a required secret credential with an environment source as an implicit default', () => {
     const openai = discovered('@kb-labs/adapters-openai', {
-      defaultFor: { llm: ['llm'] },
-      schema: 'kb.adapter/1', implements: 'ILLM',
+      defaultFor: { embeddings: ['embeddings'] },
+      schema: 'kb.adapter/1', implements: 'IEmbeddings',
       configSchema: {
         apiKey: { type: 'string', required: true, secret: true, env: 'OPENAI_API_KEY' },
-        model: { type: 'string', default: 'gpt-4o' },
+        model: { type: 'string', default: 'text-embedding-3-small' },
       },
     });
     const resolved = resolveDiscoveredAdapterDefaults({ adapters: {}, adapterOptions: {} },
       new Map([[openai.packageName, openai]]), '/project');
 
-    expect(resolved.adapters.llm).toBe('@kb-labs/adapters-openai/llm');
+    expect(resolved.adapters.embeddings).toBe('@kb-labs/adapters-openai/embeddings');
+  });
+
+  it('normalizes a bare configured package to its manifest defaultFor subpath for the slot', () => {
+    const openai = discovered('@kb-labs/adapters-openai', {
+      defaultFor: { embeddings: ['embeddings'] },
+      schema: 'kb.adapter/1', implements: 'ILLM',
+      configSchema: { model: { type: 'string', default: 'gpt-4o' } },
+    });
+    const embeddingsManifest: AdapterManifest = {
+      schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: '@kb-labs/adapters-openai/embeddings',
+      name: 'embeddings', version: '1.0.0', type: 'core', networkRequired: true,
+      implements: 'IEmbeddings',
+      configSchema: { model: { type: 'string', default: 'text-embedding-3-small' } },
+    };
+    openai.entrypointManifests = {
+      '': openai.module.manifest,
+      embeddings: embeddingsManifest,
+    };
+
+    const resolved = resolveDiscoveredAdapterDefaults({
+      adapters: { embeddings: '@kb-labs/adapters-openai' }, adapterOptions: {},
+    }, new Map([[openai.packageName, openai]]), '/project');
+
+    expect(resolved.adapters.embeddings).toBe('@kb-labs/adapters-openai/embeddings');
+    expect(resolved.adapterOptions.embeddings).toEqual({ model: 'text-embedding-3-small' });
+  });
+
+  it('preserves explicit null unbind and does not rebind slots with preferInstalledDefault false', () => {
+    const openai = discovered('@kb-labs/adapters-openai', {
+      defaultFor: { llm: ['llm'], embeddings: ['embeddings'] },
+      schema: 'kb.adapter/1', implements: 'ILLM',
+    });
+
+    const unbound = resolveDiscoveredAdapterDefaults({
+      adapters: { embeddings: null }, adapterOptions: {},
+    }, new Map([[openai.packageName, openai]]), '/project');
+
+    expect(unbound.adapters.embeddings).toBeNull();
+    expect(unbound.adapters).not.toHaveProperty('llm');
   });
 });
 

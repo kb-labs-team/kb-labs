@@ -27,16 +27,31 @@ import (
 
 var (
 	secretAssignment = regexp.MustCompile(`(?i)(\b[A-Z0-9_]*(PASSWORD|TOKEN|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY)[A-Z0-9_]*\s*=\s*)[^\s]+`)
-	secretJSONField  = regexp.MustCompile(`(?i)(["']?(password|token|secret|apiKey|key)["']?\s*:\s*)("[^"\\]*(\\.[^"\\]*)*"|'[^']*'|[^,}\]\s]+)`)
-	urlCredentials   = regexp.MustCompile(`(?i)(https?://)[^/@\s:]+:[^/@\s]+@`)
+	secretJSONField  = regexp.MustCompile(`(?i)(["'](?:[a-z0-9_-]*(?:password|token|secret)|api[-_]?key|private[-_]?key|access[-_]?key|secret[-_]?key|signing[-_]?key)["']\s*:\s*|\b(?:[a-z0-9_-]*(?:password|token|secret)|api[-_]?key|private[-_]?key|access[-_]?key|secret[-_]?key|signing[-_]?key)\s*:\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^,}\]\s]+)`)
+	urlCredentials   = regexp.MustCompile(`(?i)(https?://)[^/@\s:"',}\])<>;]+:[^/@\s"',}\])<>;]+@`)
 )
+
+func isJSONLiteralScalar(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "false", "null":
+		return true
+	default:
+		return false
+	}
+}
 
 // RedactText removes common credential forms before diagnostic text reaches
 // human or machine output. Secret values supplied by a runtime are handled by
 // that runtime's value-aware log/dossier redactor.
 func RedactText(value string) string {
 	value = secretAssignment.ReplaceAllString(value, `${1}"[REDACTED]"`)
-	value = secretJSONField.ReplaceAllString(value, `${1}"[REDACTED]"`)
+	value = secretJSONField.ReplaceAllStringFunc(value, func(match string) string {
+		parts := secretJSONField.FindStringSubmatch(match)
+		if len(parts) != 3 || isJSONLiteralScalar(parts[2]) {
+			return match
+		}
+		return parts[1] + `"[REDACTED]"`
+	})
 	return urlCredentials.ReplaceAllString(value, `${1}[REDACTED]@`)
 }
 

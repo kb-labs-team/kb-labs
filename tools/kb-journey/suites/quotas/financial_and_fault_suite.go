@@ -133,7 +133,7 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 			return fmt.Errorf("S-499.5: before stats: %w", err)
 		}
 		streamResp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
-			"model":          "gpt-4o-mini",
+			"model":          "small",
 			"max_tokens":     64,
 			"stream":         true,
 			"stream_options": map[string]any{"include_usage": true},
@@ -201,7 +201,7 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 		}
 		start := time.Now()
 		resp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "quota check"}},
 		}, nil)
@@ -245,6 +245,17 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 					policyID, _ = first["policyId"].(string)
 				}
 			}
+		}
+		if policyID == "" {
+			setRes, err := runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "set", "--scope", "tenant", "--metric", "ai.cost_nano_usd", "--window", "day", "--limit", "$15", "--mode", "hard", "--thresholds", "80,100", "--json")
+			if err != nil {
+				return err
+			}
+			setDoc, err := requireJSONStatus(ctx, resolved, setRes, 0, "S-499.8")
+			if err != nil {
+				return err
+			}
+			policyID = extractPolicyID(setDoc)
 		}
 		if policyID == "" {
 			return fmt.Errorf("S-499.8: no policyId available to exercise reset-window against %s", base)
@@ -346,7 +357,7 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 			return err
 		}
 		resp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "shared pool check"}},
 		}, nil)
@@ -375,7 +386,7 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 			return err
 		}
 		resp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
-			"model":          "gpt-4o-mini",
+			"model":          "small",
 			"stream":         true,
 			"stream_options": map[string]any{"include_usage": true},
 			"max_tokens":     32,
@@ -408,7 +419,7 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 			_ = configureLLMTestService(ctx, resolved, map[string]any{"chatFaults": map[string]string{}})
 		}()
 		failResp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "pre-gen 503"}},
 		}, nil)
@@ -468,7 +479,7 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 			return err
 		}
 		resp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 24,
 			"messages":   []map[string]string{{"role": "user", "content": "Contact alice@example.com for status"}},
 		}, nil)
@@ -638,7 +649,7 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 		}()
 
 		dropResp, dropErr := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
-			"model":      "gpt-4o-mini",
+			"model":      "small",
 			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "post write drop check"}},
 		}, nil)
@@ -799,7 +810,7 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 			go func(idx int) {
 				defer wg.Done()
 				resp, reqErr := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
-					"model":      "gpt-4o-mini",
+					"model":      "small",
 					"max_tokens": 16,
 					"messages":   []map[string]string{{"role": "user", "content": fmt.Sprintf("barrier-%d", idx)}},
 				}, nil)

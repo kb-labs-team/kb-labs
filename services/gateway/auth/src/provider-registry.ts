@@ -115,6 +115,7 @@ export interface NormalizedAuthAdapter {
   readonly id: string;
   readonly kind: GatewayProviderPublicDescriptor['kind'];
   readonly label?: string;
+  readonly preset?: string;
   readonly raw: IAuthAdapter;
   readonly supportsCredentials: boolean;
   readonly supportsRedirect: boolean;
@@ -123,7 +124,7 @@ export interface NormalizedAuthAdapter {
   readonly fields?: readonly AuthCredentialFieldSchema[];
   readonly identityHeaderNames: readonly string[];
   readonly upstreamLogoutUrl?: string;
-  getOperationalState(): Promise<IdentityProviderOperationalState>;
+  getOperationalState(options?: { readonly forceRefresh?: boolean }): Promise<IdentityProviderOperationalState>;
   getPublicDescriptor(options?: { readonly tenantId?: string }): GatewayProviderPublicDescriptor;
   authenticateCredentials(
     rawCredentials: unknown,
@@ -326,10 +327,12 @@ export function normalizeAuthAdapter(adapter: IAuthAdapter): NormalizedAuthAdapt
     const supportsFreshReauth = (redirFlow as { readonly supportsFreshReauth?: boolean } | undefined)
       ?.supportsFreshReauth;
 
+    const adapterPreset = (adapter as { readonly preset?: string }).preset;
     return {
       id: adapter.id,
       kind: primaryKind,
       label: adapter.label,
+      ...(adapterPreset !== undefined ? { preset: adapterPreset } : {}),
       raw: adapter,
       supportsCredentials: Boolean(credFlow),
       supportsRedirect: Boolean(redirFlow),
@@ -338,7 +341,7 @@ export function normalizeAuthAdapter(adapter: IAuthAdapter): NormalizedAuthAdapt
       fields,
       identityHeaderNames: reqFlow ? [...reqFlow.identityHeaderNames] : [],
       upstreamLogoutUrl: reqFlow?.upstreamLogoutUrl,
-      getOperationalState: () => adapter.getOperationalState(),
+      getOperationalState: (options) => adapter.getOperationalState(options),
       getPublicDescriptor(options): GatewayProviderPublicDescriptor {
         const custom = adapter.getPublicDescriptor?.(options);
         // Strip everything outside the strict public zero-secret contract (`S-398.1`).
@@ -347,6 +350,9 @@ export function normalizeAuthAdapter(adapter: IAuthAdapter): NormalizedAuthAdapt
           kind: custom?.kind ?? primaryKind,
           ...(custom?.label ?? adapter.label
             ? { label: custom?.label ?? adapter.label }
+            : {}),
+          ...(custom?.preset ?? adapterPreset
+            ? { preset: custom?.preset ?? adapterPreset }
             : {}),
           flows: [...activeFlows],
           ...(fields ? { fields } : {}),
@@ -417,22 +423,25 @@ export function normalizeAuthAdapter(adapter: IAuthAdapter): NormalizedAuthAdapt
 
   if (isCredentialsProvider(adapter)) {
     const fields = adapter.fields.map(sanitizeFieldSchema);
+    const adapterPreset = (adapter as { readonly preset?: string }).preset;
     return {
       id: adapter.id,
       kind: 'credentials',
       label: adapter.label,
+      ...(adapterPreset !== undefined ? { preset: adapterPreset } : {}),
       raw: adapter,
       supportsCredentials: true,
       supportsRedirect: false,
       supportsRequest: false,
       fields,
       identityHeaderNames: [],
-      getOperationalState: () => adapter.getOperationalState(),
+      getOperationalState: (options) => adapter.getOperationalState(options),
       getPublicDescriptor(): GatewayProviderPublicDescriptor {
         return {
           id: adapter.id,
           kind: 'credentials',
           ...(adapter.label !== undefined ? { label: adapter.label } : {}),
+          ...(adapterPreset !== undefined ? { preset: adapterPreset } : {}),
           flows: ['credentials'],
           fields,
         };
@@ -468,22 +477,25 @@ export function normalizeAuthAdapter(adapter: IAuthAdapter): NormalizedAuthAdapt
   }
 
   if (isRequestProvider(adapter)) {
+    const adapterPreset = (adapter as { readonly preset?: string }).preset;
     return {
       id: adapter.id,
       kind: 'request',
       label: adapter.label,
+      ...(adapterPreset !== undefined ? { preset: adapterPreset } : {}),
       raw: adapter,
       supportsCredentials: false,
       supportsRedirect: false,
       supportsRequest: true,
       identityHeaderNames: [...adapter.identityHeaderNames],
       upstreamLogoutUrl: adapter.upstreamLogoutUrl,
-      getOperationalState: () => adapter.getOperationalState(),
+      getOperationalState: (options) => adapter.getOperationalState(options),
       getPublicDescriptor(): GatewayProviderPublicDescriptor {
         return {
           id: adapter.id,
           kind: 'request',
           ...(adapter.label !== undefined ? { label: adapter.label } : {}),
+          ...(adapterPreset !== undefined ? { preset: adapterPreset } : {}),
           flows: ['request'],
           ...(adapter.upstreamLogoutUrl !== undefined
             ? { upstreamLogoutUrl: adapter.upstreamLogoutUrl }
@@ -517,20 +529,23 @@ export function normalizeAuthAdapter(adapter: IAuthAdapter): NormalizedAuthAdapt
 
   // Legacy `IIdentityProvider` (`kind: 'password' | 'redirect'`)
   if (adapter.kind === 'password') {
+    const adapterLabel = (adapter as { readonly label?: string }).label;
     return {
       id: adapter.id,
       kind: 'password',
+      ...(adapterLabel !== undefined ? { label: adapterLabel } : {}),
       raw: adapter,
       supportsCredentials: true,
       supportsRedirect: false,
       supportsRequest: false,
       fields: LEGACY_PASSWORD_FIELDS,
       identityHeaderNames: [],
-      getOperationalState: () => adapter.getOperationalState(),
+      getOperationalState: (options) => adapter.getOperationalState(options),
       getPublicDescriptor(): GatewayProviderPublicDescriptor {
         return {
           id: adapter.id,
           kind: 'password',
+          ...(adapterLabel !== undefined ? { label: adapterLabel } : {}),
           flows: ['credentials'],
           fields: LEGACY_PASSWORD_FIELDS,
         };
@@ -564,20 +579,26 @@ export function normalizeAuthAdapter(adapter: IAuthAdapter): NormalizedAuthAdapt
   // `adapter.kind === 'redirect'`
   const supportsFreshReauth = (adapter as { readonly supportsFreshReauth?: boolean })
     .supportsFreshReauth;
+  const adapterLabel = (adapter as { readonly label?: string }).label;
+  const adapterPreset = (adapter as { readonly preset?: string }).preset;
   return {
     id: adapter.id,
     kind: 'redirect',
+    ...(adapterLabel !== undefined ? { label: adapterLabel } : {}),
+    ...(adapterPreset !== undefined ? { preset: adapterPreset } : {}),
     raw: adapter,
     supportsCredentials: false,
     supportsRedirect: true,
     supportsRequest: false,
     ...(supportsFreshReauth !== undefined ? { supportsFreshReauth } : {}),
     identityHeaderNames: [],
-    getOperationalState: () => adapter.getOperationalState(),
+    getOperationalState: (options) => adapter.getOperationalState(options),
     getPublicDescriptor(): GatewayProviderPublicDescriptor {
       return {
         id: adapter.id,
         kind: 'redirect',
+        ...(adapterLabel !== undefined ? { label: adapterLabel } : {}),
+        ...(adapterPreset !== undefined ? { preset: adapterPreset } : {}),
         flows: ['redirect'],
         expectedCallbackMethod: 'GET',
         ...(supportsFreshReauth !== undefined ? { supportsFreshReauth } : {}),
@@ -615,10 +636,15 @@ export function normalizeAuthAdapter(adapter: IAuthAdapter): NormalizedAuthAdapt
 export class ProviderRegistry {
   private readonly normalized = new Map<string, NormalizedAuthAdapter>();
   private readonly legacyViews = new Map<string, IIdentityProvider>();
+  private readonly disposers: Array<() => Promise<void> | void> = [];
 
   register(provider: IAuthAdapter): void {
     if (this.normalized.has(provider.id)) {
       throw new Error(`provider-registry: id "${provider.id}" is already registered`);
+    }
+    const maybeDisposable = provider as IAuthAdapter & { dispose?: () => Promise<void> | void };
+    if (typeof maybeDisposable.dispose === 'function') {
+      this.disposers.push(() => maybeDisposable.dispose!());
     }
     const norm = normalizeAuthAdapter(provider);
     this.normalized.set(provider.id, norm);
@@ -631,7 +657,7 @@ export class ProviderRegistry {
       const bridged: IIdentityProvider = {
         id: norm.id,
         kind: 'password',
-        getOperationalState: () => norm.getOperationalState(),
+        getOperationalState: (options) => norm.getOperationalState(options),
         async authenticate(input, options) {
           const res = await norm.authenticateCredentials(input, options);
           if (!res.ok) {
@@ -673,7 +699,7 @@ export class ProviderRegistry {
         ...(norm.supportsFreshReauth !== undefined
           ? { supportsFreshReauth: norm.supportsFreshReauth }
           : {}),
-        getOperationalState: () => norm.getOperationalState(),
+        getOperationalState: (options) => norm.getOperationalState(options),
         startAuthorization: (ctx) => norm.startRedirect(ctx),
         async authenticate(input, options) {
           const record = (input && typeof input === 'object' ? input : {}) as Record<
@@ -736,6 +762,10 @@ export class ProviderRegistry {
     return this.normalized.has(id);
   }
 
+  async dispose(): Promise<void> {
+    await Promise.allSettled(this.disposers.map((fn) => Promise.resolve(fn())));
+  }
+
   list(): ProviderSummary[] {
     return [...this.normalized.values()].map((p) => ({ id: p.id, kind: p.kind }));
   }
@@ -767,13 +797,77 @@ export class ProviderRegistry {
     return [...names];
   }
 
-  async operationalList(): Promise<ProviderInfo[]> {
+  async operationalList(options?: {
+    readonly forceRefresh?: boolean;
+    readonly timeoutMs?: number;
+  }): Promise<ProviderInfo[]> {
     return Promise.all(
       [...this.normalized.values()].map(async (provider) => ({
         id: provider.id,
         kind: provider.kind,
-        operational: await provider.getOperationalState(),
+        operational: options?.forceRefresh
+          ? await evaluateLiveOperationalState(provider, { timeoutMs: options.timeoutMs })
+          : await safeGetOperationalState(provider, options?.timeoutMs),
       })),
     );
   }
+}
+
+const DEFAULT_OPERATIONAL_PROBE_TIMEOUT_MS = 5_000;
+
+async function safeGetOperationalState(
+  provider: NormalizedAuthAdapter,
+  timeoutMs: number = DEFAULT_OPERATIONAL_PROBE_TIMEOUT_MS,
+): Promise<IdentityProviderOperationalState> {
+  try {
+    return await withTimeout(provider.getOperationalState(), timeoutMs);
+  } catch {
+    return { state: 'indeterminate', checkedAt: Date.now() };
+  }
+}
+
+/**
+ * Execute a forced live operational probe (`{ forceRefresh: true }`) before
+ * entering a DB write transaction (`S-507.8`). Any error, timeout, missing
+ * `checkedAt`, or stale `checkedAt < probeStartedAt` is classified
+ * `indeterminate` (never counted as proven-operational for anti-lockout).
+ */
+export async function evaluateLiveOperationalState(
+  provider: Pick<NormalizedAuthAdapter, 'getOperationalState'>,
+  options: { readonly timeoutMs?: number } = {},
+): Promise<IdentityProviderOperationalState> {
+  const probeStartedAt = Date.now();
+  const timeoutMs = options.timeoutMs ?? DEFAULT_OPERATIONAL_PROBE_TIMEOUT_MS;
+  try {
+    const state = await withTimeout(provider.getOperationalState({ forceRefresh: true }), timeoutMs);
+    if (
+      !state ||
+      typeof state.checkedAt !== 'number' ||
+      !Number.isFinite(state.checkedAt) ||
+      state.checkedAt < probeStartedAt
+    ) {
+      return { state: 'indeterminate', checkedAt: Date.now() };
+    }
+    return state;
+  } catch {
+    return { state: 'indeterminate', checkedAt: Date.now() };
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`operational state probe timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }

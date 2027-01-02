@@ -54,6 +54,7 @@ export interface CatalogPlatformPermission {
   id: string;
   title: string;
   description?: string;
+  scope?: 'organization' | 'project' | 'self';
 }
 
 export interface CatalogPluginCapability {
@@ -79,7 +80,7 @@ interface RawCatalogPluginCapability {
 
 interface RawCatalogResponse {
   platformPermissions?: ReadonlyArray<
-    string | { id: string; title?: string; description?: string }
+    string | { id: string; title?: string; description?: string; scope?: 'organization' | 'project' | 'self' }
   >;
   plugins?: ReadonlyArray<{
     pluginId: string;
@@ -108,7 +109,12 @@ function normalizePlatformPermissions(
     return {
       id,
       title,
-      ...(typeof entry === 'string' ? {} : { description: entry.description }),
+      ...(typeof entry === 'string'
+        ? {}
+        : {
+            description: entry.description,
+            ...(entry.scope ? { scope: entry.scope } : {}),
+          }),
     };
   });
 }
@@ -188,7 +194,11 @@ const DOMAIN_ORDER: readonly PermissionDomainKey[] = [
 ];
 
 function classifyPermissionDomain(permissionId: string): PermissionDomainKey {
-  if (permissionId.startsWith('projects:') || permissionId.startsWith('project:')) {
+  if (
+    permissionId.startsWith('projects:') ||
+    permissionId.startsWith('project:') ||
+    permissionId.startsWith('project-log-summary:')
+  ) {
     return 'projects';
   }
   if (permissionId.startsWith('workflows:') || permissionId.startsWith('workflow:')) {
@@ -204,6 +214,8 @@ function classifyPermissionDomain(permissionId: string): PermissionDomainKey {
   if (
     permissionId.startsWith('platform:') ||
     permissionId.startsWith('platform-settings:') ||
+    permissionId.startsWith('platform-updates:') ||
+    permissionId.startsWith('quotas:') ||
     permissionId.startsWith('observability:') ||
     permissionId.startsWith('analytics:') ||
     permissionId.startsWith('activity:') ||
@@ -361,7 +373,7 @@ function RolesMatrix() {
     setDraftDescription('');
     setDraftScope('project');
     window.requestAnimationFrame(() => {
-      editorSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      editorSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     });
     setDraftPermissions(new Set());
     setSearchQuery('');
@@ -955,6 +967,22 @@ function RolesMatrix() {
                           onChange={(val) => {
                             if (val === 'organization' || val === 'project') {
                               setDraftScope(val);
+                              if (val === 'project') {
+                                const orgOnlyIds = new Set(
+                                  platformPermissions
+                                    .filter((p) => p.scope === 'organization')
+                                    .map((p) => p.id),
+                                );
+                                if (orgOnlyIds.size > 0) {
+                                  setDraftPermissions((prev) => {
+                                    const next = new Set(prev);
+                                    for (const orgId of orgOnlyIds) {
+                                      next.delete(orgId);
+                                    }
+                                    return next;
+                                  });
+                                }
+                              }
                             }
                           }}
                         />
@@ -1051,9 +1079,23 @@ function RolesMatrix() {
                         </div>
                         <div className={styles.permissionGrid}>
                           {group.items.map((perm) => {
+                            const activeRoleScope = creatingNew
+                              ? draftScope
+                              : selectedRole?.scope ?? 'project';
                             const checked = hasWildcard || draftPermissions.has(perm.id);
                             const outOfCeiling = !callerCanGrant(perm.id);
-                            const disabled = !canManageRoles || isImmutable || outOfCeiling || saving;
+                            const outOfRoleScope =
+                              activeRoleScope === 'project' && perm.scope === 'organization';
+                            const ownerExclusive =
+                              perm.id === PERMISSIONS.AUTH_PROVIDERS_MANAGE &&
+                              selectedRole?.slug !== 'system:owner';
+                            const disabled =
+                              !canManageRoles ||
+                              isImmutable ||
+                              outOfCeiling ||
+                              outOfRoleScope ||
+                              ownerExclusive ||
+                              saving;
                             const displayTitle = formatPermissionTitle(perm);
                             return (
                               <div key={perm.id} className={styles.permissionRow}>

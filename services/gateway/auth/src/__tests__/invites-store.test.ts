@@ -41,6 +41,7 @@ describe('createInvite', () => {
       email: 'alice@example.com',
       tenantId: t1,
       groupId: 'tenant-member',
+      authMode: 'password',
       createdBy: 'admin-1',
       ttlMs: HOUR,
     });
@@ -55,6 +56,7 @@ describe('createInvite', () => {
       email: '  ALICE@EXAMPLE.COM  ',
       tenantId: t1,
       groupId: 'tenant-member',
+      authMode: 'password',
       createdBy: 'admin-1',
       ttlMs: HOUR,
     });
@@ -68,6 +70,7 @@ describe('createInvite', () => {
       email: 'alice@example.com',
       tenantId: t1,
       groupId: 'tenant-member',
+      authMode: 'password',
       createdBy: 'admin-1',
       ttlMs: HOUR,
     });
@@ -92,6 +95,7 @@ describe('createInvite', () => {
       email: 'alice@example.com',
       tenantId: t1,
       groupId: 'tenant-member',
+      authMode: 'password',
       createdBy: 'admin-1',
       ttlMs: HOUR,
     });
@@ -100,6 +104,7 @@ describe('createInvite', () => {
         email: 'ALICE@example.com',
         tenantId: t1,
         groupId: 'tenant-member',
+        authMode: 'password',
         createdBy: 'admin-1',
         ttlMs: HOUR,
       }),
@@ -111,35 +116,35 @@ describe('createInvite', () => {
 
   it('allows a new invite for the same email in a different tenant', async () => {
     await invites.createInvite({
-      email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+      email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
     });
     await expect(
       invites.createInvite({
-        email: 'alice@example.com', tenantId: t2, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+        email: 'alice@example.com', tenantId: t2, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
       }),
     ).resolves.not.toThrow();
   });
 
   it('allows a new invite after the previous one was consumed', async () => {
     const first = await invites.createInvite({
-      email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+      email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
     });
     await invites.consume(first.inviteId);
     await expect(
       invites.createInvite({
-        email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+        email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
       }),
     ).resolves.not.toThrow();
   });
 
   it('allows a new invite after the previous one was revoked', async () => {
     const first = await invites.createInvite({
-      email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+      email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
     });
     await invites.revoke(first.inviteId);
     await expect(
       invites.createInvite({
-        email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+        email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
       }),
     ).resolves.not.toThrow();
   });
@@ -148,7 +153,7 @@ describe('createInvite', () => {
 describe('findByToken', () => {
   it('hashes input and finds the invite', async () => {
     const { activationToken, inviteId } = await invites.createInvite({
-      email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+      email: 'alice@example.com', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
     });
     const found = await invites.findByToken(activationToken);
     expect(found.kind).toBe('ok');
@@ -167,7 +172,7 @@ describe('findByToken', () => {
 
   it('returns invalid after consume (one-shot)', async () => {
     const { activationToken, inviteId } = await invites.createInvite({
-      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
     });
     await invites.consume(inviteId);
     expect((await invites.findByToken(activationToken)).kind).toBe('invalid');
@@ -175,7 +180,7 @@ describe('findByToken', () => {
 
   it('returns invalid after revoke', async () => {
     const { activationToken, inviteId } = await invites.createInvite({
-      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
     });
     await invites.revoke(inviteId);
     expect((await invites.findByToken(activationToken)).kind).toBe('invalid');
@@ -183,7 +188,7 @@ describe('findByToken', () => {
 
   it('returns invalid for an expired invite even if TTL sweep has not run (CD-9)', async () => {
     const { activationToken } = await invites.createInvite({
-      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: 1,
+      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: 1,
     });
     await new Promise<void>(r => { setTimeout(r, 10); });
     expect((await invites.findByToken(activationToken)).kind).toBe('invalid');
@@ -201,7 +206,7 @@ describe('consume / revoke idempotency', () => {
 
   it('consuming an already-used invite is a no-op', async () => {
     const { inviteId } = await invites.createInvite({
-      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
     });
     await invites.consume(inviteId);
     await expect(invites.consume(inviteId)).resolves.not.toThrow();
@@ -211,7 +216,7 @@ describe('consume / revoke idempotency', () => {
 describe('consume atomicity (TOCTOU guard)', () => {
   it('returns true for the first consume, false for a repeat', async () => {
     const { inviteId } = await invites.createInvite({
-      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
     });
     expect(await invites.consume(inviteId)).toBe(true);
     expect(await invites.consume(inviteId)).toBe(false);
@@ -223,7 +228,7 @@ describe('consume atomicity (TOCTOU guard)', () => {
 
   it('returns false for an already-revoked invite', async () => {
     const { inviteId } = await invites.createInvite({
-      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
     });
     await invites.revoke(inviteId);
     expect(await invites.consume(inviteId)).toBe(false);
@@ -231,7 +236,7 @@ describe('consume atomicity (TOCTOU guard)', () => {
 
   it('exactly one of N parallel consumes wins (compare-and-set)', async () => {
     const { inviteId } = await invites.createInvite({
-      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', createdBy: 'a', ttlMs: HOUR,
+      email: 'a@b.c', tenantId: t1, groupId: 'tenant-member', authMode: 'password', createdBy: 'a', ttlMs: HOUR,
     });
     const results = await Promise.all(
       Array.from({ length: 8 }, () => invites.consume(inviteId)),
@@ -259,6 +264,15 @@ describe('R2-C2 / R2-M1: authMode validation, normalizeInviteRoles, and snapshot
         createdBy: 'admin-1',
         ttlMs: HOUR,
       }),
+    ).rejects.toMatchObject({ code: 'KB_RUNTIME_INPUT_INVALID', httpStatus: 400 });
+
+    await expect(
+      invites.createInvite({
+        email: 'missingmode@example.com',
+        tenantId: t1,
+        createdBy: 'admin-1',
+        ttlMs: HOUR,
+      } as Parameters<InvitesStore['createInvite']>[0]),
     ).rejects.toMatchObject({ code: 'KB_RUNTIME_INPUT_INVALID', httpStatus: 400 });
   });
 

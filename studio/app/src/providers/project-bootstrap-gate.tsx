@@ -14,7 +14,9 @@ export function isOrgScopedStudioPath(pathname: string): boolean {
     pathname === '/admin' ||
     pathname.startsWith('/admin/') ||
     pathname === '/account' ||
-    pathname.startsWith('/account/')
+    pathname.startsWith('/account/') ||
+    pathname === '/settings' ||
+    pathname.startsWith('/settings/')
   );
 }
 

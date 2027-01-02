@@ -157,10 +157,10 @@ export async function inviteUser(
   request: APIRequestContext,
   email: string,
   adminCookieHeader: string,
-  options?: { ttlMs?: number },
+  options?: { ttlMs?: number; authMode?: 'password' | 'sso-only' | 'any' },
 ): Promise<string> {
   const csrfToken = getCsrfFromCookieHeader(adminCookieHeader)
-  const data: Record<string, unknown> = { email, role: 'member' }
+  const data: Record<string, unknown> = { email, role: 'member', authMode: options?.authMode ?? 'password' }
   if (options?.ttlMs !== undefined) {
     data['ttlMs'] = options.ttlMs
   }

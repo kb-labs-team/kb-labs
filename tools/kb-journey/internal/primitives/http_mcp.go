@@ -118,9 +118,6 @@ func extractActivationTokenFromURL(rawURL string) string {
 			return seg
 		}
 	}
-	if tok := u.Query().Get("inviteToken"); tok != "" {
-		return tok
-	}
 	return u.Query().Get("token")
 }
 
@@ -303,28 +300,28 @@ func DoHTTP(ctx context.Context, p HTTPParams, state *State) (*HTTPResult, error
 				}
 			}
 		}
-		if rawCookies := resp.Cookies(); len(rawCookies) > 0 {
-			extractedCookies = make(map[string]string, len(rawCookies))
-			for _, c := range rawCookies {
-				if c.Name != "" && c.Value != "" {
-					extractedCookies[c.Name] = c.Value
-					// Register auth/session cookie values for log redaction.
-					secrets = append(secrets, c.Value)
-				}
+	}
+	if rawCookies := resp.Cookies(); len(rawCookies) > 0 {
+		extractedCookies = make(map[string]string, len(rawCookies))
+		for _, c := range rawCookies {
+			if c.Name != "" && c.Value != "" {
+				extractedCookies[c.Name] = c.Value
+				// Register auth/session cookie values for log redaction.
+				secrets = append(secrets, c.Value)
 			}
-			if len(extractedCookies) > 0 {
-				names := make([]string, 0, len(extractedCookies))
-				for n := range extractedCookies {
-					names = append(names, n)
-				}
-				sort.Strings(names)
-				parts := make([]string, 0, len(names))
-				for _, n := range names {
-					parts = append(parts, n+"="+extractedCookies[n])
-				}
-				extractedCookieHeader = strings.Join(parts, "; ")
-				secrets = append(secrets, extractedCookieHeader)
+		}
+		if len(extractedCookies) > 0 {
+			names := make([]string, 0, len(extractedCookies))
+			for n := range extractedCookies {
+				names = append(names, n)
 			}
+			sort.Strings(names)
+			parts := make([]string, 0, len(names))
+			for _, n := range names {
+				parts = append(parts, n+"="+extractedCookies[n])
+			}
+			extractedCookieHeader = strings.Join(parts, "; ")
+			secrets = append(secrets, extractedCookieHeader)
 		}
 	}
 

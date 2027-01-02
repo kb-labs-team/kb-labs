@@ -118,3 +118,83 @@ func TestLLMFixtureServesModelsChatStreamAndEmbeddings(t *testing.T) {
 		t.Fatalf("expected OPENAI_MOCK_RESPONSE for journey marker, got: %s", string(markerBody))
 	}
 }
+
+func TestLLMFixtureRespectsDoNotUseToolsAndFormatsStructuredPrompts(t *testing.T) {
+	fx, err := StartLLMFixture(context.Background())
+	if err != nil {
+		t.Fatalf("StartLLMFixture: %v", err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	// "do not use tools" suppresses tool calls even when tools are declared.
+	noToolPayload := `{
+		"tools": [{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}],
+		"messages": [{"role":"user","content":"Reply with a Markdown heading and a 150-word paragraph. Do not use tools."}]
+	}`
+	resp, err := http.Post(fx.URL+"/v1/chat/completions", "application/json", bytes.NewBufferString(noToolPayload))
+	if err != nil {
+		t.Fatalf("POST no-tool chat: %v", err)
+	}
+	defer resp.Body.Close()
+	var doc struct {
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Content   string `json:"content"`
+				ToolCalls []any  `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		t.Fatalf("decode no-tool response: %v", err)
+	}
+	if len(doc.Choices) != 1 {
+		t.Fatalf("expected 1 choice, got %d", len(doc.Choices))
+	}
+	if len(doc.Choices[0].Message.ToolCalls) != 0 || doc.Choices[0].FinishReason != "stop" {
+		t.Fatalf("expected tool calls suppressed when prompt forbids tools, got %+v", doc.Choices[0])
+	}
+	content := doc.Choices[0].Message.Content
+	if !strings.HasPrefix(content, "# ") {
+		t.Fatalf("expected Markdown heading prefix, got %q", content)
+	}
+	_, para, ok := strings.Cut(content, "\n\n")
+	if !ok {
+		t.Fatalf("expected heading followed by paragraph, got %q", content)
+	}
+	if wc := len(strings.Fields(para)); wc != 150 {
+		t.Fatalf("expected 150-word paragraph, got %d words", wc)
+	}
+
+	// 50 numbered lines format (@S-364.28).
+	linesPayload := `{
+		"tools": [{"type":"function","function":{"name":"shell","parameters":{"type":"object"}}}],
+		"messages": [{"role":"user","content":"Output 50 short numbered lines. Do not use tools."}]
+	}`
+	linesResp, err := http.Post(fx.URL+"/v1/chat/completions", "application/json", bytes.NewBufferString(linesPayload))
+	if err != nil {
+		t.Fatalf("POST 50-line chat: %v", err)
+	}
+	defer linesResp.Body.Close()
+	var linesDoc struct {
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.NewDecoder(linesResp.Body).Decode(&linesDoc); err != nil {
+		t.Fatalf("decode 50-line response: %v", err)
+	}
+	if linesDoc.Choices[0].FinishReason != "stop" {
+		t.Fatalf("expected stop finish_reason, got %q", linesDoc.Choices[0].FinishReason)
+	}
+	lines := strings.Split(strings.TrimSpace(linesDoc.Choices[0].Message.Content), "\n")
+	if len(lines) != 50 {
+		t.Fatalf("expected 50 numbered lines, got %d", len(lines))
+	}
+	if !strings.HasPrefix(lines[0], "1. ") || !strings.HasPrefix(lines[49], "50. ") {
+		t.Fatalf("unexpected numbered line bounds: first=%q last=%q", lines[0], lines[49])
+	}
+}

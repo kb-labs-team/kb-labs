@@ -53,6 +53,7 @@ describe('S-041.9 RBAC permission check precedes browser-operator assurance', ()
     const roles = new RolesStore(docs, { policyRevisions });
     const roleBindings = new RoleBindingsStore(docs, { policyRevisions, legacyMemberships: memberships });
     const authAudit = new PlatformAuditStore(docs);
+    await policyRevisions.initializeForNewTenant(tenantId);
     await roles.ensureBuiltInRoles(tenantId);
     const providers = await loadIdentityProviders(undefined, {
       users,

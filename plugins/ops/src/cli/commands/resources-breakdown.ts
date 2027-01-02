@@ -9,7 +9,7 @@ export default defineCommand({
       try {
         const overrides = extractOverrides(input.flags);
         const hosts = await getResourceBreakdown({ hostId: overrides.hostId });
-        return { exitCode: 0, result: { hosts } };
+        return { hosts };
       } catch (err) {
         return formatOpsFailure(err);
       }

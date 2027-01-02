@@ -134,8 +134,13 @@ test('RBAC boundaries, workspace craft, CLI parity, resilience, i18n, and a11y @
   const session = await createSession(page, 'm1a-rbac-errors');
 
   // S-483.11: legacy pre-ADR-0067 /settings/mcp/servers route removed.
+  // In secured mode, Gateway's fail-closed surface catalog rejects routes absent
+  // from the plugin manifest with 403; in local mode, rest-api returns 404.
+  const backendsRes = await page.request.get(GATEWAY + projectPath('backends'));
+  expect(backendsRes.ok()).toBe(true);
+  const { securedMode } = unwrapGatewaySuccess<{ securedMode: boolean }>(await backendsRes.json());
   const legacyMcpRes = await page.request.get(GATEWAY + projectPath('settings/mcp/servers'));
-  expect(legacyMcpRes.status()).toBe(404);
+  expect(legacyMcpRes.status()).toBe(securedMode ? 403 : 404);
 
   // S-483.11: valid vendor run node IDs with dots/colons return 404 (not 500/400).
   const missingRunRes = await page.request.get(GATEWAY + projectPath(`sessions/${session.id}/runs/worker.sub:123`));
@@ -143,11 +148,24 @@ test('RBAC boundaries, workspace craft, CLI parity, resilience, i18n, and a11y @
   const missingRunBody = await missingRunRes.json() as { error?: { code?: string } };
   expect(missingRunBody.error?.code).toBe('KB_RUNTIME_RESOURCE_NOT_FOUND');
 
-  // S-483.11: path-traversal run node IDs return structured 400.
-  const invalidRunRes = await page.request.get(GATEWAY + projectPath(`sessions/${session.id}/runs/..%2Fetc%2Fpasswd`));
+  // S-483.11: path-traversal run node IDs return structured 400 from the runs handler.
+  // A single-segment traversal ID (`..etc`) passes Gateway's surface matcher in both
+  // local and secured modes so the handler's `validRunNodeId` 400 contract is verified
+  // end-to-end; an encoded slash (`..%2Fetc%2Fpasswd`) is additionally blocked fail-closed
+  // at Gateway's surface catalog in secured mode (403) and by the handler in local mode (400).
+  const invalidRunRes = await page.request.get(GATEWAY + projectPath(`sessions/${session.id}/runs/..etc`));
   expect(invalidRunRes.status()).toBe(400);
   const invalidRunBody = await invalidRunRes.json() as { error?: { code?: string } };
   expect(invalidRunBody.error?.code).toBe('KB_RUNTIME_INPUT_INVALID');
+
+  const encodedSlashRunRes = await page.request.get(GATEWAY + projectPath(`sessions/${session.id}/runs/..%2Fetc%2Fpasswd`));
+  if (securedMode) {
+    expect(encodedSlashRunRes.status()).toBe(403);
+  } else {
+    expect(encodedSlashRunRes.status()).toBe(400);
+    const encodedSlashBody = await encodedSlashRunRes.json() as { error?: { code?: string } };
+    expect(encodedSlashBody.error?.code).toBe('KB_RUNTIME_INPUT_INVALID');
+  }
 
   // S-483.10: empty queue mutation returns structured 400.
   const emptyQueueRes = await page.request.post(GATEWAY + projectPath(`sessions/${session.id}/queue`), {

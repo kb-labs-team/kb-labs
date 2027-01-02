@@ -284,6 +284,7 @@
     "apiTokens": "API tokens",
     "switchServer": "Switch server…",
     "accountSessions": "Sessions",
+    "signInMethods": "Sign-in methods",
     "changePassword": "Change password",
     "surface": {
       "unavailable": "Surface unavailable",
@@ -341,7 +342,8 @@
       "changePassword": "Password",
       "password": "Password",
       "usageAndLimits": "My usage & limits",
-      "projectAccess": "Project access"
+      "projectAccess": "Project access",
+      "signInMethods": "Sign-in methods"
     },
     "observabilityTabs": {
       "metrics": "Metrics",

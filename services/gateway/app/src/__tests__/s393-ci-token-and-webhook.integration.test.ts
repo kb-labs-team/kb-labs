@@ -148,6 +148,7 @@ async function createSecuredHarness(): Promise<Harness> {
   const roleBindings = new RoleBindingsStore(docs);
   const projectMemberships = new ProjectMembershipsStore(docs);
   const policyRevisions = new PolicyRevisionsStore(docs);
+  await policyRevisions.initializeForNewTenant(TENANT_ID);
   const pdp = createPolicyPDP({
     users,
     roles,

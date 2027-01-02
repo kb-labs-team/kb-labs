@@ -964,15 +964,18 @@ describe('Quota governance HTTP routes (ADR-0076 Rev 10)', () => {
       expect(created.statusCode).toBe(201);
       expect(created.json().data.initialQuotas).toHaveLength(1);
 
-      // GET /auth/apps returns quotaSummary readout.
+      // GET /auth/apps ensures quota collections exist and returns quotaSummary readout.
+      const ensureCollectionsSpy = vi.spyOn(quotaEngine, 'ensureCollections');
       const list = await app.inject({
         method: 'GET',
         url: '/auth/apps',
         headers: { 'x-test-user': 'usr_full_admin' },
       });
       expect(list.statusCode).toBe(200);
+      expect(ensureCollectionsSpy).toHaveBeenCalledTimes(1);
       expect(list.json().data.apps[0].quotaSummary.caps).toHaveLength(1);
       expect(list.json().data.apps[0].quotaSummary.caps[0].effectiveLimit).toBe('25000000000');
+      ensureCollectionsSpy.mockRestore();
 
       // Simulate mid-transaction DB failure when inserting quota_policies:
       // platform_apps insert MUST roll back leaving 0 new uncapped apps!
@@ -1307,6 +1310,104 @@ describe('Quota governance HTTP routes (ADR-0076 Rev 10)', () => {
       const projectBody = projectRes.json<{ data: { entityLabels?: Record<string, string> } }>();
       expect(projectBody.data.entityLabels?.usr_dev).toBe('dev@acme.test');
       expect(projectBody.data.entityLabels?.app_ci_1).toBe('ci-deploy-bot');
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-501.6, S-501.11, S-503.10, S-499.2, S-502.1
+  it('derives resource from metric, rejects mismatched resource and per-user vectorStore.stored_vectors, checks operator auth before validation, and splits created vs updated audit events', async () => {
+    const fixedNow = Date.UTC(2027, 0, 15, 12, 0, 0);
+    const { app, docs } = await createQuotaTestApp({
+      multiTenant: true,
+      installationOperatorIds: ['usr_inst_op'],
+      grants: {
+        usr_owner: { org: [WILDCARD_PERMISSION] },
+      },
+      now: () => fixedNow,
+    });
+
+    try {
+      // Non-operator submitting malformed installation policy must receive 403, not 400.
+      const unauthInstall = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/quotas',
+        headers: authHeader(TENANT_OWNER),
+        payload: { scopeType: 'installation', metric: 'invalid.metric' },
+      });
+      expect(unauthInstall.statusCode).toBe(403);
+
+      // Mismatched resource is rejected with 400.
+      const mismatch = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/quotas',
+        headers: authHeader(TENANT_OWNER),
+        payload: {
+          scopeType: 'tenant',
+          resource: 'storage',
+          metric: 'llm.rpm',
+          window: 'minute',
+          mode: 'hard',
+          limitCanonical: '10',
+        },
+      });
+      expect(mismatch.statusCode).toBe(400);
+
+      // vectorStore.stored_vectors is rejected on user and user_default scopes (S-502.1).
+      for (const scopeType of ['user', 'user_default'] as const) {
+        const forbiddenMetric = await app.inject({
+          method: 'POST',
+          url: '/api/v1/admin/quotas',
+          headers: authHeader(TENANT_OWNER),
+          payload: {
+            scopeType,
+            scopeId: scopeType === 'user' ? 'usr_dev' : '_default',
+            metric: 'vectorStore.stored_vectors',
+            window: 'gauge',
+            mode: 'hard',
+            limitCanonical: '100',
+          },
+        });
+        expect(forbiddenMetric.statusCode).toBe(400);
+        expect(forbiddenMetric.json<{ error: { message: string } }>().error.message)
+          .toContain('cannot be configured on per-user scopes');
+      }
+
+      // Omitting resource derives canonical resource from metric; emits created then updated audit events (S-499.2).
+      const createdRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/quotas',
+        headers: authHeader(TENANT_OWNER),
+        payload: {
+          scopeType: 'tenant',
+          metric: 'ai.cost_nano_usd',
+          window: 'calendar_month',
+          mode: 'hard',
+          limitUsd: '25',
+        },
+      });
+      expect(createdRes.statusCode).toBe(201);
+      expect(createdRes.json<{ data: { policy: QuotaPolicyRecord } }>().data.policy.resource).toBe('llm');
+
+      const updatedRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/quotas',
+        headers: authHeader(TENANT_OWNER),
+        payload: {
+          scopeType: 'tenant',
+          metric: 'ai.cost_nano_usd',
+          window: 'calendar_month',
+          mode: 'hard',
+          limitUsd: '50',
+        },
+      });
+      expect(updatedRes.statusCode).toBe(201);
+
+      const audits = await docs.find<TestAuditLogDoc>(PLATFORM_AUDIT_COLLECTION, {});
+      const policyEvents = audits
+        .map((a) => a.fields.event)
+        .filter((e) => e === 'quota.policy.created' || e === 'quota.policy.updated');
+      expect(policyEvents).toEqual(['quota.policy.created', 'quota.policy.updated']);
     } finally {
       await app.close();
     }

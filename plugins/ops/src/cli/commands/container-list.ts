@@ -12,7 +12,7 @@ export default defineCommand({
           hostId: overrides.hostId,
           unhealthyOnly: Boolean(input.flags['unhealthy-only']),
         });
-        return { exitCode: 0, result: { containers, count: containers.length } };
+        return { containers, count: containers.length };
       } catch (err) {
         return formatOpsFailure(err);
       }
