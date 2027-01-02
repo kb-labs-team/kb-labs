@@ -245,3 +245,23 @@ test('stream and candidate remote plans keep manual-only runner builds out while
   const candidateMatrix = createTestMatrix(candidate, [], [], profile.packageTestStage, profile.maxParallel);
   assert.deepEqual(candidateMatrix.internalTool.include, [{ stage: 'internal-tool-tests', shard: 1, packages: ['@fixture/internal-tool'] }]);
 });
+
+test('places github.com/kb-labs/kb-journey and @kb-labs/e2e-platform on separate shards', () => {
+  const packages = [
+    'github.com/kb-labs/kb-journey',
+    '@kb-labs/e2e-platform',
+    'github.com/kb-labs/clikit',
+    'github.com/kb-labs/create',
+    '@kb-labs/pkg-a',
+    '@kb-labs/pkg-b',
+  ];
+  const matrix = createTestMatrix(packages, [], [], profile.packageTestStage, 4);
+  const shardFor = (pkg) => matrix.dependent.include.find((s) => s.packages.includes(pkg))?.shard;
+  assert.ok(shardFor('github.com/kb-labs/kb-journey'));
+  assert.ok(shardFor('@kb-labs/e2e-platform'));
+  assert.notEqual(
+    shardFor('github.com/kb-labs/kb-journey'),
+    shardFor('@kb-labs/e2e-platform'),
+    'kb-journey and e2e-platform must not share a shard when multiple shards are available',
+  );
+});

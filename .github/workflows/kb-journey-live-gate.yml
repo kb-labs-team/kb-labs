@@ -571,7 +571,7 @@ jobs:
         env:
           REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-archive/kb-journey-candidate-registry.tar
           REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
-          START_CORP_REGISTRY: ${{ matrix.shard == 'marketplace' && '1' || '' }}
+          START_CORP_REGISTRY: ${{ startsWith(matrix.shard, 'marketplace') && '1' || '' }}
         run: bash scripts/ci/kb-journey-candidate-registry-ctl.sh start
 
       - name: Set up pnpm (live mode only)
@@ -581,28 +581,28 @@ jobs:
           run_install: false
 
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
-        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || startsWith(matrix.shard, 'auth-secured') || startsWith(matrix.shard, 'marketplace')) && needs.prepare.outputs.mode == 'live'
         run: |
           pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio... --filter @kb-labs/marketplace-registry...
           pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)
         id: playwright-version
-        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || startsWith(matrix.shard, 'auth-secured') || startsWith(matrix.shard, 'marketplace')) && needs.prepare.outputs.mode == 'live'
         run: |
           version=$(node -e "const fs=require('fs'),s=fs.readFileSync('pnpm-lock.yaml','utf8'),m=[...new Set([...s.matchAll(/^  playwright-core@([^:\s(]+):/gm)].map(x=>x[1]))].sort();if(!m.length)throw new Error('playwright-core not found in pnpm-lock.yaml');console.log(m.join('-'));")
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Restore Playwright Chromium cache (studio-live and auth-secured live mode only)
         id: playwright-cache
-        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || startsWith(matrix.shard, 'auth-secured') || startsWith(matrix.shard, 'marketplace')) && needs.prepare.outputs.mode == 'live'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/journey-playwright-browsers
           key: journey-playwright-chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
 
       - name: Install Playwright Chromium and system deps (studio-live and auth-secured live mode only)
-        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || startsWith(matrix.shard, 'auth-secured') || startsWith(matrix.shard, 'marketplace')) && needs.prepare.outputs.mode == 'live'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
         run: |
@@ -614,7 +614,7 @@ jobs:
           fi
 
       - name: Expose e2e/studio Playwright binary on PATH (studio-live and auth-secured live mode only)
-        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || startsWith(matrix.shard, 'auth-secured') || startsWith(matrix.shard, 'marketplace')) && needs.prepare.outputs.mode == 'live'
         run: echo "$GITHUB_WORKSPACE/e2e/studio/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Run shard and emit timing report
@@ -680,7 +680,7 @@ jobs:
               --timing-out "$phase_timing"
               --json
             )
-            if [[ "$SHARD" == "auth-secured" ]]; then
+            if [[ "$SHARD" == auth-secured* ]]; then
               run_args+=(--mode secured)
             fi
             if [[ -n "${SPEC_PATH:-}" ]]; then
@@ -826,7 +826,7 @@ jobs:
         env:
           REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-archive/kb-journey-candidate-registry-macos.tar
           REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
-          START_CORP_REGISTRY: ${{ matrix.shard == 'marketplace' && '1' || '' }}
+          START_CORP_REGISTRY: ${{ startsWith(matrix.shard, 'marketplace') && '1' || '' }}
         run: bash scripts/ci/kb-journey-candidate-registry-ctl.sh start
 
       - name: Set up pnpm (live mode only)
@@ -836,34 +836,34 @@ jobs:
           run_install: false
 
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
-        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || startsWith(matrix.shard, 'auth-secured') || startsWith(matrix.shard, 'marketplace')) && needs.prepare.outputs.mode == 'live'
         run: |
           pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio... --filter @kb-labs/marketplace-registry...
           pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)
         id: playwright-version
-        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || startsWith(matrix.shard, 'auth-secured') || startsWith(matrix.shard, 'marketplace')) && needs.prepare.outputs.mode == 'live'
         run: |
           version=$(node -e "const fs=require('fs'),s=fs.readFileSync('pnpm-lock.yaml','utf8'),m=[...new Set([...s.matchAll(/^  playwright-core@([^:\s(]+):/gm)].map(x=>x[1]))].sort();if(!m.length)throw new Error('playwright-core not found in pnpm-lock.yaml');console.log(m.join('-'));")
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Restore Playwright Chromium cache (studio-live and auth-secured live mode only)
         id: playwright-cache
-        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || startsWith(matrix.shard, 'auth-secured') || startsWith(matrix.shard, 'marketplace')) && needs.prepare.outputs.mode == 'live'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/journey-playwright-browsers
           key: journey-playwright-chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
 
       - name: Install Playwright Chromium (studio-live and auth-secured live mode only)
-        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live' && steps.playwright-cache.outputs.cache-hit != 'true'
+        if: (startsWith(matrix.shard, 'studio-live') || startsWith(matrix.shard, 'auth-secured') || startsWith(matrix.shard, 'marketplace')) && needs.prepare.outputs.mode == 'live' && steps.playwright-cache.outputs.cache-hit != 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
         run: pnpm --dir e2e/studio exec playwright install chromium
 
       - name: Expose e2e/studio Playwright binary on PATH (studio-live and auth-secured live mode only)
-        if: (startsWith(matrix.shard, 'studio-live') || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
+        if: (startsWith(matrix.shard, 'studio-live') || startsWith(matrix.shard, 'auth-secured') || startsWith(matrix.shard, 'marketplace')) && needs.prepare.outputs.mode == 'live'
         run: echo "$GITHUB_WORKSPACE/e2e/studio/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Run shard and emit timing report
@@ -929,7 +929,7 @@ jobs:
               --timing-out "$phase_timing"
               --json
             )
-            if [[ "$SHARD" == "auth-secured" ]]; then
+            if [[ "$SHARD" == auth-secured* ]]; then
               run_args+=(--mode secured)
             fi
             if [[ -n "${SPEC_PATH:-}" ]]; then
@@ -1036,11 +1036,15 @@ jobs:
           retention-days: 7
 
   go_suites:
-    name: Go suites / Execute registered builtinSuites
+    name: Go suites / Execute registered builtinSuites (shard ${{ matrix.shard }}/3)
     needs: [prepare, base_snapshot]
     if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.mode == 'live' && needs.base_snapshot.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
@@ -1093,6 +1097,8 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
           TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+          GO_SUITE_SHARD_INDEX: ${{ matrix.shard }}
+          GO_SUITE_SHARD_TOTAL: '3'
           # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
           # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
           OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
@@ -1128,12 +1134,20 @@ jobs:
           "$BIN_DIR/kb-journey" snapshot inspect --dir "$SNAP_WORK/root" --json
           t1=$(now_ms)
 
-          mapfile -t suites < <("$BIN_DIR/kb-journey" list-suites --exclude-harness --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
-          if [[ "${#suites[@]}" -eq 0 ]]; then
+          mapfile -t all_suites < <("$BIN_DIR/kb-journey" list-suites --exclude-harness --json | python3 -c 'import json,sys; [print(n) for n in sorted(json.load(sys.stdin)["data"]["names"])]')
+          if [[ "${#all_suites[@]}" -eq 0 ]]; then
             echo "::error::kb-journey list-suites returned 0 suites." >&2
             exit 1
           fi
-          echo "Discovered ${#suites[@]} runnable Go suites: ${suites[*]}"
+          shard_index="${GO_SUITE_SHARD_INDEX:-1}"
+          shard_total="${GO_SUITE_SHARD_TOTAL:-1}"
+          suites=()
+          for idx in "${!all_suites[@]}"; do
+            if (( idx % shard_total == shard_index - 1 )); then
+              suites+=("${all_suites[$idx]}")
+            fi
+          done
+          echo "Discovered ${#all_suites[@]} runnable Go suites; shard ${shard_index}/${shard_total} assigned ${#suites[@]} suite(s): ${suites[*]:-<none>}"
 
           status="success"
           failed_suites=()
@@ -1141,38 +1155,40 @@ jobs:
           rm -rf "$HOME/.cache/pnpm" "$HOME/Library/Caches/pnpm"
           PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'setup-pnpm' | paste -sd: -)"
           export PATH
-          for suite in "${suites[@]}"; do
-            suite_report="$REPORT_DIR/$suite"
-            suite_phase="$TIMING_DIR/phase-linux-go-suite-${suite}.json"
-            mkdir -p "$suite_report"
-            echo "::group::Go suite: ${suite}"
-            suite_mode_args=()
-            if [[ "$suite" == "quotas-secured-hierarchy-and-surfaces" ]]; then
-              suite_mode_args+=(--mode secured)
-            fi
-            if ! "$BIN_DIR/kb-journey" run \
-              --suite "$suite" \
-              "${suite_mode_args[@]}" \
-              --provision-from "$SNAP_WORK/root" \
-              --workspace-root "$GITHUB_WORKSPACE" \
-              --report-dir "$suite_report" \
-              --timing-out "$suite_phase" \
-              --json; then
-              status="failure"
-              failed_suites+=("$suite")
-            fi
-            if ! "$BIN_DIR/kb-journey" verify-evidence --report-dir "$suite_report"; then
-              status="failure"
-              failed_suites+=("${suite}:evidence")
-            fi
-            echo "::endgroup::"
-          done
+          if [[ "${#suites[@]}" -gt 0 ]]; then
+            for suite in "${suites[@]}"; do
+              suite_report="$REPORT_DIR/$suite"
+              suite_phase="$TIMING_DIR/phase-linux-go-suite-${suite}.json"
+              mkdir -p "$suite_report"
+              echo "::group::Go suite: ${suite}"
+              suite_mode_args=()
+              if [[ "$suite" == "quotas-secured-hierarchy-and-surfaces" ]]; then
+                suite_mode_args+=(--mode secured)
+              fi
+              if ! "$BIN_DIR/kb-journey" run \
+                --suite "$suite" \
+                "${suite_mode_args[@]}" \
+                --provision-from "$SNAP_WORK/root" \
+                --workspace-root "$GITHUB_WORKSPACE" \
+                --report-dir "$suite_report" \
+                --timing-out "$suite_phase" \
+                --json; then
+                status="failure"
+                failed_suites+=("$suite")
+              fi
+              if ! "$BIN_DIR/kb-journey" verify-evidence --report-dir "$suite_report"; then
+                status="failure"
+                failed_suites+=("${suite}:evidence")
+              fi
+              echo "::endgroup::"
+            done
+          fi
           t3=$(now_ms)
           t4=$(now_ms)
 
-          python3 - "$TIMING_DIR/timing-linux-go-suites.json" "$TIMING_DIR" "$status" "$t0" "$t1" "$t2" "$t3" "$t4" <<'PY'
+          python3 - "$TIMING_DIR/timing-linux-go-suites-${shard_index}.json" "$TIMING_DIR" "$shard_index" "$status" "$t0" "$t1" "$t2" "$t3" "$t4" <<'PY'
           import glob, json, os, sys
-          out, timing_dir, status, t0, t1, t2, t3, t4 = sys.argv[1:]
+          out, timing_dir, shard_index, status, t0, t1, t2, t3, t4 = sys.argv[1:]
           t0, t1, t2, t3, t4 = map(int, (t0, t1, t2, t3, t4))
           provision_ms = t1 - t0
           boot_ms = t2 - t1
@@ -1194,7 +1210,7 @@ jobs:
               teardown_ms = p_tear
           payload = {
               "os": "linux",
-              "shard": "go-suites",
+              "shard": f"go-suites-{shard_index}",
               "status": status,
               "mode": "live-snapshot",
               "provisionMs": provision_ms,
@@ -1238,7 +1254,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: kb-journey-evidence-linux-go-suites
+          name: kb-journey-evidence-linux-go-suites-${{ matrix.shard }}
           path: ${{ runner.temp }}/kb-journey-go-suites-reports
           if-no-files-found: ignore
           retention-days: 7
@@ -1247,7 +1263,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: journey-diag-linux-go-suites
+          name: journey-diag-linux-go-suites-${{ matrix.shard }}
           path: ${{ runner.temp }}/kb-journey-go-suites-reports
           if-no-files-found: ignore
           retention-days: 7
@@ -1256,8 +1272,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: timing-linux-go-suites
-          path: ${{ runner.temp }}/kb-journey-timing/timing-linux-go-suites.json
+          name: timing-linux-go-suites-${{ matrix.shard }}
+          path: ${{ runner.temp }}/kb-journey-timing/timing-linux-go-suites-${{ matrix.shard }}.json
           if-no-files-found: warn
           retention-days: 7
 
