@@ -15,6 +15,10 @@ export interface UIInspectorPanelProps {
   open: boolean;
   /** Which edge of the workspace the panel docks to */
   side?: 'left' | 'right';
+  /** Controlled panel width in px */
+  width?: number;
+  /** Called whenever the user resizes or resets panel width */
+  onWidthChange?: (width: number) => void;
   /** Default panel width in px */
   defaultWidth?: number;
   /** Minimum resize width in px */
@@ -109,6 +113,8 @@ function CloseGlyph() {
 export function UIInspectorPanel({
   open,
   side = 'right',
+  width: controlledWidth,
+  onWidthChange,
   defaultWidth = 348,
   minWidth = 300,
   maxWidth = 540,
@@ -131,13 +137,14 @@ export function UIInspectorPanel({
   className,
   children,
 }: UIInspectorPanelProps) {
-  const [width, setWidth] = React.useState<number>(() =>
+  const [internalWidth, setInternalWidth] = React.useState<number>(() =>
     readStoredWidth(storageKey, defaultWidth, minWidth, maxWidth),
   );
+  const isControlled = controlledWidth !== undefined;
   const [dragging, setDragging] = React.useState(false);
   const cleanupDragRef = React.useRef<(() => void) | null>(null);
   const activePointerIdRef = React.useRef<number | null>(null);
-  const clampedWidth = clamp(width, minWidth, maxWidth);
+  const clampedWidth = clamp(isControlled ? controlledWidth : internalWidth, minWidth, maxWidth);
 
   React.useEffect(() => {
     return () => {
@@ -157,6 +164,19 @@ export function UIInspectorPanel({
       }
     },
     [storageKey],
+  );
+
+  const updateWidth = React.useCallback(
+    (next: number, persist: boolean) => {
+      if (!isControlled) {
+        setInternalWidth(next);
+      }
+      onWidthChange?.(next);
+      if (persist) {
+        persistWidth(next);
+      }
+    },
+    [isControlled, onWidthChange, persistWidth],
   );
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -222,7 +242,7 @@ export function UIInspectorPanel({
       if (!isActivePointer(moveEvent)) {
         return;
       }
-      setWidth(computeWidth(moveEvent.clientX));
+      updateWidth(computeWidth(moveEvent.clientX), false);
     };
 
     const onUp = (upEvent: PointerEvent) => {
@@ -230,8 +250,7 @@ export function UIInspectorPanel({
         return;
       }
       const finalWidth = computeWidth(upEvent.clientX);
-      setWidth(finalWidth);
-      persistWidth(finalWidth);
+      updateWidth(finalWidth, true);
       cleanup();
     };
 
@@ -258,8 +277,7 @@ export function UIInspectorPanel({
 
   const handleDoubleClick = () => {
     const reset = clamp(defaultWidth, minWidth, maxWidth);
-    setWidth(reset);
-    persistWidth(reset);
+    updateWidth(reset, true);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -281,8 +299,7 @@ export function UIInspectorPanel({
     }
 
     event.preventDefault();
-    setWidth(next);
-    persistWidth(next);
+    updateWidth(next, true);
   };
 
   return (
