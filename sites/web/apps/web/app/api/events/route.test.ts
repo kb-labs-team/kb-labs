@@ -37,16 +37,16 @@ describe('S-380.7 — POST /api/events streaming body limit and Origin enforceme
       },
     });
 
-    const req = new Request('https://kblabs.ru/api/events', {
+    const init: RequestInit & { duplex: 'half' } = {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         origin: 'https://kblabs.ru',
       },
       body: stream,
-      // @ts-expect-error Node.js Request requires duplex when sending a ReadableStream body
       duplex: 'half',
-    });
+    };
+    const req = new Request('https://kblabs.ru/api/events', init);
 
     const res = await POST(req);
     expect(res.status).toBe(413);
@@ -63,7 +63,7 @@ describe('S-380.7 — POST /api/events streaming body limit and Origin enforceme
       },
     });
 
-    const req = new Request('https://kblabs.ru/api/events', {
+    const init: RequestInit & { duplex: 'half' } = {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -71,9 +71,9 @@ describe('S-380.7 — POST /api/events streaming body limit and Origin enforceme
         origin: 'https://kblabs.ru',
       },
       body: stream,
-      // @ts-expect-error Node.js Request requires duplex when sending a ReadableStream body
       duplex: 'half',
-    });
+    };
+    const req = new Request('https://kblabs.ru/api/events', init);
 
     const res = await POST(req);
     expect(res.status).toBe(413);
