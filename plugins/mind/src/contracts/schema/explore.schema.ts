@@ -9,10 +9,11 @@
 
 import { z } from 'zod';
 import { MatchedBySchema } from './agent.schema';
+import { optionalIndexIdSchema } from './validation';
 
 export const ExploreRequestSchema = z.object({
   task: z.string().min(1),
-  indexId: z.string().optional(),
+  indexId: optionalIndexIdSchema,
   limit: z.coerce.number().int().positive().optional(),
 });
 export type ExploreRequest = z.infer<typeof ExploreRequestSchema>;

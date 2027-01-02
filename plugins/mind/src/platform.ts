@@ -73,3 +73,15 @@ export async function loadConfig() {
 export async function buildMind(cwd?: string): Promise<Mind> {
   return createMind(buildServices(), await loadConfig(), { cwd: cwd ?? process.cwd() });
 }
+
+/**
+ * Build the Mind facade bound strictly to a caller-supplied workspace `cwd`.
+ * Used by REST handlers so a missing `ctx.cwd` fails closed instead of falling
+ * back to the host process working directory.
+ */
+export async function buildMindForWorkspace(cwd: string | undefined): Promise<Mind> {
+  if (typeof cwd !== 'string' || cwd.trim() === '') {
+    throw new Error('mind: workspace cwd is required');
+  }
+  return buildMind(cwd);
+}

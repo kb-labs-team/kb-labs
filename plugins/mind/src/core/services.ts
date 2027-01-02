@@ -8,6 +8,7 @@
  */
 
 import type { PlatformServices } from '@kb-labs/sdk';
+import { assertValidIndexId } from './path-policy';
 
 export type MindServices = Pick<
   PlatformServices,
@@ -36,5 +37,6 @@ export type { VectorRecord, VectorSearchResult, VectorFilter } from '@kb-labs/sd
  * namespace (`mind:<indexId>`). Keeps every call within `vectorStore: { collections: ['mind:'] }`.
  */
 export function toMindCollection(indexId: string): string {
-  return indexId.startsWith('mind:') ? indexId : `mind:${indexId}`;
+  const rawId = indexId.startsWith('mind:') ? indexId.slice('mind:'.length) : indexId;
+  return `mind:${assertValidIndexId(rawId)}`;
 }
