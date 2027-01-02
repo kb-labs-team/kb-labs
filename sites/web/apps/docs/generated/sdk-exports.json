@@ -773,6 +773,18 @@
               "kind": "type"
             },
             {
+              "name": "McpRunnerLeaseInput",
+              "kind": "type"
+            },
+            {
+              "name": "McpRunnerLeaseReceipt",
+              "kind": "type"
+            },
+            {
+              "name": "McpRunnerLeaseRevokeOptions",
+              "kind": "type"
+            },
+            {
               "name": "McpServerDefinitionInput",
               "kind": "type"
             },
