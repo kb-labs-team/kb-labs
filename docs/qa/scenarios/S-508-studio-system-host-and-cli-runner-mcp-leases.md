@@ -5,7 +5,7 @@ persona: solo-developer
 area: agents
 priority: P0
 status: active
-release: false
+release: true
 modes: [local, secured]
 surfaces: [studio, api, agent]
 ---
