@@ -314,6 +314,11 @@ export function createAuthMiddleware(
     publicSignupEnabled?: boolean;
     localSimulatePermissions?: readonly string[];
     getLocalSimulatePermissions?: () => Promise<readonly string[] | undefined> | readonly string[] | undefined;
+    onInternalAuthRejected?: (
+      request: FastifyRequest,
+      routePath: string,
+      secretState: 'missing' | 'invalid',
+    ) => Promise<void> | void;
   } = {},
 ) {
   const authEnabled = options.authEnabled !== false;
@@ -332,8 +337,18 @@ export function createAuthMiddleware(
     if (!routePath.startsWith('/internal/')) { stripForwardedIdentityHeaders(request.headers); }
 
     if (!authEnabled) {
+      const providedInternalSecret = request.headers['x-internal-secret'];
+      const hasValidInternalSecret =
+        routePath.startsWith('/internal/') &&
+        typeof providedInternalSecret === 'string' &&
+        typeof options.internalSecret === 'string' &&
+        options.internalSecret.length > 0 &&
+        readForwardedIdentity(request.headers, options.internalSecret).kind !== 'rejected';
       // Local mode also replaces identity headers on internal paths.
       stripForwardedIdentityHeaders(request.headers);
+      if (hasValidInternalSecret && typeof providedInternalSecret === 'string') {
+        request.headers['x-internal-secret'] = providedInternalSecret;
+      }
 
       if (hasDuplicateAuthorizationHeader(request.raw.rawHeaders)) {
         unauthorized();
@@ -346,6 +361,12 @@ export function createAuthMiddleware(
           const bearer = typeof rawAuth === 'string' ? extractBearerToken(rawAuth)?.trim() : undefined;
           if (bearer?.startsWith('kbl_pat_')) {
             return sendForbidden(reply, 'internal service', 'Personal API tokens cannot access internal service routes.');
+          }
+          if (options.onInternalAuthRejected) {
+            const secretState = typeof providedInternalSecret === 'string' && providedInternalSecret.length > 0
+              ? 'invalid'
+              : 'missing';
+            await options.onInternalAuthRejected(request, routePath, secretState);
           }
           unauthorized();
           return;
@@ -527,6 +548,13 @@ export function createAuthMiddleware(
     }
     if (routePath.startsWith('/internal/')) {
       if (readForwardedIdentity(request.headers, options.internalSecret).kind !== 'rejected') { return; }
+      if (options.onInternalAuthRejected) {
+        const secretState =
+          typeof request.headers['x-internal-secret'] === 'string' && request.headers['x-internal-secret'].length > 0
+            ? 'invalid'
+            : 'missing';
+        await options.onInternalAuthRejected(request, routePath, secretState);
+      }
       return unauthorized();
     }
     // These routes are admitted only from webhook manifest declarations. The

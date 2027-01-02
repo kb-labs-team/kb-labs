@@ -11,7 +11,7 @@ import { toolCallTouchesBuildManifest } from '../core/tools/safe-commands.js';
 import { authorizeTool } from '../core/tools/tool-authority.js';
 import { createWireToolRegistry } from '../core/tools/wire-tool-name.js';
 import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
-import { buildCliAllowedEnv } from './env-allowlist.js';
+import { mergeCliEphemeralEnv } from './runner-mcp-lease.js';
 import { sanitizeSafeIdentifier, sanitizeToolInput, sanitizeToolMetadata } from './base-cli-runner.js';
 import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
 import type { CliRunnerConfig } from './types.js';
@@ -91,12 +91,12 @@ export async function runIsolatedTurn(
   const streamRedactor = new StreamingSecretRedactor();
   const thinkingRedactor = new StreamingSecretRedactor();
   let lastStreamKind: 'text' | 'thinking' | null = null;
-  const flushStream = () => {
-    const safe = streamRedactor.flush();
+  const flushStream = (force = true) => {
+    const safe = force ? streamRedactor.flush() : streamRedactor.flushIfSafe();
     if (safe) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: safe } }); }
   };
-  const flushThinking = () => {
-    const safe = thinkingRedactor.flush();
+  const flushThinking = (force = true) => {
+    const safe = force ? thinkingRedactor.flush() : thinkingRedactor.flushIfSafe();
     if (safe) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safe } }); }
   };
   const flushAllBuffers = () => {
@@ -114,7 +114,7 @@ export async function runIsolatedTurn(
   let capturedStderr = '';
   const stderrRedactor = new StreamingSecretRedactor();
   const child = spawn(executable, ['app-server', '--listen', 'stdio://'], {
-    env: buildCliAllowedEnv(process.env), cwd: config.workingDir, detached: process.platform !== 'win32',
+    env: mergeCliEphemeralEnv(process.env, config.ephemeralEnv), cwd: config.workingDir, detached: process.platform !== 'win32',
     stdio: 'pipe',
   });
   attach(child);
@@ -217,12 +217,12 @@ export async function runIsolatedTurn(
         if (msg.method === 'thread/tokenUsage/updated') {
           counts = usage.safeParse(params.tokenUsage).data?.total ?? counts;
         } else if (msg.method === 'item/agentMessage/delta' && turn && params.turnId === turn && typeof params.delta === 'string') {
-          if (lastStreamKind === 'thinking') { flushThinking(); }
+          if (lastStreamKind === 'thinking') { flushThinking(false); }
           lastStreamKind = 'text';
           const safeChunk = streamRedactor.push(params.delta);
           if (safeChunk) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: safeChunk } }); }
         } else if ((msg.method === 'item/reasoning/summaryTextDelta' || msg.method === 'item/reasoning/textDelta') && turn && params.turnId === turn && typeof params.delta === 'string') {
-          if (lastStreamKind === 'text') { flushStream(); }
+          if (lastStreamKind === 'text') { flushStream(false); }
           lastStreamKind = 'thinking';
           if (typeof params.itemId === 'string' && params.itemId) { streamedReasoningItems.add(params.itemId); }
           const safeThinking = thinkingRedactor.push(params.delta);
@@ -241,7 +241,7 @@ export async function runIsolatedTurn(
                   ? item.text
                   : '';
               if (summaryText) {
-                if (lastStreamKind === 'text') { flushStream(); }
+                if (lastStreamKind === 'text') { flushStream(false); }
                 lastStreamKind = 'thinking';
                 const safeThinking = thinkingRedactor.push(summaryText);
                 if (safeThinking) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safeThinking } }); }

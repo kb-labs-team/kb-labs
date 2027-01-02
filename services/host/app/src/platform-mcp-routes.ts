@@ -19,6 +19,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   PERMISSIONS,
+  WILDCARD_PERMISSION,
   permissionSetAllows,
   type AuthenticatedPrincipal,
 } from "@kb-labs/core-contracts";
@@ -243,6 +244,7 @@ export interface PlatformMcpRoutesOptions {
   readonly oauthService?: McpOAuthService;
   readonly catalogService?: McpCatalogService;
   readonly getGatewayOrigin?: () => string | undefined;
+  readonly getInternalSecret?: () => string | undefined;
   readonly getPluginManifests?: () => ReadonlyArray<PluginMcpCapabilityManifestEntry>;
   readonly getRbac?: () => {
     readonly pdp?: UnifiedPolicyDecisionPoint;
@@ -945,11 +947,9 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
         }
         const auth = requestAuthContext(request);
         const mcpAuthRequired = options.authEnabled || env.KB_MCP_LOCAL_AUTH !== "optional";
-        const canMintTokens = Boolean(
-          !auth
-          || (!isDelegatedOrNonHumanSource(auth.source) && auth.type !== "machine")
-          || !options.authEnabled,
-        );
+        const canMintTokens = options.authEnabled
+          ? Boolean(auth && !isDelegatedOrNonHumanSource(auth.source) && auth.type !== "machine")
+          : permissionSetAllows(auth?.permissions ?? [WILDCARD_PERMISSION], PERMISSIONS.ACCOUNT_WRITE);
 
         try {
           const [platformServers, mcpPolicy] = await Promise.all([
@@ -2287,6 +2287,277 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             }),
           );
         }
+      },
+    );
+
+    // ── Host-Owned Ephemeral CLI Runner MCP Leases (ADR-0077 / S-508.4–S-508.6) ──
+    app.post<{ Body: Record<string, unknown> }>(
+      "/api/v1/platform/mcp/runner-leases",
+      { config: { authScope: "project" } },
+      async (request, reply) => {
+        const auth = requestAuthContext(request);
+        const rbac = options.getRbac?.();
+        if (!auth && (options.authEnabled || rbac?.pdp || !isLoopbackIp(request.ip))) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_REQUIRED", {
+              details: { gatewayUrl: request.url },
+              message: "Authentication required.",
+            }),
+          );
+        }
+        const body = isRecord(request.body) ? request.body : {};
+        const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
+        const runId = typeof body.runId === "string" ? body.runId.trim() : "";
+        const backendId = typeof body.backendId === "string" ? body.backendId.trim() : "";
+        let executionScope: "all" | "dev" | "read-only" = "all";
+        if (body.executionScope !== undefined) {
+          if (body.executionScope === "read-only" || body.executionScope === "dev" || body.executionScope === "all") {
+            executionScope = body.executionScope;
+          } else {
+            return sendEnvelope(
+              reply,
+              invalidBody("runner-leases", "executionScope must be 'all', 'dev', or 'read-only'"),
+            );
+          }
+        }
+        const ttlMs = typeof body.ttlMs === "number" ? body.ttlMs : undefined;
+        if (!projectId || !runId || !backendId) {
+          return sendEnvelope(reply, invalidBody("runner-leases", "projectId, runId, and backendId are required"));
+        }
+
+        const runtimeToken = headerString(request, "x-kb-project-runtime-token");
+        const pluginId = headerString(request, "x-kb-mcp-plugin-id");
+        if (
+          !options.verifyProjectRuntimeToken
+          || !runtimeToken
+          || !pluginId
+          || !options.verifyProjectRuntimeToken(projectId, runtimeToken)
+        ) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "project-runtime" },
+              message: "Runner lease issuance is restricted to authenticated project runtime plugins.",
+            }),
+          );
+        }
+
+        const pluginEntry = options.getPluginManifests?.().find((entry) => entry.pluginId === pluginId);
+        const grant = pluginEntry?.manifest.permissions?.platform?.mcp;
+        if (!pluginEntry || (!grant?.discover && !grant?.call)) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "platform.mcp.runnerLease" },
+              message: `Plugin "${pluginId}" lacks MCP capability for runner leases.`,
+            }),
+          );
+        }
+
+        const isDelegated = Boolean(
+          auth && (isDelegatedOrNonHumanSource(auth.source) || (options.authEnabled && auth.type === "machine")),
+        );
+        if (isDelegated) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "agent:runner-lease:issue" },
+              message: "Delegated or machine callers cannot mint ephemeral runner leases.",
+            }),
+          );
+        }
+
+        const gatewayOrigin = options.getGatewayOrigin?.();
+        const internalSecret = options.getInternalSecret?.();
+        if (!gatewayOrigin || !internalSecret) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_SERVICE_UNAVAILABLE", {
+              message: "Gateway lease broker is not configured.",
+            }),
+          );
+        }
+
+        const fallbackTenant = options.authEnabled ? "" : (rbac?.bootstrapTenantId ?? "local");
+        const principal = buildHostPrincipalFromRequest(request, fallbackTenant);
+        const tenantId = options.authEnabled ? (principal.tenantId?.trim() || "") : "local";
+        const userId = options.authEnabled
+          ? (("userId" in principal ? principal.userId : undefined) ?? auth?.userId ?? "")
+          : "local-admin";
+        const principalKind = options.authEnabled ? "human" : "local";
+        const sessionFamilyId = options.authEnabled
+          ? ((principal.kind === "human" ? principal.sessionFamilyId : undefined) ?? auth?.sessionFamilyId)
+          : undefined;
+        const simulatedPermissions = !options.authEnabled && principal.kind === "local"
+          ? principal.simulatedPermissions
+          : undefined;
+        if (!tenantId || !userId || (options.authEnabled && !sessionFamilyId)) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_REQUIRED", {
+              details: { gatewayUrl: request.url },
+              message: "Verified caller identity and active session are required for runner leases.",
+            }),
+          );
+        }
+
+        const res = await fetch(`${gatewayOrigin.replace(/\/+$/, "")}/internal/auth/runner-leases`, {
+          redirect: "error",
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-internal-secret": internalSecret,
+          },
+          body: JSON.stringify({
+            tenantId,
+            userId,
+            projectId,
+            runId,
+            backendId,
+            principalKind,
+            executionScope,
+            ...(sessionFamilyId ? { sessionFamilyId } : {}),
+            ...(simulatedPermissions ? { simulatedPermissions } : {}),
+            ...(ttlMs !== undefined ? { ttlMs } : {}),
+          }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) {
+          return reply.code(res.status).send(payload ?? { ok: false });
+        }
+        return sendData(reply, payload);
+      },
+    );
+
+    app.post<{ Params: { leaseId: string }; Body: Record<string, unknown> }>(
+      "/api/v1/platform/mcp/runner-leases/:leaseId/revoke",
+      { config: { authScope: "project" } },
+      async (request, reply) => {
+        const auth = requestAuthContext(request);
+        const rbac = options.getRbac?.();
+        if (!auth && (options.authEnabled || rbac?.pdp || !isLoopbackIp(request.ip))) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_REQUIRED", {
+              details: { gatewayUrl: request.url },
+              message: "Authentication required.",
+            }),
+          );
+        }
+        const leaseId = request.params.leaseId?.trim();
+        const body = isRecord(request.body) ? request.body : {};
+        const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
+        let runId: string | undefined;
+        if (body.runId !== undefined) {
+          if (
+            typeof body.runId !== "string"
+            || body.runId.trim().length === 0
+            || body.runId.trim().length > 128
+            || /[\r\n\0]/.test(body.runId)
+          ) {
+            return sendEnvelope(
+              reply,
+              invalidBody("runId", "runId must be a non-empty safe string when provided"),
+            );
+          }
+          runId = body.runId.trim();
+        }
+        const runtimeToken = headerString(request, "x-kb-project-runtime-token");
+        const pluginId = headerString(request, "x-kb-mcp-plugin-id");
+        if (
+          !leaseId
+          || !projectId
+          || !options.verifyProjectRuntimeToken
+          || !runtimeToken
+          || !pluginId
+          || !options.verifyProjectRuntimeToken(projectId, runtimeToken)
+        ) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "project-runtime" },
+              message: "Runner lease revocation is restricted to authenticated project runtime plugins.",
+            }),
+          );
+        }
+
+        const pluginEntry = options.getPluginManifests?.().find((entry) => entry.pluginId === pluginId);
+        const grant = pluginEntry?.manifest.permissions?.platform?.mcp;
+        if (!pluginEntry || (!grant?.discover && !grant?.call)) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "platform.mcp.runnerLease" },
+              message: `Plugin "${pluginId}" lacks MCP capability for runner leases.`,
+            }),
+          );
+        }
+
+        const isDelegated = Boolean(
+          auth && (isDelegatedOrNonHumanSource(auth.source) || (options.authEnabled && auth.type === "machine")),
+        );
+        if (isDelegated) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "agent:runner-lease:revoke" },
+              message: "Delegated or machine callers cannot revoke ephemeral runner leases.",
+            }),
+          );
+        }
+
+        const gatewayOrigin = options.getGatewayOrigin?.();
+        const internalSecret = options.getInternalSecret?.();
+        if (!gatewayOrigin || !internalSecret) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_SERVICE_UNAVAILABLE", {
+              message: "Gateway lease broker is not configured.",
+            }),
+          );
+        }
+
+        const fallbackTenant = options.authEnabled ? "" : (rbac?.bootstrapTenantId ?? "local");
+        const principal = buildHostPrincipalFromRequest(request, fallbackTenant);
+        const tenantId = options.authEnabled ? (principal.tenantId?.trim() || "") : "local";
+        const userId = options.authEnabled
+          ? (("userId" in principal ? principal.userId : undefined) ?? auth?.userId ?? "")
+          : "local-admin";
+        if (!tenantId || !userId) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_REQUIRED", {
+              details: { gatewayUrl: request.url },
+              message: "Verified caller identity is required.",
+            }),
+          );
+        }
+
+        const res = await fetch(
+          `${gatewayOrigin.replace(/\/+$/, "")}/internal/auth/runner-leases/${encodeURIComponent(leaseId)}/revoke`,
+          {
+            redirect: "error",
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-internal-secret": internalSecret,
+            },
+            body: JSON.stringify({
+              tenantId,
+              userId,
+              projectId,
+              ...(runId ? { runId } : {}),
+            }),
+            signal: AbortSignal.timeout(10_000),
+          },
+        );
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) {
+          return reply.code(res.status).send(payload ?? { ok: false });
+        }
+        return sendData(reply, payload);
       },
     );
 

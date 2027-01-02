@@ -10,7 +10,7 @@
 
 import { realpath } from "node:fs/promises";
 import { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
-import type { IServiceTransport, McpProposalReceipt } from "@kb-labs/core-platform";
+import type { IServiceTransport, McpProposalReceipt, McpRunnerLeaseReceipt } from "@kb-labs/core-platform";
 import { platformHasComponent, type PlatformComponent } from "@kb-labs/core-contracts";
 import {
   collectProjectServiceDeclarations,
@@ -53,6 +53,71 @@ import { collectProjectServiceOperations } from "./service-operations.js";
 export { collectProjectServiceOperations } from "./service-operations.js";
 
 export const PROJECT_RUNTIME_APP_ID = "kb-project-runtime";
+
+const SAFE_BROKER_CODE_RE = /^KB_[A-Z0-9_]{1,61}$/;
+const ALLOWED_LEASE_ENV_VAR_RE = /^KB_MCP_TOKEN(?:_[A-Z0-9_]{1,40})?$/;
+const RUNNER_LEASE_TOKEN_RE = /^kbl_pat_[A-Za-z0-9_-]{8,}$/;
+
+export function formatSafeBrokerError(
+  action: "acquisition" | "revocation",
+  status: number,
+  errPayload: { error?: { code?: unknown } } | null,
+): string {
+  const rawCode = typeof errPayload?.error?.code === "string" ? errPayload.error.code.trim() : "";
+  const safeCode = SAFE_BROKER_CODE_RE.test(rawCode) ? rawCode : "";
+  return `Runner lease ${action} failed (HTTP ${status}${safeCode ? `, ${safeCode}` : ""}).`;
+}
+
+export function parseRunnerLeaseReceipt(data: unknown, now: number = Date.now()): McpRunnerLeaseReceipt {
+  if (!data || typeof data !== "object") {
+    throw new Error("Runner lease broker returned a malformed receipt.");
+  }
+  const d = data as Record<string, unknown>;
+  if (
+    typeof d.leaseId !== "string"
+    || d.leaseId.trim().length === 0
+    || typeof d.token !== "string"
+    || !RUNNER_LEASE_TOKEN_RE.test(d.token)
+    || typeof d.expiresAt !== "number"
+    || !Number.isFinite(d.expiresAt)
+    || d.expiresAt <= now
+    || typeof d.envVarName !== "string"
+    || !ALLOWED_LEASE_ENV_VAR_RE.test(d.envVarName)
+    || (d.isolatedEnvVarName !== undefined
+      && (typeof d.isolatedEnvVarName !== "string" || !ALLOWED_LEASE_ENV_VAR_RE.test(d.isolatedEnvVarName)))
+  ) {
+    throw new Error("Runner lease broker returned a malformed receipt.");
+  }
+  return {
+    leaseId: d.leaseId,
+    token: d.token,
+    expiresAt: d.expiresAt,
+    envVarName: d.envVarName,
+    ...(typeof d.isolatedEnvVarName === "string" ? { isolatedEnvVarName: d.isolatedEnvVarName } : {}),
+  };
+}
+
+export function parseRunnerLeaseRevokeResponse(payload: unknown): void {
+  const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+  const inner = record && record.data && typeof record.data === "object"
+    ? (record.data as Record<string, unknown>)
+    : record;
+  if (!inner || inner.revoked !== true) {
+    throw new Error("Runner lease broker returned a malformed revocation confirmation.");
+  }
+}
+
+export function buildRunnerLeaseRevokeBody(
+  projectId: string,
+  revokeOpts?: { readonly runId?: string },
+): Record<string, unknown> {
+  return {
+    projectId,
+    ...(revokeOpts && "runId" in revokeOpts && revokeOpts.runId !== undefined
+      ? { runId: revokeOpts.runId }
+      : {}),
+  };
+}
 
 /** serviceId of the guard in the runtime's transport map. */
 const GUARD_SERVICE_ID = "project-runtime";
@@ -341,6 +406,69 @@ export async function createProjectRuntimeConfig(
             throw new Error(payload?.error?.message ?? `MCP proposal request failed (HTTP ${res.status}).`);
           }
           return payload.data.proposal;
+        },
+        acquireRunnerLeaseHandler: async (leaseInput) => {
+          if (isAutomationCall || !allowPersonalServers || !origin) {
+            return null;
+          }
+          if (input.securedMode === true && !input.authHeaders?.authorization && !input.authHeaders?.cookie) {
+            return null;
+          }
+          const res = await fetch(`${origin}/api/v1/platform/mcp/runner-leases`, {
+            redirect: "error",
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-kb-project-runtime-token": options.token,
+              "x-kb-mcp-plugin-id": input.pluginId,
+              ...input.authHeaders,
+            },
+            body: JSON.stringify({
+              projectId: options.projectId,
+              runId: leaseInput.runId,
+              backendId: leaseInput.backendId,
+              executionScope: leaseInput.executionScope,
+              ...(leaseInput.ttlMs !== undefined ? { ttlMs: leaseInput.ttlMs } : {}),
+            }),
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!res.ok) {
+            const errPayload = (await res.json().catch(() => null)) as { error?: { code?: unknown } } | null;
+            throw new Error(formatSafeBrokerError("acquisition", res.status, errPayload));
+          }
+          const payload = (await res.json().catch(() => null)) as {
+            data?: {
+              leaseId?: unknown;
+              token?: unknown;
+              expiresAt?: unknown;
+              envVarName?: unknown;
+              isolatedEnvVarName?: unknown;
+            };
+          } | null;
+          return parseRunnerLeaseReceipt(payload?.data);
+        },
+        revokeRunnerLeaseHandler: async (leaseId, revokeOpts) => {
+          if (!origin || !leaseId) {
+            throw new Error("Runner lease revocation broker is unavailable.");
+          }
+          const res = await fetch(`${origin}/api/v1/platform/mcp/runner-leases/${encodeURIComponent(leaseId)}/revoke`, {
+            redirect: "error",
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-kb-project-runtime-token": options.token,
+              "x-kb-mcp-plugin-id": input.pluginId,
+              ...input.authHeaders,
+            },
+            body: JSON.stringify(buildRunnerLeaseRevokeBody(options.projectId, revokeOpts)),
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!res.ok) {
+            const errPayload = (await res.json().catch(() => null)) as { error?: { code?: unknown } } | null;
+            throw new Error(formatSafeBrokerError("revocation", res.status, errPayload));
+          }
+          const confirmPayload = await res.json().catch(() => null);
+          parseRunnerLeaseRevokeResponse(confirmPayload);
         },
       });
     });

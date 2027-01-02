@@ -237,6 +237,9 @@ export type {
   McpServerDefinitionInput,
   McpChangeProposalInput,
   McpProposalReceipt,
+  McpRunnerLeaseInput,
+  McpRunnerLeaseReceipt,
+  McpRunnerLeaseRevokeOptions,
 } from "./adapters/mcp.js";
 
 export type { IStorage } from "./adapters/storage.js";

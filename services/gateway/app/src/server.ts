@@ -96,6 +96,10 @@ import {
   type UserAuthServiceForRoutes,
   type UserAuthRouteDeps,
 } from "./auth/user-routes.js";
+import {
+  createRunnerLeaseInternalAuthRejectionAuditor,
+  registerRunnerLeaseRoutes,
+} from "./auth/runner-lease-routes.js";
 import type { RegistryAuthorRateLimitConfig } from "./auth/registry-author-routes.js";
 import { registerExecuteRoutes } from "./execute/routes.js";
 import { registerLLMGatewayRoutes } from "./llm/routes.js";
@@ -451,6 +455,15 @@ export async function createServer(
     hostTokenResolver: hostRegistry,
     publicSignupEnabled: userAuth?.publicSignupEnabled,
     localSimulatePermissions: config.policy?.localSimulatePermissions,
+    ...(userAuth?.securityAudit
+      ? {
+          onInternalAuthRejected: createRunnerLeaseInternalAuthRejectionAuditor({
+            localMode: !access.authEnabled,
+            bootstrapTenantId: userAuth.bootstrapTenantId,
+            securityAudit: userAuth.securityAudit,
+          }),
+        }
+      : {}),
     ...(userAuth?.projectMemberships ? {
       getLocalSimulatePermissions: async () => {
         if (config.policy?.localSimulatePermissions !== undefined) {
@@ -864,6 +877,24 @@ export async function createServer(
           bindBuiltinMcp: userAuth.bindBuiltinMcp,
         },
       );
+      if (effectiveInternalSecret && userAuth.docs && userAuth.securityAudit && userAuth.policyRevisions) {
+        registerRunnerLeaseRoutes(
+          scope as unknown as Parameters<typeof registerRunnerLeaseRoutes>[0],
+          {
+            internalSecret: effectiveInternalSecret,
+            localMode: !access.authEnabled,
+            docs: userAuth.docs,
+            apiTokens: userAuth.apiTokens,
+            users: userAuth.users,
+            sessions: userAuth.sessions,
+            pdp: userAuth.pdp,
+            rbacPluginCatalog: userAuth.rbacPluginCatalog,
+            securityAudit: userAuth.securityAudit,
+            policyRevisions: userAuth.policyRevisions,
+            projectExists: userAuth.projectExists,
+          },
+        );
+      }
     }
 
     // Health (public) — comprehensive adapter + upstream health

@@ -18,7 +18,7 @@ import { delimiter, join, isAbsolute } from 'node:path';
 import { PluginError } from '@kb-labs/sdk';
 import type { IAgentRunner } from '../sdk/index.js';
 import type { TaskResult, ToolEventMetadata } from '../contracts/index.js';
-import { buildCliAllowedEnv } from './env-allowlist.js';
+import { mergeCliEphemeralEnv } from './runner-mcp-lease.js';
 import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
 import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
 import type {
@@ -346,7 +346,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
       readOnly,
       resumeVendorSessionId: validBinding?.vendorSessionId,
     });
-    const env = buildCliAllowedEnv(process.env);
+    const env = mergeCliEphemeralEnv(process.env, this.config.ephemeralEnv);
     const prompt = this.config.systemInstructions
       ? `${this.config.systemInstructions}\n\n---\n\n${task}`
       : task;

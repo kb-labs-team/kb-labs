@@ -215,6 +215,8 @@ export const platformAdapterTransportPolicy = {
       searchTools: 'unary',
       callTool: 'unary',
       proposeChange: 'unary',
+      acquireRunnerLease: 'unary',
+      revokeRunnerLease: 'unary',
     }),
     proxy: (transport) => new McpProxy(transport),
   },

@@ -1,0 +1,871 @@
+schema: kb.journey-spec/v1
+name: auth-runner-leases
+description: Live Gateway, Host broker, multi-tenant project provisioning, atomic revocation transaction, middleware invalid-secret auditing, and real BaseCliAgentRunner subprocess isolation journeys (S-508.4–S-508.6).
+cases:
+  - S-508.4
+  - S-508.5
+  - S-508.6
+vars:
+  baseUrl: "http://127.0.0.1:4000"
+  controlUrl: "${{ env.KB_S508_CONTROL_URL }}"
+  internalSecret: "${{ env.KB_S508_INTERNAL_SECRET }}"
+  runtimeToken: "${{ env.KB_S508_RUNTIME_TOKEN }}"
+  projectAId: "${{ env.KB_S508_PROJECT_A_ID }}"
+  tenantA: "${{ env.KB_S508_TENANT_A }}"
+  tenantB: "${{ env.KB_S508_TENANT_B }}"
+  ownerUserId: "${{ env.KB_S508_OWNER_USER_ID }}"
+  ownerFamilyId: "${{ env.KB_S508_OWNER_FAMILY_ID }}"
+  ownerAccessToken: "${{ env.KB_S508_OWNER_ACCESS_TOKEN }}"
+  devUserId: "${{ env.KB_S508_DEV_USER_ID }}"
+  devFamilyId: "${{ env.KB_S508_DEV_FAMILY_ID }}"
+  revokedFamilyId: "${{ env.KB_S508_REVOKED_FAMILY_ID }}"
+  pendingUserId: "${{ env.KB_S508_PENDING_USER_ID }}"
+  disabledUserId: "${{ env.KB_S508_DISABLED_USER_ID }}"
+  emptyUserId: "${{ env.KB_S508_EMPTY_USER_ID }}"
+  emptyFamilyId: "${{ env.KB_S508_EMPTY_FAMILY_ID }}"
+  foreignUserId: "${{ env.KB_S508_FOREIGN_USER_ID }}"
+  foreignFamilyId: "${{ env.KB_S508_FOREIGN_FAMILY_ID }}"
+  devAccessToken: "${{ env.KB_S508_DEV_ACCESS_TOKEN }}"
+  ordinaryPatId: "${{ env.KB_S508_ORDINARY_PAT_ID }}"
+  ordinaryPatToken: "${{ env.KB_S508_ORDINARY_PAT_TOKEN }}"
+scenarios:
+  - id: runner-lease-authorization-matrix
+    name: Enforce internal-secret audit, multi-tenant project binding, session continuity, TTL bounds, and scoped permission ceilings
+    cases:
+      - S-508.4
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: verify-health
+        name: Confirm live Gateway+Host harness health
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: deny-issue-missing-secret
+        name: Reject lease issuance with missing x-internal-secret
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-no-sec
+            backendId: agy
+        expect:
+          status: 401
+          jsonPath:
+            "error.code": KB_AUTH_REQUIRED
+          noSecret: true
+      - id: deny-issue-wrong-secret
+        name: Reject lease issuance with wrong x-internal-secret
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: wrong-secret
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-bad-sec
+            backendId: agy
+        expect:
+          status: 401
+          jsonPath:
+            "error.code": KB_AUTH_REQUIRED
+          noSecret: true
+      - id: deny-revoke-wrong-secret
+        name: Reject lease revocation with wrong x-internal-secret
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases/lease-none/revoke"
+          headers:
+            x-internal-secret: wrong-secret
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            projectId: "${{ vars.projectAId }}"
+        expect:
+          status: 401
+          jsonPath:
+            "error.code": KB_AUTH_REQUIRED
+          noSecret: true
+      - id: deny-revoke-missing-secret
+        name: Reject lease revocation with missing x-internal-secret
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases/lease-none/revoke"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            projectId: "${{ vars.projectAId }}"
+        expect:
+          status: 401
+          jsonPath:
+            "error.code": KB_AUTH_REQUIRED
+          noSecret: true
+      - id: verify-four-invalid-secret-audits
+        name: Confirm all 4 missing/wrong internal-secret rejections persisted security audit events
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: GET
+          url: "${{ vars.controlUrl }}/audit/counts"
+        expect:
+          status: 200
+          jsonPath:
+            invalidInternalSecretCount: 4
+      - id: deny-missing-project
+        name: Reject lease issuance when projectId is missing
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            sessionFamilyId: "${{ vars.devFamilyId }}"
+            runId: run-missing-proj
+            backendId: agy
+        expect:
+          status: 400
+          jsonPath:
+            "error.code": KB_RUNTIME_INPUT_INVALID
+          noSecret: true
+      - id: deny-unknown-project
+        name: Reject lease issuance for unknown projectId
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            sessionFamilyId: "${{ vars.devFamilyId }}"
+            projectId: prj_unknown00001
+            runId: run-unknown-proj
+            backendId: agy
+        expect:
+          status: 400
+          jsonPath:
+            "error.code": KB_RUNTIME_INPUT_INVALID
+          noSecret: true
+      - id: deny-missing-session-family
+        name: Reject lease issuance when sessionFamilyId is missing in secured mode
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-no-fam
+            backendId: agy
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-delegated-principal-kind
+        name: Reject delegated principalKind pat on lease issuance
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            principalKind: pat
+            projectId: "${{ vars.projectAId }}"
+            runId: run-pat-kind
+            backendId: agy
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-foreign-tenant-project
+        name: Reject foreign tenant requesting a project owned by tenant-a
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantB }}"
+            userId: "${{ vars.foreignUserId }}"
+            sessionFamilyId: "${{ vars.foreignFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-foreign-proj
+            backendId: agy
+        expect:
+          status: 400
+          jsonPath:
+            "error.code": KB_RUNTIME_INPUT_INVALID
+          noSecret: true
+      - id: deny-bad-ttl
+        name: Reject TTL below 60 seconds
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            sessionFamilyId: "${{ vars.devFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-ttl
+            backendId: agy
+            ttlMs: 1000
+        expect:
+          status: 400
+          jsonPath:
+            "error.code": KB_RUNTIME_INPUT_INVALID
+          noSecret: true
+      - id: deny-revoked-session-family
+        name: Reject revoked sessionFamilyId in secured mode
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            sessionFamilyId: "${{ vars.revokedFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-revoked-fam
+            backendId: agy
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-pending-user
+        name: Reject pending user
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.pendingUserId }}"
+            sessionFamilyId: "${{ vars.devFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-pending
+            backendId: agy
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-disabled-user
+        name: Reject disabled user
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.disabledUserId }}"
+            sessionFamilyId: "${{ vars.devFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-disabled
+            backendId: agy
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-empty-ceiling
+        name: Reject user with empty effective permission ceiling
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.emptyUserId }}"
+            sessionFamilyId: "${{ vars.emptyFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-empty
+            backendId: agy
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-wildcard-escalation
+        name: Reject explicit wildcard permission request
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.ownerUserId }}"
+            sessionFamilyId: "${{ vars.ownerFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-wild
+            backendId: agy
+            permissions: ["*"]
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_PRIVILEGE_ESCALATION
+          noSecret: true
+      - id: issue-owner-expanded-lease
+        name: Issue owner lease expanding wildcard minus org/IAM permissions
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.ownerUserId }}"
+            sessionFamilyId: "${{ vars.ownerFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-owner
+            backendId: codex
+            executionScope: all
+        expect:
+          status: 201
+          jsonPath:
+            envVarName: KB_MCP_TOKEN
+      - id: verify-owner-lease-record
+        name: Verify persisted owner lease strips wildcard, account write, and users write
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: GET
+          url: "${{ vars.controlUrl }}/verify/lease-record?leaseId=${{ steps.issue-owner-expanded-lease.out.leaseId }}"
+        expect:
+          status: 200
+          jsonPath:
+            credentialKind: runner-lease
+            purpose: agent
+            hasWildcard: false
+            hasAccountWrite: false
+            hasUsersWrite: false
+      - id: issue-dev-lease
+        name: Issue dev-scoped lease stripping mcp-manage
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            sessionFamilyId: "${{ vars.devFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-dev
+            backendId: agy
+            executionScope: dev
+        expect:
+          status: 201
+          jsonPath:
+            envVarName: KB_MCP_TOKEN
+      - id: verify-dev-lease-record
+        name: Verify dev lease keeps run and strips mcp-manage
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: GET
+          url: "${{ vars.controlUrl }}/verify/lease-record?leaseId=${{ steps.issue-dev-lease.out.leaseId }}"
+        expect:
+          status: 200
+          jsonPath:
+            hasAgentsRun: true
+            hasMcpManage: false
+      - id: issue-readonly-lease
+        name: Issue read-only lease applying strict allowlist including hyphenated -read suffix
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            sessionFamilyId: "${{ vars.devFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-ro
+            backendId: claude
+            executionScope: read-only
+        expect:
+          status: 201
+          jsonPath:
+            envVarName: KB_MCP_TOKEN
+      - id: verify-readonly-lease-record
+        name: Verify read-only lease keeps sessions-read and strips write/run/mcp-manage
+        cases: [S-508.4]
+        http:
+          useAuth: false
+          method: GET
+          url: "${{ vars.controlUrl }}/verify/lease-record?leaseId=${{ steps.issue-readonly-lease.out.leaseId }}"
+        expect:
+          status: 200
+          jsonPath:
+            hasSessionsRead: true
+            hasAgentsRun: false
+            hasProjectsWrite: false
+            hasMcpManage: false
+
+  - id: runner-lease-lifecycle-and-atomic-revoke
+    name: Hide leases from listByUser, block ordinary PAT revocation bypass, reject malformed runId, and revoke atomically
+    cases:
+      - S-508.5
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: issue-lifecycle-lease
+        name: Issue a live lease bound to Project A and run-lifecycle
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            sessionFamilyId: "${{ vars.devFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-lifecycle
+            backendId: agy
+            ttlMs: 120000
+        expect:
+          status: 201
+          jsonPath:
+            envVarName: KB_MCP_TOKEN
+      - id: list-tokens-hides-lease
+        name: Confirm GET /auth/tokens lists ordinary PAT and hides runner lease
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ vars.devAccessToken }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.ordinaryPatId }}"
+          notContains:
+            - "${{ steps.issue-lifecycle-lease.out.leaseId }}"
+      - id: deny-ordinary-revoke-on-lease
+        name: Confirm production POST /auth/tokens/:id/revoke refuses to revoke runner lease
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens/${{ steps.issue-lifecycle-lease.out.leaseId }}/revoke"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ vars.devAccessToken }}"
+        expect:
+          status: 404
+      - id: deny-mismatched-project-revoke
+        name: Confirm revokeRunnerLease rejects valid-but-mismatched projectId
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases/${{ steps.issue-lifecycle-lease.out.leaseId }}/revoke"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            projectId: prj_other00002
+            runId: run-lifecycle
+        expect:
+          status: 404
+      - id: deny-mismatched-runid-revoke
+        name: Confirm revokeRunnerLease rejects valid-but-mismatched runId
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases/${{ steps.issue-lifecycle-lease.out.leaseId }}/revoke"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-other
+        expect:
+          status: 404
+      - id: deny-lease-revoke-on-ordinary-pat
+        name: Confirm revokeRunnerLease refuses to revoke ordinary agent PAT
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases/${{ vars.ordinaryPatId }}/revoke"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            projectId: "${{ vars.projectAId }}"
+        expect:
+          status: 404
+      - id: deny-malformed-runid-revoke
+        name: Confirm malformed runId on revoke returns 400
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases/${{ steps.issue-lifecycle-lease.out.leaseId }}/revoke"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: ""
+        expect:
+          status: 400
+          jsonPath:
+            "error.code": KB_RUNTIME_INPUT_INVALID
+      - id: probe-active-lease
+        name: Confirm minted lease token authenticates project-scoped HTTP route
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/lease-probe"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ steps.issue-lifecycle-lease.out.token }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+      - id: revoke-lifecycle-lease
+        name: Atomically revoke runner lease
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases/${{ steps.issue-lifecycle-lease.out.leaseId }}/revoke"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-lifecycle
+        expect:
+          status: 200
+          jsonPath:
+            revoked: true
+            status: revoked
+      - id: verify-revoked-audit-provenance
+        name: Verify provenance audit recorded projectId, runId, and backendId
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: GET
+          url: "${{ vars.controlUrl }}/audit/counts"
+        expect:
+          status: 200
+          jsonPath:
+            revokedCount: 1
+            lastRevokedProjectId: "${{ vars.projectAId }}"
+            lastRevokedRunId: run-lifecycle
+            lastRevokedBackendId: agy
+      - id: probe-revoked-lease-rejected
+        name: Confirm revoked lease token immediately returns 401
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/lease-probe"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ steps.issue-lifecycle-lease.out.token }}"
+        expect:
+          status: 401
+      - id: probe-ordinary-pat-still-active
+        name: Confirm ordinary agent PAT remains active after lease revocation
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/lease-probe"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ vars.ordinaryPatToken }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+      - id: issue-expiry-lease
+        name: Issue short-TTL lease to verify live TTL expiry invalidation
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/internal/auth/runner-leases"
+          headers:
+            x-internal-secret: "${{ vars.internalSecret }}"
+          json:
+            tenantId: "${{ vars.tenantA }}"
+            userId: "${{ vars.devUserId }}"
+            sessionFamilyId: "${{ vars.devFamilyId }}"
+            projectId: "${{ vars.projectAId }}"
+            runId: run-expiry
+            backendId: gemini
+            ttlMs: 60000
+        expect:
+          status: 201
+          jsonPath:
+            envVarName: KB_MCP_TOKEN
+      - id: probe-expiry-lease-active
+        name: Confirm short-TTL lease authenticates before expiry
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/lease-probe"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ steps.issue-expiry-lease.out.token }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+      - id: advance-clock-past-ttl
+        name: Advance harness clock past 60s lease TTL
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.controlUrl }}/clock/advance"
+          json:
+            ms: 61000
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+      - id: probe-expired-lease-rejected
+        name: Confirm expired lease token immediately returns 401
+        cases: [S-508.5]
+        http:
+          useAuth: false
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/lease-probe"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ steps.issue-expiry-lease.out.token }}"
+        expect:
+          status: 401
+
+  - id: host-broker-and-subprocess-isolation
+    name: Enforce Host broker auth, strict executionScope 400, forwarding, and real BaseCliAgentRunner env isolation plus split-chunk redaction
+    cases:
+      - S-508.6
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: broker-deny-missing-runtime-token
+        name: Reject Host broker issue without runtime token
+        cases: [S-508.6]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/platform/mcp/runner-leases"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ vars.devAccessToken }}"
+            x-kb-mcp-plugin-id: "@kb-labs/agents"
+          json:
+            projectId: "${{ vars.projectAId }}"
+            runId: run-broker-no-tok
+            backendId: agy
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: broker-deny-invalid-scope
+        name: Reject Host broker issue with unrecognized executionScope with 400
+        cases: [S-508.6]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/platform/mcp/runner-leases"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ vars.devAccessToken }}"
+            x-kb-mcp-plugin-id: "@kb-labs/agents"
+            x-kb-project-runtime-token: "${{ vars.runtimeToken }}"
+          json:
+            projectId: "${{ vars.projectAId }}"
+            runId: run-broker-bad-scope
+            backendId: agy
+            executionScope: admin
+        expect:
+          status: 400
+          jsonPath:
+            "error.code": KB_RUNTIME_INPUT_INVALID
+          noSecret: true
+      - id: broker-deny-delegated-caller
+        name: Reject delegated PAT caller on Host broker issue
+        cases: [S-508.6]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/platform/mcp/runner-leases"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ vars.ordinaryPatToken }}"
+            x-kb-mcp-plugin-id: "@kb-labs/agents"
+            x-kb-project-runtime-token: "${{ vars.runtimeToken }}"
+          json:
+            projectId: "${{ vars.projectAId }}"
+            runId: run-broker-delegated
+            backendId: agy
+        expect:
+          status: 403
+          jsonPath:
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: broker-issue-valid-lease
+        name: Issue lease through real Host broker forwarding with Host internal secret
+        cases: [S-508.6]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/platform/mcp/runner-leases"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ vars.devAccessToken }}"
+            x-kb-mcp-plugin-id: "@kb-labs/agents"
+            x-kb-project-runtime-token: "${{ vars.runtimeToken }}"
+          json:
+            projectId: "${{ vars.projectAId }}"
+            runId: run-broker-ok
+            backendId: agy
+            executionScope: dev
+            tenantId: spoofed-tenant
+            userId: spoofed-user
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            "data.envVarName": KB_MCP_TOKEN
+      - id: broker-deny-malformed-runid-revoke
+        name: Reject Host broker revoke with empty runId with 400
+        cases: [S-508.6]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/platform/mcp/runner-leases/${{ steps.broker-issue-valid-lease.out.leaseId }}/revoke"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ vars.devAccessToken }}"
+            x-kb-mcp-plugin-id: "@kb-labs/agents"
+            x-kb-project-runtime-token: "${{ vars.runtimeToken }}"
+          json:
+            projectId: "${{ vars.projectAId }}"
+            runId: ""
+        expect:
+          status: 400
+          jsonPath:
+            "error.code": KB_RUNTIME_INPUT_INVALID
+      - id: broker-revoke-valid-lease
+        name: Revoke lease through real Host broker confirming revoked true
+        cases: [S-508.6]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/platform/mcp/runner-leases/${{ steps.broker-issue-valid-lease.out.leaseId }}/revoke"
+          headers:
+            Host: "${{ vars.tenantA }}.kblabs.ru"
+            Authorization: "Bearer ${{ vars.devAccessToken }}"
+            x-kb-mcp-plugin-id: "@kb-labs/agents"
+            x-kb-project-runtime-token: "${{ vars.runtimeToken }}"
+          json:
+            projectId: "${{ vars.projectAId }}"
+            runId: run-broker-ok
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            "data.revoked": true
+            "data.status": revoked
+      - id: verify-real-subprocess-isolation-and-redaction
+        name: Verify governed IPC, real Host-brokered lease, real BaseCliAgentRunner env isolation, split stdout/stderr redaction, and post-revoke 401
+        cases: [S-508.6]
+        http:
+          useAuth: false
+          method: POST
+          url: "${{ vars.controlUrl }}/verify/subprocess-isolation"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            governanceBlockedWithoutGrant: true
+            preRevokeStatus: 200
+            envOk: true
+            leakedLease: false
+            redactedMarkerPresent: true
+            postRevokeStatus: 401

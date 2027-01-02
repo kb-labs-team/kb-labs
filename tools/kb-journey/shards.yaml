@@ -119,6 +119,7 @@ shards:
       - suites/auth/adapter-and-identity.journey.yaml
       - suites/auth/delegated-iam-and-project-rbac.journey.yaml
       - suites/auth/plugin-perimeter-and-capabilities.journey.yaml
+      - suites/auth/runner-leases.journey.yaml
       - suites/execution/distributed-nodes-and-logs.journey.yaml
       - suites/plugins/marketplace-rbac-and-registry.journey.yaml
       - suites/studio/platform-updates.journey.yaml

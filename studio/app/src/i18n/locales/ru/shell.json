@@ -285,6 +285,9 @@
     "switchServer": "Сменить сервер…",
     "accountSessions": "Сессии",
     "changePassword": "Сменить пароль",
+    "system": {
+      "openFullPage": "Открыть полностью →"
+    },
     "surface": {
       "unavailable": "Виджет недоступен",
       "accessDenied": "Нет доступа для просмотра виджета",

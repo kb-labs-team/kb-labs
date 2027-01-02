@@ -6,6 +6,7 @@ cases:
   - S-106.7
   - S-108.4
   - S-183.7
+  - S-508.2
 vars:
   playwrightBin: playwright
   studioE2ECwd: e2e/studio
@@ -19,6 +20,7 @@ scenarios:
       - S-106.7
       - S-108.4
       - S-183.7
+      - S-508.2
     auth:
       role: admin
       mode: secured
@@ -44,3 +46,16 @@ scenarios:
             - scenarios/default/cases/admin-and-settings-secured.spec.ts
             - --grep
             - '@S-(102\.4|106\.7|108\.4|183\.7)\b'
+      - id: studio-system-host-non-admin-spec
+        name: Run live Playwright non-admin Studio System Host RBAC spec
+        cases:
+          - S-508.2
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: secured
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/live-studio-system-and-runner-leases.spec.ts
+            - --grep
+            - '@S-508\.2\b'

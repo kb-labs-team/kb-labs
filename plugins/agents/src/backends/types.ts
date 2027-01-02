@@ -135,6 +135,8 @@ export interface CliRunnerConfig {
     onManifestTouched?: () => Promise<void> | void;
   };
   readonly systemInstructions?: string;
+  /** Strictly allowlisted `KB_MCP_TOKEN*` ephemeral lease entries injected per run (`ADR-0077`). */
+  readonly ephemeralEnv?: Readonly<Record<string, string>>;
   readonly model?: string;
   readonly effort?: string;
   readonly contextWindow?: number;

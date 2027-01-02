@@ -45,6 +45,7 @@ import {
 } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useAuth } from '@/auth/auth-provider';
+import { getStudioAccess } from '@/auth/studio-access';
 import { EXTERNAL_MCP_CLIENTS, type ExternalMcpClient } from '@/modules/admin/external-mcp-config';
 import { ExternalMcpConnectPanel } from '@/modules/admin/external-mcp-connect-panel';
 import { McpJsonImportDrawer } from '@/modules/plugins/components/mcp-json-import-drawer';
@@ -414,9 +415,10 @@ export function AccountConnectionsPage() {
         ? snapshot.builtin.url
         : `${typeof window !== 'undefined' ? window.location.origin : ''}/api/v1/projects/${encodeURIComponent(effectiveConnectProjectId)}/mcp`)
     : null;
+  const access = React.useMemo(() => getStudioAccess(auth), [auth]);
   const connectCanMintTokens =
     snapshot?.canMintTokens
-    ?? (auth.status === 'authenticated' && auth.user?.principalKind !== 'service');
+    ?? Boolean(access.canManageApiTokens);
 
   return (
     <UIPage width="narrow">

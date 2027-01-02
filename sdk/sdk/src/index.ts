@@ -94,6 +94,9 @@ export type {
   McpServerDefinitionInput,
   McpChangeProposalInput,
   McpProposalReceipt,
+  McpRunnerLeaseInput,
+  McpRunnerLeaseReceipt,
+  McpRunnerLeaseRevokeOptions,
 } from "@kb-labs/core-platform";
 export type { ProjectEntry } from "@kb-labs/core-contracts";
 export { parseJsonc } from "@kb-labs/core-config";

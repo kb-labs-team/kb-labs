@@ -40,4 +40,69 @@ describe('ApiTokensStore', () => {
     expect(await store.revokeByUser(created.record.tokenId, 'u1')).toBe(true);
     expect(await store.findActive(created.token)).toBeNull();
   });
+
+  it('hides runner-lease records from listByUser by default and restricts revokeRunnerLease strictly to runner leases', async () => {
+    const userPat = await store.create({
+      userId: 'u1',
+      tenantId: 't1',
+      realm: 'secured',
+      name: 'long-lived-agent-pat',
+      purpose: 'agent',
+    });
+    const lease = await store.create({
+      userId: 'u1',
+      tenantId: 't1',
+      realm: 'secured',
+      name: 'ephemeral-runner:agy:run-1',
+      ttlMs: 60_000,
+      allowedProjectIds: ['prj_1'],
+      purpose: 'agent',
+      credentialKind: 'runner-lease',
+      leaseMeta: { runId: 'run-1', projectId: 'prj_1', backendId: 'agy' },
+    });
+
+    const visible = await store.listByUser('u1', { tenantId: 't1', realm: 'secured' });
+    expect(visible.map((r) => r.tokenId)).toEqual([userPat.record.tokenId]);
+
+    const all = await store.listByUser('u1', { tenantId: 't1', realm: 'secured', includeRunnerLeases: true });
+    expect(all.map((r) => r.tokenId)).toEqual([userPat.record.tokenId, lease.record.tokenId]);
+
+    // Must refuse to revoke ordinary user PAT (even with purpose: 'agent').
+    expect(
+      await store.revokeRunnerLease(userPat.record.tokenId, { tenantId: 't1', userId: 'u1', projectId: 'prj_1', realm: 'secured' }),
+    ).toEqual({ status: 'not_found' });
+    expect(await store.findActive(userPat.token, { realm: 'secured' })).not.toBeNull();
+
+    // Ordinary PAT revocation (`revokeByUser`) must refuse to revoke runner leases.
+    expect(await store.revokeByUser(lease.record.tokenId, 'u1')).toBe(false);
+    expect(await store.revokeByUser(lease.record.tokenId, 'u1', { tenantId: 't1', realm: 'secured' })).toBe(false);
+    expect(await store.findActive(lease.token, { realm: 'secured' })).not.toBeNull();
+
+    // Must reject mismatched owner, projectId, or runId.
+    expect(
+      await store.revokeRunnerLease(lease.record.tokenId, { tenantId: 't1', userId: 'u2', projectId: 'prj_1', realm: 'secured' }),
+    ).toEqual({ status: 'not_found' });
+    expect(
+      await store.revokeRunnerLease(lease.record.tokenId, { tenantId: 't1', userId: 'u1', projectId: 'prj_other', realm: 'secured' }),
+    ).toEqual({ status: 'not_found' });
+    expect(
+      await store.revokeRunnerLease(lease.record.tokenId, { tenantId: 't1', userId: 'u1', projectId: 'prj_1', runId: 'run-other', realm: 'secured' }),
+    ).toEqual({ status: 'not_found' });
+    expect(await store.findActive(lease.token, { realm: 'secured' })).not.toBeNull();
+
+    // Must revoke genuine runner lease idempotently within exact scope and return leaseMeta.
+    expect(
+      await store.revokeRunnerLease(lease.record.tokenId, { tenantId: 't1', userId: 'u1', projectId: 'prj_1', runId: 'run-1', realm: 'secured' }),
+    ).toEqual({
+      status: 'revoked',
+      leaseMeta: { runId: 'run-1', projectId: 'prj_1', backendId: 'agy' },
+    });
+    expect(
+      await store.revokeRunnerLease(lease.record.tokenId, { tenantId: 't1', userId: 'u1', projectId: 'prj_1', runId: 'run-1', realm: 'secured' }),
+    ).toEqual({
+      status: 'already_revoked',
+      leaseMeta: { runId: 'run-1', projectId: 'prj_1', backendId: 'agy' },
+    });
+    expect(await store.findActive(lease.token, { realm: 'secured' })).toBeNull();
+  });
 });

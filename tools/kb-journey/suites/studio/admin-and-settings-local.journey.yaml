@@ -6,6 +6,8 @@ cases:
   - S-362.14
   - S-397.14
   - S-413.2
+  - S-508.1
+  - S-508.3
 vars:
   playwrightBin: playwright
   studioE2ECwd: e2e/studio
@@ -19,6 +21,8 @@ scenarios:
       - S-362.14
       - S-397.14
       - S-413.2
+      - S-508.1
+      - S-508.3
     auth:
       role: local-admin
       mode: local
@@ -56,3 +60,17 @@ scenarios:
             - scenarios/default/cases/live-agents-mcp.spec.ts
             - --grep
             - '@S-413\.2\b'
+      - id: studio-system-host-local-spec
+        name: Run live Playwright Studio System Host drawer and typed navigation spec
+        cases:
+          - S-508.1
+          - S-508.3
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/live-studio-system-and-runner-leases.spec.ts
+            - --grep
+            - '@S-508\.(1|3)\b'

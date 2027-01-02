@@ -14,6 +14,8 @@ import { skillPromptSections } from '../../core/prompt/skill-prompt.js';
 import { effectiveInstructions } from '../../workspace/project-settings.js';
 import { ThreadAccessProfileStore, intersectAccessProfiles, isThreadAccessProfileId, resolveEffectiveThreadProfile, wouldWidenAccessProfile, type ThreadAccessProfileId } from '../../core/tools/access-profile.js';
 import { createCliBackendRunner, assertCliBackendPermitted, getBackendCapabilities, getCliBackendEntry, isAgentBackendId, resolveRunnerAccess, type AgentBackendId, type VendorSessionBinding } from '../../backends/index.js';
+import { acquireHostRunnerMcpLease, type RunnerMcpLease } from '../../backends/runner-mcp-lease.js';
+import { redactSecrets } from '../../backends/redactor.js';
 import { resolveBackendModelContextWindow } from '../../backends/registry.js';
 import { assertAgentCapability, isDelegatedPrincipal, isSecuredMode, resolveCallerUserId } from './operator-gate.js';
 import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
@@ -63,6 +65,7 @@ const runHandler = defineHandler({
     let reservedSession: string | undefined;
     let handedOff = false;
     let runTools: RunTools | undefined;
+    let runnerLease: RunnerMcpLease | null = null;
     const release = () => {
       if (reservedSession) { RunManager.releaseSession(ctx.cwd, reservedSession); reservedSession = undefined; }
     };
@@ -422,12 +425,42 @@ const runHandler = defineHandler({
       try { hasNativeSmallClassifier = Boolean(useLLM({ tier: 'small' })?.chatWithTools); } catch { /* Unconfigured Native LLM. */ }
       const skills = skillPromptSections(workingDir, body.task, projectRoot, Boolean(interactive));
       systemInstructions = [systemInstructions, ...skills.map(section => section.text)].filter(Boolean).join('\n\n') || undefined;
+      const callerUserId = expectedActorId ?? (securedMode ? '' : 'local-admin');
+      const executionScope: 'all' | 'dev' | 'read-only' =
+        body.mode === 'plan' || effectiveAccessProfile === 'read-only'
+          ? 'read-only'
+          : effectiveAccessProfile;
+      // Preserve S-413.6: interactive Ask/Auto Codex bridges use host-mediated tool
+      // authorization without handing a general MCP credential to the vendor subprocess.
+      if (!interactive && ctx.platform.mcp?.acquireRunnerLease && !nonHumanPrincipal) {
+        try {
+          runnerLease = await acquireHostRunnerMcpLease({
+            mcp: ctx.platform.mcp,
+            runId,
+            backendId: effectiveBackendId,
+            executionScope,
+            runnerTimeoutMs: entryCfg?.timeoutMs,
+            onRevokeError: (revokeErr) => {
+              const reason = revokeErr instanceof Error ? redactSecrets(revokeErr.message) : 'unknown_error';
+              ctx.platform.logger.warn(
+                `[run-handler] Runner lease revocation failed for run ${runId}: ${reason}`,
+              );
+            },
+          });
+        } catch (leaseErr) {
+          const reason = leaseErr instanceof Error ? redactSecrets(leaseErr.message) : 'unknown_error';
+          ctx.platform.logger.warn(
+            `[run-handler] Runner lease acquisition failed for run ${runId} (${effectiveBackendId}/${executionScope}): ${reason}`,
+          );
+          runnerLease = null;
+        }
+      }
       agent = createCliBackendRunner(effectiveBackendId, {
         sessionId: finalSessionId,
         runId,
         tenantId: tenantKey,
         projectId: projectKey,
-        userId: (ctx as unknown as { caller?: { userId?: string } }).caller?.userId ?? 'local-operator',
+        userId: callerUserId,
         workspaceId: isolatedWorkspace?.ownerRunId ?? 'checkout',
         workingDir,
         securedMode,
@@ -436,6 +469,7 @@ const runHandler = defineHandler({
         accessProfileId: effectiveAccessProfile,
         policyRevision: effectivePolicyRevision,
         systemInstructions,
+        ...(runnerLease ? { ephemeralEnv: runnerLease.ephemeralEnv } : {}),
         ...(interactive ? {
           interactive: {
             packs: runTools.toolPacks(),
@@ -657,6 +691,7 @@ const runHandler = defineHandler({
         ctx.platform.logger.error(`[run-handler] Run ${runId} failed: ${errorMsg}`);
       } finally {
         untrack();
+        await runnerLease?.revoke();
         await runTools?.dispose();
         release();
       }
@@ -680,7 +715,10 @@ const runHandler = defineHandler({
       userTurn,
     };
     } catch (err) {
-      if (!handedOff) { await runTools?.dispose(); }
+      if (!handedOff) {
+        await runnerLease?.revoke();
+        await runTools?.dispose();
+      }
       releaseOnFailure();
       rethrowForRest(err);
     }

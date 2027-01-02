@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { StudioSurfaceDescriptor } from '@kb-labs/sdk/studio';
+import { StudioSystemHostProvider, type StudioSystemBridge, type StudioSurfaceDescriptor } from '@kb-labs/sdk/studio';
 import { AgentProjectSettings } from '../AgentProjectSettings';
 import { RightInspector } from '../RightInspector';
 import type { AgentHarnessState, BackendDescriptorDto } from '../../hooks/useAgentHarness';
@@ -199,30 +199,39 @@ describe('AgentProjectSettings Runners & Instructions overhaul (S-492.12, S-374.
     expect(screen.queryByRole('button', { name: 'Verify' })).toBeNull();
   });
 
-  it('surfaces conflict alert and both personal & platform MCP destinations', () => {
+  it('surfaces conflict alert and routes personal & platform MCP through useStudioSystem', () => {
     const harness = makeHarness({ settingsError: 'KB_CONFIG_CONFLICT' });
+    const open = vi.fn(() => ({ opened: true, mode: 'navigate' as const }));
+    const bridge: StudioSystemBridge = { canOpen: () => true, open };
     render(
       <MemoryRouter>
-        <AgentProjectSettings
-          onBack={vi.fn()}
-          section="runners"
-          onSection={vi.fn()}
-          harness={harness}
-          workspaceContext={makeWorkspaceContext()}
-        />
+        <StudioSystemHostProvider bridge={bridge}>
+          <AgentProjectSettings
+            onBack={vi.fn()}
+            section="runners"
+            onSection={vi.fn()}
+            harness={harness}
+            workspaceContext={makeWorkspaceContext()}
+          />
+        </StudioSystemHostProvider>
       </MemoryRouter>,
     );
 
     expect(screen.getByText(/Settings changed elsewhere/i)).toBeInTheDocument();
     expect(screen.getByText('Available MCP servers')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Personal MCP servers/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('/account/connections');
+    expect(open).toHaveBeenCalledWith({ kind: 'account.connections', tab: 'servers' }, { presentation: 'navigate' });
     fireEvent.click(screen.getByRole('button', { name: /Platform MCP/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('/admin/platform/mcp');
+    expect(open).toHaveBeenCalledWith({ kind: 'admin.mcp' }, { presentation: 'navigate' });
   });
 
-  it('links external CLI runner MCP setup to the user Account page instead of Admin', () => {
+  it('hides Platform MCP link for non-admin users and opens external MCP connect drawer in-place', () => {
     const codexNoInject: BackendDescriptorDto = { ...codexRunner, supportsMcpInjection: false };
+    const open = vi.fn(() => ({ opened: true, mode: 'drawer' as const }));
+    const bridge: StudioSystemBridge = {
+      canOpen: (target) => target.kind === 'account.connections',
+      open,
+    };
     const harness = makeHarness({
       availableRunners: [nativeRunner, codexNoInject],
       effectiveDefaultBackend: 'codex',
@@ -237,17 +246,23 @@ describe('AgentProjectSettings Runners & Instructions overhaul (S-492.12, S-374.
     });
     render(
       <MemoryRouter>
-        <AgentProjectSettings
-          onBack={vi.fn()}
-          section="runners"
-          onSection={vi.fn()}
-          harness={harness}
-          workspaceContext={makeWorkspaceContext()}
-        />
+        <StudioSystemHostProvider bridge={bridge}>
+          <AgentProjectSettings
+            onBack={vi.fn()}
+            section="runners"
+            onSection={vi.fn()}
+            harness={harness}
+            workspaceContext={makeWorkspaceContext()}
+          />
+        </StudioSystemHostProvider>
       </MemoryRouter>,
     );
+    expect(screen.queryByRole('button', { name: /Platform MCP/i })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Connect KB Labs MCP to Codex CLI/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('/account/connections?tab=connect&client=codex');
+    expect(open).toHaveBeenCalledWith(
+      { kind: 'account.connections', tab: 'connect', client: 'codex' },
+      { presentation: 'drawer' },
+    );
   });
 
   it('shows distinct preview button label in Instructions tab', () => {
