@@ -390,9 +390,11 @@ elif [[ -f "$CANDIDATE_ROOT/release-index.json" && -d "$CANDIDATE_ROOT/npm" ]]; 
     process.stdout.write(typeof data.platformChannel === "string" && data.platformChannel ? data.platformChannel : "stable");
   ' "$RC_INSTALL_CFG_JSON")
 
-  echo "Installing release-candidate bundle via kb-create (channel=${PLATFORM_CHANNEL}, registry=${CANDIDATE_REGISTRY_URL}, binary-source=http://127.0.0.1:${BIN_PORT})"
+  echo "Planning release-candidate bundle via kb-create (channel=${PLATFORM_CHANNEL}, registry=${CANDIDATE_REGISTRY_URL}, binary-source=http://127.0.0.1:${BIN_PORT})"
+  RC_PLAN_JSON="$SNAP_WORK/rc-plan.json"
+  RC_INSTALL_REQUEST_JSON="$SNAP_WORK/rc-install-request.json"
   "$BIN_DIR/kb-create" \
-    install --json \
+    plan --json \
     --index "$CANDIDATE_ROOT/release-index.json" \
     --platform-root "$INSTALLED_ROOT" \
     --platform-channel "$PLATFORM_CHANNEL" \
@@ -401,11 +403,26 @@ elif [[ -f "$CANDIDATE_ROOT/release-index.json" && -d "$CANDIDATE_ROOT/npm" ]]; 
     --scenario explore \
     --gateway-url "http://127.0.0.1:4000" \
     --registry "$CANDIDATE_REGISTRY_URL" \
-    --marketplace-npm-url "$CANDIDATE_REGISTRY_URL" \
+    --binary-source "http://127.0.0.1:${BIN_PORT}" > "$RC_PLAN_JSON"
+
+  node scripts/ci/kb-journey-prepare-snapshot.mjs build-npm-only-install-request \
+    --plan "$RC_PLAN_JSON" \
+    --npm-url "$CANDIDATE_REGISTRY_URL" \
+    --out "$RC_INSTALL_REQUEST_JSON"
+
+  echo "Installing release-candidate bundle via kb-create (channel=${PLATFORM_CHANNEL}, registry=${CANDIDATE_REGISTRY_URL}, binary-source=http://127.0.0.1:${BIN_PORT})"
+  "$BIN_DIR/kb-create" \
+    install --json \
+    --index "$CANDIDATE_ROOT/release-index.json" \
+    --input "$RC_INSTALL_REQUEST_JSON" \
+    --registry "$CANDIDATE_REGISTRY_URL" \
     --binary-source "http://127.0.0.1:${BIN_PORT}"
 
   test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
   "$BIN_DIR/kb-create" stop --platform-root "$INSTALLED_ROOT" --json >/dev/null 2>&1 || true
+  node scripts/ci/kb-journey-prepare-snapshot.mjs restore-candidate-registry-sources \
+    --index "$CANDIDATE_ROOT/release-index.json" \
+    --platform-root "$INSTALLED_ROOT"
   # Release-candidate bundles pack all candidate plugins into the local npm
   # fixture (RC_PACKAGES). Leave marketplace.sources intact in the base snapshot
   # so Registry-dependent journeys (e.g. S-431.5) keep their trusted Registry

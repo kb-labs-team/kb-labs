@@ -14,6 +14,7 @@ import {
   SHARD_PLUGINS,
   aggregateTimingReports,
   buildCrossCompileCommands,
+  buildNpmOnlyInstallRequest,
   formatMarkdownSummary,
   loadExcludedPlugins,
   loadShardsManifest,
@@ -22,6 +23,7 @@ import {
   parseShardFilter,
   resolveCandidateInstallConfig,
   resolveCandidatePlatformChannel,
+  restoreCandidateRegistrySources,
   selectMatrix,
   selectShardsForOS,
 } from './kb-journey-prepare-snapshot.mjs';
@@ -760,10 +762,32 @@ node -e '
   const path = require("node:path");
   const args = process.argv.slice(2);
   fs.appendFileSync(process.argv[1], JSON.stringify(args) + "\\n");
-  if (args[0] === "install") {
+  if (args[0] === "plan") {
     const idx = args.indexOf("--platform-root");
-    if (idx !== -1 && args[idx + 1]) {
-      const receiptDir = path.join(args[idx + 1], "current", ".kb", "v2");
+    const platformRoot = idx !== -1 ? args[idx + 1] : "";
+    const chIdx = args.indexOf("--platform-channel");
+    const channel = chIdx !== -1 ? args[chIdx + 1] : "stable";
+    process.stdout.write(JSON.stringify({
+      ok: true,
+      data: {
+        plan: {
+          request: {
+            schema: "kb.create/v2",
+            platformRoot,
+            platform: { channel },
+            marketplaceSources: { npmUrl: "http://127.0.0.1:9999" },
+            marketplaceInstallSpecs: ["@kb-labs/commit@canary"],
+            values: { "gateway.access.mode": "\\"local\\"" },
+          },
+        },
+      },
+    }) + "\\n");
+  } else if (args[0] === "install") {
+    const inputIdx = args.indexOf("--input");
+    const req = inputIdx !== -1 ? JSON.parse(fs.readFileSync(args[inputIdx + 1], "utf8")) : {};
+    const root = req.platformRoot;
+    if (root) {
+      const receiptDir = path.join(root, "current", ".kb", "v2");
       fs.mkdirSync(receiptDir, { recursive: true });
       fs.writeFileSync(path.join(receiptDir, "receipt.json"), "{}");
     }
@@ -815,18 +839,164 @@ echo '{"ok":true}'
     });
 
     const createCalls = fs.readFileSync(createCallsLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const planCall = createCalls.find((c) => c[0] === 'plan');
     const installCall = createCalls.find((c) => c[0] === 'install');
     const stopCall = createCalls.find((c) => c[0] === 'stop');
+    assert.ok(planCall, `expected plan call in ${JSON.stringify(createCalls)}`);
     assert.ok(installCall, `expected install call in ${JSON.stringify(createCalls)}`);
     assert.ok(stopCall, `expected stop call in ${JSON.stringify(createCalls)}`);
-    const channelIdx = installCall.indexOf('--platform-channel');
-    assert.notEqual(channelIdx, -1, `expected --platform-channel in argv: ${JSON.stringify(installCall)}`);
-    assert.equal(installCall[channelIdx + 1], 'canary');
+    const channelIdx = planCall.indexOf('--platform-channel');
+    assert.notEqual(channelIdx, -1, `expected --platform-channel in argv: ${JSON.stringify(planCall)}`);
+    assert.equal(planCall[channelIdx + 1], 'canary');
+    const inputIdx = installCall.indexOf('--input');
+    assert.notEqual(inputIdx, -1, `expected --input in install argv: ${JSON.stringify(installCall)}`);
+    const req = JSON.parse(fs.readFileSync(installCall[inputIdx + 1], 'utf8'));
+    assert.equal(req.marketplaceSources, undefined);
+    assert.equal(req.platform.channel, 'canary');
+    const sources = JSON.parse(req.values['marketplace.sources']);
+    assert.equal(sources.length, 1);
+    assert.equal(sources[0].kind, 'npm');
 
     const journeyCalls = fs.readFileSync(journeyCallsLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     const snapCreateCall = journeyCalls.find((c) => c[0] === 'snapshot' && c[1] === 'create');
     assert.ok(snapCreateCall, `expected snapshot create call in ${JSON.stringify(journeyCalls)}`);
     assert.ok(snapCreateCall.includes('--sanitize-secrets'), `expected --sanitize-secrets in ${JSON.stringify(snapCreateCall)}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('buildNpmOnlyInstallRequest parses NDJSON plans, strips marketplaceSources, and sets stringified marketplace.sources', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-npm-only-req-'));
+  try {
+    const planPath = path.join(tmpDir, 'plan.ndjson');
+    const outPath = path.join(tmpDir, 'request.json');
+    fs.writeFileSync(
+      planPath,
+      [
+        JSON.stringify({ event: 'progress', message: 'resolving' }),
+        JSON.stringify({
+          ok: true,
+          data: {
+            plan: {
+              request: {
+                platformRoot: '/tmp/platform',
+                platform: { channel: 'canary' },
+                marketplaceSources: {
+                  registryUrl: 'https://api.kblabs.ru/api/v1/registry',
+                  npmUrl: 'http://127.0.0.1:49999',
+                },
+                marketplaceInstallSpecs: ['@kb-labs/commit@canary'],
+                values: { 'gateway.access.mode': '"local"' },
+              },
+            },
+          },
+        }),
+      ].join('\n') + '\n',
+    );
+
+    const request = buildNpmOnlyInstallRequest({
+      planPath,
+      npmUrl: 'http://127.0.0.1:49999/',
+      outPath,
+    });
+    assert.equal(request.schema, 'kb.create/v2');
+    assert.equal('marketplaceSources' in request, false);
+    assert.equal(request.values['gateway.access.mode'], '"local"');
+    assert.deepEqual(JSON.parse(request.values['marketplace.sources']), [
+      { kind: 'npm', url: 'http://127.0.0.1:49999' },
+    ]);
+
+    const onDisk = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    assert.deepEqual(onDisk, request);
+
+    const singleOutPath = path.join(tmpDir, 'single-request.json');
+    execFileSync(
+      process.execPath,
+      [
+        SCRIPT_PATH,
+        'build-npm-only-install-request',
+        '--plan',
+        planPath,
+        '--npm-url',
+        'http://127.0.0.1:49998',
+        '--out',
+        singleOutPath,
+      ],
+      { encoding: 'utf8' },
+    );
+    const cliReq = JSON.parse(fs.readFileSync(singleOutPath, 'utf8'));
+    assert.deepEqual(JSON.parse(cliReq.values['marketplace.sources']), [
+      { kind: 'npm', url: 'http://127.0.0.1:49998' },
+    ]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('restoreCandidateRegistrySources restores registry entries idempotently, no-ops without registry entries, and fails closed', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-restore-reg-'));
+  try {
+    const indexPath = path.join(tmpDir, 'release-index.json');
+    const platformRoot = path.join(tmpDir, 'platform');
+    const generatedConfigPath = path.join(platformRoot, 'current', '.kb', 'generated', 'platform.json');
+    fs.mkdirSync(path.dirname(generatedConfigPath), { recursive: true });
+
+    const registryEntry = {
+      kind: 'registry',
+      url: 'https://api.kblabs.ru/api/v1/registry',
+      signingPublicKey: '-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----\n',
+    };
+    const npmEntry = { kind: 'npm', url: 'http://127.0.0.1:49999' };
+
+    fs.writeFileSync(
+      indexPath,
+      JSON.stringify({
+        platforms: [
+          {
+            version: '2.125.0-canary.abc123456',
+            config: [
+              {
+                id: 'marketplace.sources',
+                path: '/marketplace/sources',
+                default: JSON.stringify([registryEntry, npmEntry]),
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    fs.writeFileSync(
+      generatedConfigPath,
+      JSON.stringify({ marketplace: { sources: [npmEntry] } }, null, 2),
+    );
+
+    const first = restoreCandidateRegistrySources({ indexPath, platformRoot });
+    assert.equal(first.restored, 1);
+    assert.deepEqual(first.filesUpdated, [generatedConfigPath]);
+    const updated = JSON.parse(fs.readFileSync(generatedConfigPath, 'utf8'));
+    assert.deepEqual(updated.marketplace.sources, [registryEntry, npmEntry]);
+
+    // Idempotent second call does not duplicate.
+    const second = restoreCandidateRegistrySources({ indexPath, platformRoot });
+    assert.equal(second.restored, 0);
+    assert.deepEqual(second.filesUpdated, []);
+    const afterSecond = JSON.parse(fs.readFileSync(generatedConfigPath, 'utf8'));
+    assert.deepEqual(afterSecond.marketplace.sources, [registryEntry, npmEntry]);
+
+    // No-op when release-index.json has no registry entries.
+    const noRegIndex = path.join(tmpDir, 'no-reg-index.json');
+    fs.writeFileSync(noRegIndex, JSON.stringify({ platforms: [{ config: [] }] }));
+    assert.deepEqual(
+      restoreCandidateRegistrySources({ indexPath: noRegIndex, platformRoot: path.join(tmpDir, 'missing') }),
+      { restored: 0, filesUpdated: [] },
+    );
+
+    // Fails closed when registry entries exist in index but generated config is missing.
+    assert.throws(
+      () => restoreCandidateRegistrySources({ indexPath, platformRoot: path.join(tmpDir, 'missing') }),
+      /no config file containing marketplace\.sources/,
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

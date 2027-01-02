@@ -18,6 +18,11 @@ const DEFAULT_PLATFORM_RELEASE_CONFIG_PATH = path.resolve(
   '../../tools/kb-create/config/platform-release.jsonc',
 );
 
+const DEFAULT_PLATFORM_LAYOUT_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../tools/kb-create/v2/contracts/platform-layout.json',
+);
+
 export function loadExcludedPlugins(configPath = DEFAULT_PLATFORM_RELEASE_CONFIG_PATH) {
   if (!fs.existsSync(configPath)) {
     return new Set();
@@ -874,6 +879,218 @@ function runCandidateInstallConfigCli(flags) {
   process.stdout.write(`${JSON.stringify(config, null, 2)}\n`);
 }
 
+function writeFileAtomic(filePath, content, mode = 0o600) {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${Date.now()}`);
+  try {
+    fs.writeFileSync(tmpPath, content, { mode });
+    fs.renameSync(tmpPath, filePath);
+  } catch (error) {
+    fs.rmSync(tmpPath, { force: true });
+    throw error;
+  }
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function extractPlanRequest(rawText, planPath) {
+  try {
+    const parsed = JSON.parse(rawText);
+    if (isPlainObject(parsed?.data?.plan?.request)) {
+      return parsed.data.plan.request;
+    }
+  } catch {
+    // Fall through to NDJSON scanning below.
+  }
+
+  let lastRequest = null;
+  for (const line of rawText.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (isPlainObject(parsed?.data?.plan?.request)) {
+        lastRequest = parsed.data.plan.request;
+      }
+    } catch {
+      // Ignore non-JSON lines.
+    }
+  }
+
+  if (!lastRequest) {
+    throw new Error(`No JSON object containing data.plan.request found in ${planPath}.`);
+  }
+  return lastRequest;
+}
+
+/**
+ * Converts a `kb-create plan --json` envelope into a `kb.create/v2` InstallRequest
+ * JSON file whose `values["marketplace.sources"]` contains only the loopback npm
+ * candidate source and omits `marketplaceSources` so `render.go` drops manifest
+ * default `registry` sources during candidate installation.
+ */
+export function buildNpmOnlyInstallRequest({ planPath, npmUrl, outPath }) {
+  if (typeof planPath !== 'string' || !planPath.trim()) {
+    throw new Error('planPath is required.');
+  }
+  if (typeof npmUrl !== 'string' || !npmUrl.trim()) {
+    throw new Error('npmUrl is required.');
+  }
+  if (typeof outPath !== 'string' || !outPath.trim()) {
+    throw new Error('outPath is required.');
+  }
+
+  const normalizedNpmUrl = normalizeSourceUrl(npmUrl.trim());
+  const rawPlan = fs.readFileSync(planPath, 'utf8');
+  const sourceRequest = extractPlanRequest(rawPlan, planPath);
+  const request = structuredClone(sourceRequest);
+  request.schema = typeof request.schema === 'string' && request.schema.trim()
+    ? request.schema
+    : 'kb.create/v2';
+  delete request.marketplaceSources;
+  const existingValues = isPlainObject(request.values) ? request.values : {};
+  request.values = {
+    ...existingValues,
+    'marketplace.sources': JSON.stringify([{ kind: 'npm', url: normalizedNpmUrl }]),
+  };
+
+  writeFileAtomic(outPath, `${JSON.stringify(request, null, 2)}\n`, 0o600);
+  return request;
+}
+
+function marketplaceSourceKey(entry) {
+  if (!isPlainObject(entry)) return '';
+  const kind = typeof entry.kind === 'string' ? entry.kind.trim() : '';
+  const url = typeof entry.url === 'string' ? entry.url.trim() : '';
+  return `${kind}\0${url}`;
+}
+
+function extractCandidateRegistryEntries(indexData) {
+  const platforms = Array.isArray(indexData?.platforms) ? indexData.platforms : [];
+  const entries = [];
+  const seen = new Set();
+
+  for (const platform of platforms) {
+    const config = Array.isArray(platform?.config) ? platform.config : [];
+    for (const requirement of config) {
+      if (!isPlainObject(requirement)) continue;
+      if (requirement.id !== 'marketplace.sources' && requirement.path !== '/marketplace/sources') {
+        continue;
+      }
+      let parsedDefault = requirement.default;
+      if (typeof parsedDefault === 'string') {
+        if (!parsedDefault.trim()) continue;
+        parsedDefault = JSON.parse(parsedDefault);
+      }
+      if (!Array.isArray(parsedDefault)) continue;
+      for (const entry of parsedDefault) {
+        if (!isPlainObject(entry) || entry.kind !== 'registry') continue;
+        if (typeof entry.url !== 'string' || !entry.url.trim()) continue;
+        const key = marketplaceSourceKey(entry);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        entries.push(structuredClone(entry));
+      }
+    }
+  }
+
+  return entries;
+}
+
+/**
+ * Restores canonical `kind: "registry"` entries declared in `release-index.json`
+ * ahead of existing `marketplace.sources` entries inside the installed platform's
+ * generated runtime config (and `state/kb.config.json` when present with
+ * `marketplace.sources`). Fails closed if registry entries are declared but no
+ * matching config file with `marketplace.sources` exists under `platformRoot`.
+ */
+export function restoreCandidateRegistrySources({
+  indexPath,
+  platformRoot,
+  layoutPath = DEFAULT_PLATFORM_LAYOUT_PATH,
+}) {
+  if (typeof indexPath !== 'string' || !indexPath.trim()) {
+    throw new Error('indexPath is required.');
+  }
+  if (typeof platformRoot !== 'string' || !platformRoot.trim()) {
+    throw new Error('platformRoot is required.');
+  }
+
+  const indexData = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+  const registryEntries = extractCandidateRegistryEntries(indexData);
+  if (registryEntries.length === 0) {
+    return { restored: 0, filesUpdated: [] };
+  }
+
+  const layout = JSON.parse(fs.readFileSync(layoutPath, 'utf8'));
+  const generatedRuntimeConfig = typeof layout?.generatedRuntimeConfig === 'string'
+    ? layout.generatedRuntimeConfig.trim()
+    : '';
+  if (!generatedRuntimeConfig) {
+    throw new Error(`Missing generatedRuntimeConfig in ${layoutPath}.`);
+  }
+
+  const candidates = [
+    path.join(platformRoot, 'current', generatedRuntimeConfig),
+    path.join(platformRoot, 'state', 'kb.config.json'),
+  ];
+
+  let matchedFiles = 0;
+  let restored = 0;
+  const filesUpdated = [];
+
+  for (const configPath of candidates) {
+    if (!fs.existsSync(configPath)) continue;
+    const doc = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if (!isPlainObject(doc) || !isPlainObject(doc.marketplace) || !Array.isArray(doc.marketplace.sources)) {
+      continue;
+    }
+    matchedFiles += 1;
+    const existing = doc.marketplace.sources;
+    const existingKeys = new Set(existing.map(marketplaceSourceKey));
+    const missing = registryEntries.filter((entry) => !existingKeys.has(marketplaceSourceKey(entry)));
+    if (missing.length > 0) {
+      doc.marketplace.sources = [...missing, ...existing];
+      writeFileAtomic(configPath, `${JSON.stringify(doc, null, 2)}\n`, 0o600);
+      restored += missing.length;
+      filesUpdated.push(configPath);
+    }
+  }
+
+  if (matchedFiles === 0) {
+    throw new Error(
+      `release-index.json declares ${registryEntries.length} registry marketplace source(s), but no config file containing marketplace.sources was found under ${platformRoot}.`,
+    );
+  }
+
+  return { restored, filesUpdated };
+}
+
+function runBuildNpmOnlyInstallRequestCli(flags) {
+  const planPath = typeof flags.plan === 'string' ? flags.plan.trim() : '';
+  const npmUrl = typeof flags['npm-url'] === 'string' ? flags['npm-url'].trim() : '';
+  const outPath = typeof flags.out === 'string' ? flags.out.trim() : '';
+  if (!planPath) throw new Error('Missing required flag --plan <path>');
+  if (!npmUrl) throw new Error('Missing required flag --npm-url <url>');
+  if (!outPath) throw new Error('Missing required flag --out <path>');
+  buildNpmOnlyInstallRequest({ planPath, npmUrl, outPath });
+}
+
+function runRestoreCandidateRegistrySourcesCli(flags) {
+  const indexPath = typeof flags.index === 'string' ? flags.index.trim() : '';
+  const platformRoot = typeof flags['platform-root'] === 'string' ? flags['platform-root'].trim() : '';
+  const layoutPath = typeof flags.layout === 'string' && flags.layout.trim()
+    ? flags.layout.trim()
+    : DEFAULT_PLATFORM_LAYOUT_PATH;
+  if (!indexPath) throw new Error('Missing required flag --index <path>');
+  if (!platformRoot) throw new Error('Missing required flag --platform-root <path>');
+  const result = restoreCandidateRegistrySources({ indexPath, platformRoot, layoutPath });
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+}
+
 export function main(argv = process.argv.slice(2)) {
   const [subcommand, ...rest] = argv;
   const { flags, positionals } = parseFlags(rest);
@@ -891,9 +1108,15 @@ export function main(argv = process.argv.slice(2)) {
     case 'candidate-install-config':
       runCandidateInstallConfigCli(flags);
       break;
+    case 'build-npm-only-install-request':
+      runBuildNpmOnlyInstallRequestCli(flags);
+      break;
+    case 'restore-candidate-registry-sources':
+      runRestoreCandidateRegistrySourcesCli(flags);
+      break;
     default:
       throw new Error(
-        `Usage: kb-journey-prepare-snapshot.mjs <matrix|cross-compile-plan|summarize|candidate-install-config> [options]`,
+        `Usage: kb-journey-prepare-snapshot.mjs <matrix|cross-compile-plan|summarize|candidate-install-config|build-npm-only-install-request|restore-candidate-registry-sources> [options]`,
       );
   }
 }

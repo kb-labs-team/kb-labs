@@ -147,9 +147,11 @@ const server = createServer(async (request, response) => {
   if (versions) {
     const sortedVersions = [...versions.keys()].sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
     const latest = sortedVersions.at(-1);
+    const canary = sortedVersions.filter((version) => version.includes('-canary.')).at(-1);
+    const distTags = canary ? { latest, canary } : { latest };
     const metadata = {
       name: packageName,
-      'dist-tags': { latest },
+      'dist-tags': distTags,
       versions: Object.fromEntries([...versions].map(([version, entry]) => [version, {
         ...entry,
         dist: { ...entry.dist, tarball: `${registryOrigin()}${entry.dist.tarball}` },
