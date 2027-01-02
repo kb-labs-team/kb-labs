@@ -37,6 +37,12 @@ import {
 } from './types';
 import { ErrorEnvelopeError, type ErrorEnvelope } from '../error-envelope/types.js';
 import { validateErrorEnvelope, isErrorEnvelope } from '../error-envelope/validate.js';
+import { toErrorEnvelope } from '../error-envelope/from-error.js';
+import {
+  AdapterUnavailableError,
+  AdapterCredentialsMissingError,
+  AdapterOperationError,
+} from '../errors.js';
 
 /**
  * Serialize value for IPC transmission.
@@ -112,7 +118,14 @@ function serializeValue(value: unknown, seen: WeakSet<object>): SerializableValu
 
   // Error → structured
   if (value instanceof Error) {
-    const envelope = 'envelope' in value ? value.envelope : undefined;
+    const existingEnvelope = 'envelope' in value ? value.envelope : undefined;
+    const envelope = isErrorEnvelope(existingEnvelope)
+      ? existingEnvelope
+      : (value instanceof AdapterUnavailableError ||
+          value instanceof AdapterCredentialsMissingError ||
+          value instanceof AdapterOperationError)
+        ? toErrorEnvelope(value)
+        : undefined;
     if (isErrorEnvelope(envelope)) {
       return {
         __type: 'Error',

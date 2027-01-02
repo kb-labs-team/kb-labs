@@ -10,7 +10,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isMap, isScalar, parseDocument } from 'yaml';
 import { depPathToFilename } from '@pnpm/deps.path';
-import { assertSealedPlatformOverrides, mergeMinimumReleaseAgeExclude, NpmPackageSource, verifyInstalledRuntimeDependencyEdges } from './npm-source.js';
+import { assertSealedPlatformOverrides, mergeMinimumReleaseAgeExclude, NpmPackageSource, resolveFallbackPnpmCandidates, verifyInstalledRuntimeDependencyEdges } from './npm-source.js';
 import { RegistryPackageSource } from './registry-source.js';
 import type { PackageMetadataError, PlatformArtifactPinsError } from './npm-source.js';
 
@@ -2028,6 +2028,31 @@ describe('NpmPackageSource', () => {
       await fs.rm(fixtureRoot, { recursive: true, force: true });
       await fs.rm(root, { recursive: true, force: true });
       await fs.rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-198.8
+  it('detects versioned corepack pnpm.cjs scripts under installRoot/state/package-manager sorted descending', async () => {
+    const installRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-corepack-fallback-'));
+    try {
+      const versionRoot = path.join(installRoot, 'versions', '2.0.0');
+      const v9Script = path.join(installRoot, 'state', 'package-manager', 'corepack', 'v1', 'pnpm', '9.15.0', 'bin', 'pnpm.cjs');
+      const v11Script = path.join(installRoot, 'state', 'package-manager', 'corepack', 'v1', 'pnpm', '11.4.0', 'bin', 'pnpm.cjs');
+      await fs.mkdir(versionRoot, { recursive: true });
+      await fs.symlink(versionRoot, path.join(installRoot, 'current'));
+      await fs.mkdir(path.dirname(v9Script), { recursive: true });
+      await fs.mkdir(path.dirname(v11Script), { recursive: true });
+      await fs.writeFile(path.join(installRoot, 'state', 'layout.json'), '{}');
+      await fs.writeFile(v9Script, 'module.exports = {};');
+      await fs.writeFile(v11Script, 'module.exports = {};');
+
+      const candidates = await resolveFallbackPnpmCandidates(versionRoot, versionRoot);
+      const scriptCandidates = candidates.filter(c => c.command === process.execPath && c.argsPrefix.length === 1);
+      const realV11 = await fs.realpath(v11Script);
+      const realV9 = await fs.realpath(v9Script);
+      expect(scriptCandidates.map(c => c.argsPrefix[0])).toEqual([realV11, realV9]);
+    } finally {
+      await fs.rm(installRoot, { recursive: true, force: true });
     }
   });
 });

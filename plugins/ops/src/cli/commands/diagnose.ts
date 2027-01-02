@@ -20,13 +20,10 @@ export default defineCommand({
           fresh: Boolean(input.flags['fresh']),
         });
         return {
-          exitCode: 0,
-          result: {
-            overall: summary.overall,
-            freshnessSec: summary.freshnessSec,
-            sourceStatus: summary.sourceStatus,
-            anomalies: summary.anomalies,
-          },
+          overall: summary.overall,
+          freshnessSec: summary.freshnessSec,
+          sourceStatus: summary.sourceStatus,
+          anomalies: summary.anomalies,
         };
       } catch (err) {
         await trackOpsEvent(ctx, 'ops.diagnose.failed', {

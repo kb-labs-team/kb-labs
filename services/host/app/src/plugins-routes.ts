@@ -21,9 +21,9 @@
  * round-trip badly as URL-encoded path segments.
  */
 
-import { resolve } from "node:path";
+import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { readLocalPluginReview } from "./local-plugin-review.js";
-import { realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   PERMISSIONS,
@@ -33,6 +33,7 @@ import {
 } from "@kb-labs/core-contracts";
 import {
   createErrorEnvelope,
+  declaredManifestPath,
   isErrorEnvelope,
   normalizeHttpFailure,
   statusForHttpFailure,
@@ -65,6 +66,7 @@ export interface PluginsRbacDeps {
   readonly pdp?: UnifiedPolicyDecisionPoint;
   readonly rbacPluginCatalog?: RbacPluginCatalogStore;
   readonly getCatalogManifests?: () => ReadonlyArray<PluginCatalogManifestEntry>;
+  readonly getProjectCatalogManifests?: () => Promise<ReadonlyArray<PluginCatalogManifestEntry>>;
   readonly bootstrapTenantId?: string;
 }
 
@@ -256,6 +258,92 @@ function installResultContainsAuthProvider(result: unknown): boolean {
   });
 }
 
+/** Read inert static manifests for enabled plugins in a single project root. */
+export async function readProjectPluginCatalogManifests(
+  projectRoot: string,
+): Promise<PluginCatalogManifestEntry[]> {
+  const lockPath = join(projectRoot, ".kb", "marketplace.lock");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(lockPath, "utf8"));
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== "object" || !("plugins" in parsed)) {
+    return [];
+  }
+  const plugins = (parsed as { plugins?: unknown }).plugins;
+  if (!plugins || typeof plugins !== "object") {
+    return [];
+  }
+  const entries: PluginCatalogManifestEntry[] = [];
+  for (const [lockId, rawEntry] of Object.entries(plugins as Record<string, unknown>)) {
+    if (!rawEntry || typeof rawEntry !== "object") {
+      continue;
+    }
+    const entry = rawEntry as {
+      enabled?: unknown;
+      link?: unknown;
+      resolvedPath?: unknown;
+    };
+    if (entry.enabled === false) {
+      continue;
+    }
+    const rawDir =
+      typeof entry.link === "string" && entry.link.trim()
+        ? entry.link.trim()
+        : typeof entry.resolvedPath === "string" && entry.resolvedPath.trim()
+          ? entry.resolvedPath.trim()
+          : undefined;
+    if (!rawDir) {
+      continue;
+    }
+    const pluginDir = isAbsolute(rawDir) ? rawDir : resolve(projectRoot, rawDir);
+    try {
+      const pkg = JSON.parse(await readFile(join(pluginDir, "package.json"), "utf8")) as Record<string, unknown>;
+      const manifestField = declaredManifestPath(pkg);
+      const manifestFile = manifestField
+        ? ([".js", ".mjs", ".cjs"].includes(extname(manifestField))
+            ? join(dirname(resolve(pluginDir, manifestField)), "manifest.json")
+            : resolve(pluginDir, manifestField))
+        : join(pluginDir, "dist", "manifest.json");
+      const rawManifest = JSON.parse(await readFile(manifestFile, "utf8")) as Record<string, unknown>;
+      if (!rawManifest || typeof rawManifest !== "object") {
+        continue;
+      }
+      const pluginId = typeof rawManifest.id === "string" && rawManifest.id.trim()
+        ? rawManifest.id.trim()
+        : lockId;
+      entries.push({
+        pluginId,
+        manifest: rawManifest as PluginCatalogManifestEntry["manifest"],
+      });
+    } catch {
+      // Skip unreadable or non-JSON project plugin manifests.
+    }
+  }
+  return entries;
+}
+
+/** Collect installed/trusted plugin manifests across all registered projects. */
+export async function collectRegisteredProjectPluginManifests(
+  registry: IProjectRegistry,
+): Promise<PluginCatalogManifestEntry[]> {
+  try {
+    const { projects } = await registry.list();
+    const collected: PluginCatalogManifestEntry[] = [];
+    for (const project of projects) {
+      if (!project?.path) {
+        continue;
+      }
+      collected.push(...(await readProjectPluginCatalogManifests(project.path)));
+    }
+    return collected;
+  } catch {
+    return [];
+  }
+}
+
 export async function syncHostPluginRbacCatalog(
   getRbac: (() => PluginsRbacDeps | undefined) | undefined,
   tenantId: string,
@@ -266,11 +354,40 @@ export async function syncHostPluginRbacCatalog(
     return;
   }
   try {
-    const plugins = rbac.getCatalogManifests().map((entry) => {
-      const rbacPermissions: PluginDeclaredCapabilityInput[] = [];
+    const platformManifests = rbac.getCatalogManifests();
+    const projectManifests = rbac.getProjectCatalogManifests
+      ? await rbac.getProjectCatalogManifests()
+      : [];
+    const byPluginId = new Map<
+      string,
+      {
+        pluginId: string;
+        title?: string;
+        version?: string;
+        permissionsById: Map<string, PluginDeclaredCapabilityInput>;
+      }
+    >();
+    for (const entry of [...platformManifests, ...projectManifests]) {
+      let current = byPluginId.get(entry.pluginId);
+      if (!current) {
+        current = {
+          pluginId: entry.pluginId,
+          ...(entry.manifest.display?.name ? { title: entry.manifest.display.name } : {}),
+          ...(entry.manifest.version ? { version: entry.manifest.version } : {}),
+          permissionsById: new Map(),
+        };
+        byPluginId.set(entry.pluginId, current);
+      } else {
+        if (!current.title && entry.manifest.display?.name) {
+          current.title = entry.manifest.display.name;
+        }
+        if (!current.version && entry.manifest.version) {
+          current.version = entry.manifest.version;
+        }
+      }
       for (const decl of entry.manifest.rbac?.permissions ?? []) {
         if (decl && typeof decl.id === "string" && typeof decl.title === "string") {
-          rbacPermissions.push({
+          current.permissionsById.set(decl.id, {
             id: decl.id,
             title: decl.title,
             ...(typeof decl.description === "string" ? { description: decl.description } : {}),
@@ -278,13 +395,13 @@ export async function syncHostPluginRbacCatalog(
           });
         }
       }
-      return {
-        pluginId: entry.pluginId,
-        ...(entry.manifest.display?.name ? { title: entry.manifest.display.name } : {}),
-        ...(entry.manifest.version ? { version: entry.manifest.version } : {}),
-        rbacPermissions,
-      };
-    });
+    }
+    const plugins = [...byPluginId.values()].map((item) => ({
+      pluginId: item.pluginId,
+      ...(item.title ? { title: item.title } : {}),
+      ...(item.version ? { version: item.version } : {}),
+      rbacPermissions: [...item.permissionsById.values()],
+    }));
     // Always sync authoritative plugin list (including empty) so removed plugins clear stale rows.
     await rbac.rbacPluginCatalog.syncInstalledPlugins(tenantId, plugins);
     rbac.pdp?.clearCaches();

@@ -240,4 +240,37 @@ describe('kb marketplace trust grant', () => {
     });
     expect(gatewayApiFetch).toHaveBeenCalledTimes(1);
   });
+
+  // case: S-350.4
+  it('matches an installed adapter by entry.package and forwards its canonical id on trust grant', async () => {
+    gatewayApiFetch
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        entries: [{
+          id: 'custom-manifest-id',
+          package: '@vendor/custom-adapter',
+          version: '1.2.3',
+          primaryKind: 'adapter',
+          source: 'local',
+          artifactSha256: 'b'.repeat(64),
+          resolvedPath: '.kb/marketplace/adapters/custom',
+        }],
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        ok: true,
+        data: { grant: { id: 'custom-manifest-id', mode: 'pinned' } },
+      }), { status: 200 }));
+
+    const result = await trustGrant.execute(
+      makeContext(),
+      { argv: ['@vendor/custom-adapter'], flags: { scope: 'platform', json: true } },
+    );
+
+    expect(result).toEqual({ grant: { id: 'custom-manifest-id', mode: 'pinned' } });
+    expect(JSON.parse(String(gatewayApiFetch.mock.calls[1]?.[1]?.body))).toMatchObject({
+      id: 'custom-manifest-id',
+      kind: 'adapter',
+      version: '1.2.3',
+      artifactSha256: 'b'.repeat(64),
+    });
+  });
 });

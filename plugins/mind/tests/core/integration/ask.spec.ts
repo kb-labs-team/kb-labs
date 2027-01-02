@@ -107,6 +107,30 @@ describe('mind.ask — agent answers (frozen agent-response-v1)', () => {
     expect((caught as AdapterUnavailableError).slot).toBe('llm');
     expect((caught as AdapterUnavailableError).hint).toContain('kb marketplace bind llm');
   });
+
+  // case: S-016.6
+  it('rethrows AdapterUnavailableError from decompose and synthesizeAnswer instead of falling back', async () => {
+    const failingLlm = {
+      async complete() {
+        throw new AdapterUnavailableError('llm', 'not-configured');
+      },
+      async *stream() {},
+      getProtocolVersion: () => '1.0',
+    };
+    const mind = await indexed(createMind(makeServicesWithLLM(services, failingLlm), resolveMindConfig({}), { cwd, now: () => 1000 }));
+    await expect(mind.ask({ text: 'how does login work', indexId: 'code', mode: 'auto' }))
+      .rejects.toBeInstanceOf(AdapterUnavailableError);
+
+    const { synthesizeAnswer } = await import('../../../src/core/answer/answer.js');
+    await expect(
+      synthesizeAnswer(
+        'how does login work',
+        [{ chunk: { id: 'c1', path: 'src/auth.ts', startLine: 1, endLine: 1, text: 'export function login() {}', kind: 'code', hash: 'h1', tokens: 5 }, score: 1, matchedBy: 'bm25' }],
+        failingLlm,
+        true,
+      ),
+    ).rejects.toBeInstanceOf(AdapterUnavailableError);
+  });
 });
 
 // Helper: clone services with a specific LLM.

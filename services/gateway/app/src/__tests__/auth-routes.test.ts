@@ -126,6 +126,7 @@ describe('POST /auth/register', () => {
     expect(body.namespaceId).toBe('ns_server_generated');
     expect(authService.register).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'My Agent' }),
+      { namespaceId: 'test-ns' },
     );
   });
 
@@ -141,9 +142,10 @@ describe('POST /auth/register', () => {
       payload: { name: 'Agent', namespaceId: 'victim-tenant' },
     });
 
-    // namespaceId supplied by client must NOT reach the service
+    // namespaceId supplied by client must NOT reach the service; caller tenant namespace is bound server-side.
     expect(authService.register).toHaveBeenCalledWith(
       expect.not.objectContaining({ namespaceId: 'victim-tenant' }),
+      { namespaceId: 'test-ns' },
     );
   });
 
@@ -185,6 +187,7 @@ describe('POST /auth/register', () => {
 
     expect(authService.register).toHaveBeenCalledWith(
       expect.objectContaining({ capabilities: ['read', 'write'] }),
+      { namespaceId: 'test-ns' },
     );
   });
 

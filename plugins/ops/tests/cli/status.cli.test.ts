@@ -99,21 +99,17 @@ describe('ops.status CLI', () => {
     track.mockClear();
 
     const res = (await statusCmd.execute(ctx, { flags: { json: true } })) as {
-      exitCode: number;
-      result: {
         overall: string;
         hosts: Array<{ id: string; status: string; containersTotal: number; containersHealthy: number }>;
         endpoints: Array<{ id: string; ok: boolean }>;
         activeIncidentCount: number;
       };
-    };
 
-    expect(res.exitCode).toBe(0);
     expect(exec).not.toHaveBeenCalled();
-    expect(res.result.overall).toBe('ok');
-    expect(res.result.hosts[0]).toMatchObject({ id: 'prod', status: 'ok', containersTotal: 1, containersHealthy: 1 });
-    expect(res.result.endpoints[0]).toMatchObject({ id: 'api', ok: true });
-    expect(res.result.activeIncidentCount).toBe(0);
+    expect(res.overall).toBe('ok');
+    expect(res.hosts[0]).toMatchObject({ id: 'prod', status: 'ok', containersTotal: 1, containersHealthy: 1 });
+    expect(res.endpoints[0]).toMatchObject({ id: 'api', ok: true });
+    expect(res.activeIncidentCount).toBe(0);
     expect(track).toHaveBeenCalledWith('ops.status.checked', {
       overall: 'ok',
       anomalyCount: 0,
@@ -125,28 +121,20 @@ describe('ops.status CLI', () => {
   // audit: ops-status-fresh
   it('triggers immediate collection when --fresh is true', async () => {
     const { ctx, exec } = makeCtx();
-    const res = (await statusCmd.execute(ctx, { flags: { fresh: true, json: true } })) as {
-      exitCode: number;
-      result: { overall: string; freshnessSec: number | null };
-    };
+    const res = (await statusCmd.execute(ctx, { flags: { fresh: true, json: true } })) as { overall: string; freshnessSec: number | null };
 
-    expect(res.exitCode).toBe(0);
     expect(exec).toHaveBeenCalledOnce();
-    expect(res.result.overall).toBe('ok');
-    expect(res.result.freshnessSec).not.toBeNull();
+    expect(res.overall).toBe('ok');
+    expect(res.freshnessSec).not.toBeNull();
   });
 
   // audit: ops-status-unknown-host
   it('returns OPS_HOST_NOT_FOUND when --host does not exist', async () => {
     const { ctx, track } = makeCtx();
-    const res = (await statusCmd.execute(ctx, { flags: { host: 'unknown', json: true } })) as {
-      exitCode: number;
-      result: { ok: boolean; error: { code: string } };
-    };
+    const res = (await statusCmd.execute(ctx, { flags: { host: 'unknown', json: true } })) as { ok: boolean; error: { code: string } };
 
-    expect(res.exitCode).toBe(1);
-    expect(res.result.ok).toBe(false);
-    expect(res.result.error.code).toBe('OPS_HOST_NOT_FOUND');
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('OPS_HOST_NOT_FOUND');
     expect(track).toHaveBeenCalledWith('ops.status.failed', {
       errorCode: 'OPS_HOST_NOT_FOUND',
     });

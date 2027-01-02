@@ -6,6 +6,11 @@
 import { describe, it, expect } from 'vitest';
 import { createErrorEnvelope, ErrorEnvelopeError } from '../error-envelope/index.js';
 import {
+  AdapterCredentialsMissingError,
+  AdapterOperationError,
+  AdapterUnavailableError,
+} from '../errors.js';
+import {
   serialize,
   deserialize,
   serializeArgs,
@@ -594,6 +599,39 @@ describe('serializer', () => {
       expect(deserialized.dates[0] instanceof Date).toBe(true);
       expect(deserialized.errors[0] instanceof Error).toBe(true);
       expect(Buffer.isBuffer(deserialized.nested.more.buffers)).toBe(true);
+    });
+  });
+
+  describe('typed adapter error envelope round-trip', () => {
+    it('preserves AdapterUnavailableError as ErrorEnvelopeError with KB_ADAPTER_NOT_CONFIGURED', () => {
+      const original = new AdapterUnavailableError('llm', 'not-configured');
+      const serialized = serialize(original) as SerializableError;
+      expect(serialized.__type).toBe('Error');
+      expect(serialized.code).toBe('KB_ADAPTER_NOT_CONFIGURED');
+      expect(serialized.envelope).toBeDefined();
+
+      const deserialized = deserialize(serialized);
+      expect(deserialized).toBeInstanceOf(ErrorEnvelopeError);
+      const envErr = deserialized as ErrorEnvelopeError;
+      expect(envErr.envelope.code).toBe('KB_ADAPTER_NOT_CONFIGURED');
+      expect(envErr.envelope.details).toMatchObject({
+        service: 'llm',
+        command: 'kb marketplace bind llm @kb-labs/adapters-openai',
+      });
+    });
+
+    it('preserves AdapterCredentialsMissingError and AdapterOperationError envelopes', () => {
+      const missingCreds = new AdapterCredentialsMissingError('llm', 'OPENAI_API_KEY', 'platform.adapterOptions.llm.apiKey');
+      const roundTrippedCreds = deserialize(serialize(missingCreds)) as ErrorEnvelopeError;
+      expect(roundTrippedCreds).toBeInstanceOf(ErrorEnvelopeError);
+      expect(roundTrippedCreds.envelope.code).toBe('KB_ADAPTER_CREDENTIALS_MISSING');
+      expect(roundTrippedCreds.envelope.details).toMatchObject({ service: 'llm', credential: 'OPENAI_API_KEY' });
+
+      const opErr = new AdapterOperationError('llm', 'complete', 'Upstream timeout');
+      const roundTrippedOp = deserialize(serialize(opErr)) as ErrorEnvelopeError;
+      expect(roundTrippedOp).toBeInstanceOf(ErrorEnvelopeError);
+      expect(roundTrippedOp.envelope.code).toBe('KB_ADAPTER_OPERATION_FAILED');
+      expect(roundTrippedOp.envelope.details).toMatchObject({ slot: 'llm', operation: 'complete' });
     });
   });
 });

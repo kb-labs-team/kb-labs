@@ -106,14 +106,10 @@ describe('ops.container.list CLI', () => {
     const ctx = makeCtx();
     await collectCmd.execute(ctx, { flags: { mode: 'fast', json: true } });
 
-    const res = (await containerListCmd.execute(ctx, { flags: { json: true } })) as {
-      exitCode: number;
-      result: { containers: Array<{ name: string }>; count: number };
-    };
+    const res = (await containerListCmd.execute(ctx, { flags: { json: true } })) as { containers: Array<{ name: string }>; count: number };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.count).toBe(2);
-    expect(res.result.containers.map((c) => c.name)).toEqual(['api', 'worker']);
+    expect(res.count).toBe(2);
+    expect(res.containers.map((c) => c.name)).toEqual(['api', 'worker']);
   });
 
   // audit: ops-container-list-unhealthy-only
@@ -121,14 +117,10 @@ describe('ops.container.list CLI', () => {
     const ctx = makeCtx();
     await collectCmd.execute(ctx, { flags: { mode: 'fast', json: true } });
 
-    const res = (await containerListCmd.execute(ctx, { flags: { 'unhealthy-only': true, json: true } })) as {
-      exitCode: number;
-      result: { containers: Array<{ name: string; health: string }>; count: number };
-    };
+    const res = (await containerListCmd.execute(ctx, { flags: { 'unhealthy-only': true, json: true } })) as { containers: Array<{ name: string; health: string }>; count: number };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.count).toBe(1);
-    expect(res.result.containers[0]?.name).toBe('worker');
-    expect(res.result.containers[0]?.health).toBe('unhealthy');
+    expect(res.count).toBe(1);
+    expect(res.containers[0]?.name).toBe('worker');
+    expect(res.containers[0]?.health).toBe('unhealthy');
   });
 });

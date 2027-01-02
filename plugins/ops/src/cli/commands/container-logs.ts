@@ -28,7 +28,7 @@ export default defineCommand({
           grep,
           overrides,
         });
-        return { exitCode: 0, result: logs };
+        return logs;
       } catch (err) {
         return formatOpsFailure(err);
       }

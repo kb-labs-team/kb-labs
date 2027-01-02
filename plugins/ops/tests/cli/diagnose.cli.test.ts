@@ -95,46 +95,35 @@ describe('ops.diagnose CLI', () => {
   // case: S-197.4
   it('returns ok overall and empty anomalies when --fresh collects a healthy snapshot', async () => {
     const { ctx, exec, track } = makeCtx(makeRemoteJson('healthy'));
-    const res = (await diagnoseCmd.execute(ctx, { flags: { fresh: true, json: true } })) as {
-      exitCode: number;
-      result: { overall: string; freshnessSec: number | null; sourceStatus: unknown; anomalies: unknown[] };
-    };
+    const res = (await diagnoseCmd.execute(ctx, { flags: { fresh: true, json: true } })) as { overall: string; freshnessSec: number | null; sourceStatus: unknown; anomalies: unknown[] };
 
-    expect(res.exitCode).toBe(0);
     expect(track).toHaveBeenCalledWith('ops.diagnose.checked', {
       overall: 'ok',
       anomalyCount: 0,
       fresh: true,
     });
     expect(exec).toHaveBeenCalledOnce();
-    expect(res.result.overall).toBe('ok');
-    expect(res.result.anomalies).toEqual([]);
-    expect(res.result.freshnessSec).not.toBeNull();
+    expect(res.overall).toBe('ok');
+    expect(res.anomalies).toEqual([]);
+    expect(res.freshnessSec).not.toBeNull();
   });
 
   // audit: ops-diagnose-unhealthy-anomaly
   it('surfaces anomalies when an expected container is unhealthy', async () => {
     const { ctx } = makeCtx(makeRemoteJson('unhealthy'));
-    const res = (await diagnoseCmd.execute(ctx, { flags: { fresh: true, json: true } })) as {
-      exitCode: number;
-      result: { overall: string; anomalies: Array<{ entityId: string }> };
-    };
+    const res = (await diagnoseCmd.execute(ctx, { flags: { fresh: true, json: true } })) as { overall: string; anomalies: Array<{ entityId: string }> };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.overall).not.toBe('ok');
-    expect(res.result.anomalies.some((a) => a.entityId.includes('api'))).toBe(true);
+    expect(res.overall).not.toBe('ok');
+    expect(res.anomalies.some((a) => a.entityId.includes('api'))).toBe(true);
   });
 
   // audit: ops-diagnose-unknown-host
   it('returns OPS_HOST_NOT_FOUND for unknown --host', async () => {
     const { ctx, track } = makeCtx(makeRemoteJson('healthy'));
-    const res = (await diagnoseCmd.execute(ctx, { flags: { host: 'nope', json: true } })) as {
-      exitCode: number;
-      result: { error: { code: string } };
-    };
+    const res = (await diagnoseCmd.execute(ctx, { flags: { host: 'nope', json: true } })) as { error: { code: string } };
 
-    expect(res.exitCode).toBe(1);
-    expect(res.result.error.code).toBe('OPS_HOST_NOT_FOUND');
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('OPS_HOST_NOT_FOUND');
     expect(track).toHaveBeenCalledWith('ops.diagnose.failed', {
       errorCode: 'OPS_HOST_NOT_FOUND',
     });

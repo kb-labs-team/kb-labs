@@ -99,18 +99,22 @@ export function registerAuthRoutes(
           : []),
       ]),
     ];
+    const callerNamespaceId = userCtx?.tenantId ?? machineCtx?.namespaceId;
     try {
-      const result = await authService.register({
-        name,
-        capabilities,
-        publicKey,
-        handle,
-        email,
-        ...(typeof projectId === 'string' && projectId.trim() !== ''
-          ? { projectId: projectId.trim() }
-          : {}),
-        ...(normalizedProjectIds.length > 0 ? { projectIds: normalizedProjectIds } : {}),
-      });
+      const result = await authService.register(
+        {
+          name,
+          capabilities,
+          publicKey,
+          handle,
+          email,
+          ...(typeof projectId === 'string' && projectId.trim() !== ''
+            ? { projectId: projectId.trim() }
+            : {}),
+          ...(normalizedProjectIds.length > 0 ? { projectIds: normalizedProjectIds } : {}),
+        },
+        ...(callerNamespaceId !== undefined ? [{ namespaceId: callerNamespaceId }] : []),
+      );
       return reply.code(200).send(result);
     } catch (err) {
       if (err instanceof Error && (err as NodeJS.ErrnoException).code === 'HANDLE_TAKEN') {

@@ -320,6 +320,37 @@ export function parseQuotaLimitCanonical(
   }
 }
 
+const METRIC_TO_RESOURCE: Readonly<Record<QuotaMetric, QuotaResource>> = {
+  'ai.cost_nano_usd': 'llm',
+  'llm.tokens': 'llm',
+  'llm.rpm': 'llm',
+  'llm.max_tokens_per_request': 'llm',
+  'embeddings.tokens': 'embeddings',
+  'embeddings.rpm': 'embeddings',
+  'embeddings.max_batch_items': 'embeddings',
+  'vectorStore.stored_vectors': 'vectorStore',
+  'vectorStore.write_ops': 'vectorStore',
+  'vectorStore.write_ops_per_min': 'vectorStore',
+  'vectorStore.max_upsert_batch': 'vectorStore',
+  'storage.stored_bytes': 'storage',
+  'storage.write_bytes': 'storage',
+  'storage.max_object_bytes': 'storage',
+  'fs.run_write_bytes': 'runtime.fs',
+  'fs.max_single_write_bytes': 'runtime.fs',
+  'documentDatabase.stored_bytes': 'documentDatabase',
+  'documentDatabase.write_ops': 'documentDatabase',
+  'documentDatabase.write_ops_per_min': 'documentDatabase',
+  'documentDatabase.max_doc_bytes': 'documentDatabase',
+  'kvStore.stored_bytes': 'kvStore',
+  'kvStore.write_ops': 'kvStore',
+  'kvStore.write_ops_per_min': 'kvStore',
+  'kvStore.max_value_bytes': 'kvStore',
+  'notifier.deliveries': 'notifier',
+  'eventBus.publishes_per_min': 'eventBus',
+  'eventBus.max_payload_bytes': 'eventBus',
+  'cache.max_value_bytes': 'cache',
+};
+
 export function parseQuotaEntryInput(
   raw: unknown,
 ): { ok: true; value: ParsedQuotaEntry } | { ok: false; message: string } {
@@ -327,16 +358,23 @@ export function parseQuotaEntryInput(
     return { ok: false, message: 'Quota entry must be an object.' };
   }
   const obj = raw as Record<string, unknown>;
-  const resource = obj.resource;
   const metric = obj.metric;
   const window = obj.window;
   const mode = obj.mode ?? 'hard';
 
+  if (typeof metric !== 'string' || !VALID_METRICS.has(metric as QuotaMetric)) {
+    return { ok: false, message: `Invalid quota metric: "${String(metric)}".` };
+  }
+  const canonicalResource = METRIC_TO_RESOURCE[metric as QuotaMetric];
+  const resource = obj.resource === undefined ? canonicalResource : obj.resource;
   if (typeof resource !== 'string' || !VALID_RESOURCES.has(resource as QuotaResource)) {
     return { ok: false, message: `Invalid quota resource: "${String(resource)}".` };
   }
-  if (typeof metric !== 'string' || !VALID_METRICS.has(metric as QuotaMetric)) {
-    return { ok: false, message: `Invalid quota metric: "${String(metric)}".` };
+  if (resource !== canonicalResource) {
+    return {
+      ok: false,
+      message: `Quota resource "${resource}" does not match metric "${metric}" (expected "${canonicalResource}").`,
+    };
   }
   if (typeof window !== 'string' || !VALID_WINDOWS.has(window as QuotaWindow)) {
     return { ok: false, message: `Invalid quota window: "${String(window)}".` };
@@ -453,6 +491,15 @@ function parseQuotaPolicyBody(
   const entry = parseQuotaEntryInput(raw);
   if (!entry.ok) {
     return entry;
+  }
+  if (
+    (typedScope === 'user' || typedScope === 'user_default') &&
+    entry.value.metric === 'vectorStore.stored_vectors'
+  ) {
+    return {
+      ok: false,
+      message: 'Metric "vectorStore.stored_vectors" cannot be configured on per-user scopes.',
+    };
   }
   return {
     ok: true,
@@ -1723,16 +1770,14 @@ export function registerQuotaRoutes(
     if (!auth) {
       return sendAuthError(reply, 401);
     }
-    const parsed = parseQuotaPolicyBody(request.body);
-    if (!parsed.ok) {
-      return reply.code(400).send({
-        ok: false,
-        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', { message: parsed.message }),
-      });
-    }
 
+    const rawBody =
+      request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+        ? (request.body as Record<string, unknown>)
+        : undefined;
+    // Authorize BEFORE full body validation so non-operators / unauthorized callers always fail closed with 403.
     // Installation scope MUST pass requireInstallationOperator BEFORE any tenant wildcard `*` check.
-    if (parsed.value.scopeType === 'installation') {
+    if (rawBody?.scopeType === 'installation') {
       if (!(await enforceInstallationOperator(request, reply, 'quota.policy.create'))) {
         return;
       }
@@ -1751,6 +1796,14 @@ export function registerQuotaRoutes(
       }
     }
 
+    const parsed = parseQuotaPolicyBody(request.body);
+    if (!parsed.ok) {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', { message: parsed.message }),
+      });
+    }
+
     if (!(await ensureQuotaReady(reply))) {
       return;
     }
@@ -1761,11 +1814,23 @@ export function registerQuotaRoutes(
         const preRev = await getTenantRevision(auth.namespaceId, tx);
         await saveTenantSnapshotInTx(tx, auth.namespaceId, preRev, nowMs);
       }
+      const norm = normalizeScopeCoordinate({
+        installationId,
+        tenantId: auth.namespaceId,
+        projectId: parsed.value.projectId,
+        scopeType: parsed.value.scopeType,
+        scopeId: parsed.value.scopeId,
+      });
+      const existingRows = await tx.find<QuotaPolicyRecord>(QUOTA_COLLECTIONS.policies, {
+        scopeKey: buildScopeKey(norm),
+        metric: parsed.value.metric,
+      });
+      const existed = existingRows.some((r) => r.archivedAtMs === undefined);
       const saved = await upsertPolicyInTx(tx, auth.namespaceId, parsed.value, nowMs);
       await writeQuotaAuditEvent(
         docs,
         {
-          event: 'quota.policy.upserted',
+          event: existed ? 'quota.policy.updated' : 'quota.policy.created',
           outcome: 'success',
           tenantId: auth.namespaceId,
           actorId: auth.userId,

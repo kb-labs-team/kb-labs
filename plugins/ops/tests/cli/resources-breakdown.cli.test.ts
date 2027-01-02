@@ -81,8 +81,6 @@ describe('ops.resources.breakdown CLI', () => {
     await collectCmd.execute(ctx, { flags: { mode: 'fast', json: true } });
 
     const res = (await resourcesBreakdownCmd.execute(ctx, { flags: { host: 'prod', json: true } })) as {
-      exitCode: number;
-      result: {
         hosts: Array<{
           hostId: string;
           cpu: { cores: number };
@@ -93,27 +91,21 @@ describe('ops.resources.breakdown CLI', () => {
           rebootRequired: boolean;
         }>;
       };
-    };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.hosts).toHaveLength(1);
-    expect(res.result.hosts[0]?.hostId).toBe('prod');
-    expect(res.result.hosts[0]?.cpu.cores).toBe(4);
-    expect(res.result.hosts[0]?.disk.inodesPct).toBe(8);
-    expect(res.result.hosts[0]?.volumes[0]?.bytes).toBe(2048);
-    expect(res.result.hosts[0]?.systemd[0]?.unit).toBe('nginx.service');
-    expect(res.result.hosts[0]?.rebootRequired).toBe(true);
+    expect(res.hosts).toHaveLength(1);
+    expect(res.hosts[0]?.hostId).toBe('prod');
+    expect(res.hosts[0]?.cpu.cores).toBe(4);
+    expect(res.hosts[0]?.disk.inodesPct).toBe(8);
+    expect(res.hosts[0]?.volumes[0]?.bytes).toBe(2048);
+    expect(res.hosts[0]?.systemd[0]?.unit).toBe('nginx.service');
+    expect(res.hosts[0]?.rebootRequired).toBe(true);
   });
 
   // audit: ops-resources-breakdown-empty
   it('returns empty hosts list when no snapshots have been collected', async () => {
     const ctx = makeCtx();
-    const res = (await resourcesBreakdownCmd.execute(ctx, { flags: { json: true } })) as {
-      exitCode: number;
-      result: { hosts: unknown[] };
-    };
+    const res = (await resourcesBreakdownCmd.execute(ctx, { flags: { json: true } })) as { hosts: unknown[] };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.hosts).toEqual([]);
+    expect(res.hosts).toEqual([]);
   });
 });

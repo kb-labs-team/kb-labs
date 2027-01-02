@@ -93,13 +93,10 @@ describe('ops.container.inspect CLI', () => {
   // audit: ops-container-inspect-missing-name
   it('returns OPS_INVALID_INPUT when --name is missing', async () => {
     const ctx = makeCtx();
-    const res = (await containerInspectCmd.execute(ctx, { flags: { json: true } })) as {
-      exitCode: number;
-      result: { ok: boolean; error: { code: string } };
-    };
+    const res = (await containerInspectCmd.execute(ctx, { flags: { json: true } })) as { ok: boolean; error: { code: string } };
 
-    expect(res.exitCode).toBe(1);
-    expect(res.result.error.code).toBe('OPS_INVALID_INPUT');
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('OPS_INVALID_INPUT');
   });
 
   // audit: ops-container-inspect-found
@@ -108,20 +105,16 @@ describe('ops.container.inspect CLI', () => {
     await collectCmd.execute(ctx, { flags: { mode: 'fast', json: true } });
 
     const res = (await containerInspectCmd.execute(ctx, { flags: { name: 'api', host: 'prod', json: true } })) as {
-      exitCode: number;
-      result: {
         hostId: string;
         container: { name: string; restartCount: number; imageDigest: string };
         baseline24h: { samples: number; avgCpuPct: number | null; avgMemPct: number | null };
       };
-    };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.hostId).toBe('prod');
-    expect(res.result.container.name).toBe('api');
-    expect(res.result.container.restartCount).toBe(2);
-    expect(res.result.container.imageDigest).toBe('sha256:abc');
-    expect(res.result.baseline24h.samples).toBeGreaterThanOrEqual(1);
+    expect(res.hostId).toBe('prod');
+    expect(res.container.name).toBe('api');
+    expect(res.container.restartCount).toBe(2);
+    expect(res.container.imageDigest).toBe('sha256:abc');
+    expect(res.baseline24h.samples).toBeGreaterThanOrEqual(1);
   });
 
   // audit: ops-container-inspect-not-found
@@ -129,12 +122,9 @@ describe('ops.container.inspect CLI', () => {
     const ctx = makeCtx();
     await collectCmd.execute(ctx, { flags: { mode: 'fast', json: true } });
 
-    const res = (await containerInspectCmd.execute(ctx, { flags: { name: 'unknown', json: true } })) as {
-      exitCode: number;
-      result: { ok: boolean; error: { code: string } };
-    };
+    const res = (await containerInspectCmd.execute(ctx, { flags: { name: 'unknown', json: true } })) as { ok: boolean; error: { code: string } };
 
-    expect(res.exitCode).toBe(1);
-    expect(res.result.error.code).toBe('OPS_CONTAINER_NOT_FOUND');
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('OPS_CONTAINER_NOT_FOUND');
   });
 });
