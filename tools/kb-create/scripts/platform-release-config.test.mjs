@@ -40,11 +40,15 @@ test('the platform release config binds every persistent built-in used by a fres
     'mcp-daemon': '@kb-labs/mcp-app',
     studio: '@kb-labs/studio-app',
   });
-  assert.deepEqual(config.platformRequires, [...Object.keys(config.adapters), 'llm', 'embeddings']);
+  assert.deepEqual(config.platformRequires, [...new Set([...Object.keys(config.adapters), 'llm', 'embeddings'])]);
   assert.ok(config.platformRequires.includes('llm'), 'the default install must include the implicit OpenAI LLM provider');
   assert.ok(config.platformRequires.includes('embeddings'), 'the default install must include the implicit OpenAI embeddings provider');
   assert.equal(config.adapters.llm, undefined, 'llm remains selected by its adapter manifest default');
-  assert.equal(config.adapters.embeddings, undefined, 'embeddings remains selected by its adapter manifest default');
+  assert.equal(
+    config.adapters.embeddings,
+    '@kb-labs/adapters-openai/embeddings',
+    'embeddings pins its subpath export so kb-create render preserves it instead of instantiating OpenAILLM',
+  );
   assert.equal(config.adapterOptions.storage, undefined,
     'the filesystem adapter manifest owns the implicit per-project storage path');
   const developerConfigPath = fileURLToPath(new URL('../../../.kb/kb.config.jsonc', import.meta.url));

@@ -31,11 +31,11 @@ export default defineCommand<unknown, CLIInput<AskFlags>, AgentResponse>({
 
         if (json) {
           if (!flags.json) {
-            const ui = ctx.ui as (typeof ctx.ui & { json?: (data: unknown) => void }) | undefined;
-            if (ui?.json) {
-              ui.json(res);
+            const payload = JSON.stringify(res, null, 2) + '\n';
+            if (ctx.ui?.write) {
+              ctx.ui.write(payload);
             } else {
-              process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+              process.stdout.write(payload);
             }
           }
           return res;

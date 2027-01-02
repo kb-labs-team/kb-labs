@@ -65,13 +65,10 @@ describe('ops.container.logs CLI', () => {
   // audit: ops-container-logs-missing-name
   it('returns OPS_INVALID_INPUT when --name is omitted', async () => {
     const { ctx, exec } = makeCtx('');
-    const res = (await containerLogsCmd.execute(ctx, { flags: { json: true } })) as {
-      exitCode: number;
-      result: { ok: boolean; error: { code: string } };
-    };
+    const res = (await containerLogsCmd.execute(ctx, { flags: { json: true } })) as { ok: boolean; error: { code: string } };
 
-    expect(res.exitCode).toBe(1);
-    expect(res.result.error.code).toBe('OPS_INVALID_INPUT');
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('OPS_INVALID_INPUT');
     expect(exec).not.toHaveBeenCalled();
   });
 
@@ -87,30 +84,23 @@ describe('ops.container.logs CLI', () => {
 
     const res = (await containerLogsCmd.execute(ctx, {
       flags: { name: 'api', tail: 50, since: '1h', grep: 'ERROR', json: true },
-    })) as {
-      exitCode: number;
-      result: { container: string; tail: number; since: string; grep: string; lines: string[]; raw: string };
-    };
+    })) as { container: string; tail: number; since: string; grep: string; lines: string[]; raw: string };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.container).toBe('api');
-    expect(res.result.tail).toBe(50);
-    expect(res.result.since).toBe('1h');
-    expect(res.result.lines).toHaveLength(1);
-    expect(res.result.raw).toContain('[REDACTED]');
-    expect(res.result.raw).not.toContain(secretVal);
+    expect(res.container).toBe('api');
+    expect(res.tail).toBe(50);
+    expect(res.since).toBe('1h');
+    expect(res.lines).toHaveLength(1);
+    expect(res.raw).toContain('[REDACTED]');
+    expect(res.raw).not.toContain(secretVal);
     expect(exec).toHaveBeenCalledOnce();
   });
 
   // audit: ops-container-logs-ssh-failure
   it('returns OPS_SSH_FAILED when ssh command fails', async () => {
     const { ctx } = makeCtx('', false, 255, 'Permission denied');
-    const res = (await containerLogsCmd.execute(ctx, { flags: { name: 'api', json: true } })) as {
-      exitCode: number;
-      result: { ok: boolean; error: { code: string } };
-    };
+    const res = (await containerLogsCmd.execute(ctx, { flags: { name: 'api', json: true } })) as { ok: boolean; error: { code: string } };
 
-    expect(res.exitCode).toBe(1);
-    expect(res.result.error.code).toBe('OPS_SSH_FAILED');
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('OPS_SSH_FAILED');
   });
 });

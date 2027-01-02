@@ -96,46 +96,34 @@ describe('ops.backup.inspect CLI', () => {
     await collectCmd.execute(ctx, { flags: { mode: 'slow', json: true } });
 
     const res = (await backupInspectCmd.execute(ctx, { flags: { host: 'prod', json: true } })) as {
-      exitCode: number;
-      result: {
         hosts: Array<{ hostId: string; backup: { service: string; result: string; journalTail: string[] } | null }>;
         buckets: unknown[];
       };
-    };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.hosts).toHaveLength(1);
-    expect(res.result.hosts[0]?.hostId).toBe('prod');
-    expect(res.result.hosts[0]?.backup?.service).toBe('backup.service');
-    expect(res.result.hosts[0]?.backup?.result).toBe('success');
-    expect(res.result.hosts[0]?.backup?.journalTail).toContain('snapshot saved');
-    expect(res.result.buckets).toEqual([]);
+    expect(res.hosts).toHaveLength(1);
+    expect(res.hosts[0]?.hostId).toBe('prod');
+    expect(res.hosts[0]?.backup?.service).toBe('backup.service');
+    expect(res.hosts[0]?.backup?.result).toBe('success');
+    expect(res.hosts[0]?.backup?.journalTail).toContain('snapshot saved');
+    expect(res.buckets).toEqual([]);
   });
 
   // audit: ops-backup-inspect-empty
   it('returns null backup when no snapshot has been collected yet', async () => {
     const ctx = makeCtx();
-    const res = (await backupInspectCmd.execute(ctx, { flags: { json: true } })) as {
-      exitCode: number;
-      result: { hosts: Array<{ hostId: string; backup: unknown; collectedAt: string | null }> };
-    };
+    const res = (await backupInspectCmd.execute(ctx, { flags: { json: true } })) as { hosts: Array<{ hostId: string; backup: unknown; collectedAt: string | null }> };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.hosts[0]?.hostId).toBe('prod');
-    expect(res.result.hosts[0]?.collectedAt).toBeNull();
-    expect(res.result.hosts[0]?.backup).toBeNull();
+    expect(res.hosts[0]?.hostId).toBe('prod');
+    expect(res.hosts[0]?.collectedAt).toBeNull();
+    expect(res.hosts[0]?.backup).toBeNull();
   });
 
   // audit: ops-backup-inspect-unknown-bucket
   it('returns OPS_BUCKET_NOT_FOUND for an unknown --bucket flag', async () => {
     const ctx = makeCtx();
-    const res = (await backupInspectCmd.execute(ctx, { flags: { bucket: 'missing-bucket', json: true } })) as {
-      exitCode: number;
-      result: { ok: boolean; error: { code: string } };
-    };
+    const res = (await backupInspectCmd.execute(ctx, { flags: { bucket: 'missing-bucket', json: true } })) as { ok: boolean; error: { code: string } };
 
-    expect(res.exitCode).toBe(1);
-    expect(res.result.ok).toBe(false);
-    expect(res.result.error.code).toBe('OPS_BUCKET_NOT_FOUND');
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('OPS_BUCKET_NOT_FOUND');
   });
 });

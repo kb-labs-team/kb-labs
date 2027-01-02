@@ -521,7 +521,7 @@ describe('kb marketplace slots', () => {
         },
       },
     });
-    await writeFile(join(platformRoot, '.kb', 'kb.config.json'), JSON.stringify({ platform: { adapterOptions: { llm: { apiKey: '${OPENAI_API_KEY}' } } } }));
+    await writeFile(join(platformRoot, '.kb', 'kb.config.json'), JSON.stringify({ platform: { adapters: { llm: '@kb-labs/adapters-openai' }, adapterOptions: { llm: { apiKey: '${OPENAI_API_KEY}' } } } }));
     vi.stubEnv('OPENAI_API_KEY', undefined);
     const { ctx, outputs } = context();
     mockAdapterHealth(ctx, [
@@ -569,7 +569,7 @@ describe('platform adapter commands from unregistered directories', () => {
     expect(await adapterBind.run(ctx, ['storage', '@kb-labs/adapters-fs'], { json: true })).toBe(0);
     expect(await adapterUnbind.run(ctx, ['storage'], { json: true })).toBe(0);
     expect(JSON.parse(await readFile(join(platformRoot, '.kb', 'kb.config.json'), 'utf8')))
-      .not.toHaveProperty('platform.adapters.storage');
+      .toMatchObject({ platform: { adapters: { storage: null } } });
     expect((await createProjectRegistry({ env: process.env }).list()).projects).toHaveLength(1);
   });
 });
@@ -800,7 +800,7 @@ describe('kb marketplace unbind', () => {
 
     expect(code).toBe(0);
     expect(outputs[0]).toMatchObject({ ok: true, data: { slot: 'storage', changed: true, dryRun: false } });
-    expect(JSON.parse(await readFile(join(platformRoot, '.kb', 'kb.config.json'), 'utf8'))).toEqual({ platform: { adapters: {}, adapterOptions: {} } });
+    expect(JSON.parse(await readFile(join(platformRoot, '.kb', 'kb.config.json'), 'utf8'))).toEqual({ platform: { adapters: { storage: null }, adapterOptions: {} } });
     expect(JSON.parse(await readFile(join(projectRoot, '.kb', 'kb.config.json'), 'utf8'))).toEqual({});
   });
 

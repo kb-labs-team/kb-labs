@@ -10,7 +10,7 @@ export default defineCommand({
         const overrides = extractOverrides(input.flags);
         const since = typeof input.flags['since'] === 'string' ? input.flags['since'] : '24h';
         const diffs = await getDiff({ hostId: overrides.hostId, since });
-        return { exitCode: 0, result: { since, diffs } };
+        return { since, diffs };
       } catch (err) {
         return formatOpsFailure(err);
       }

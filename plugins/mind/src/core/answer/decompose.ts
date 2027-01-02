@@ -6,7 +6,19 @@
  * it falls back to the original query alone.
  */
 
+import { AdapterCredentialsMissingError, AdapterUnavailableError, ErrorEnvelopeError } from '@kb-labs/sdk';
 import type { ILLM } from '../services';
+
+function isAdapterConfigError(err: unknown): boolean {
+  if (err instanceof AdapterUnavailableError || err instanceof AdapterCredentialsMissingError) {
+    return true;
+  }
+  return (
+    err instanceof ErrorEnvelopeError &&
+    (err.envelope.code === 'KB_ADAPTER_NOT_CONFIGURED' ||
+      err.envelope.code === 'KB_ADAPTER_CREDENTIALS_MISSING')
+  );
+}
 
 export async function decompose(query: string, llm: ILLM, maxSubqueries: number): Promise<string[]> {
   if (maxSubqueries <= 0) {
@@ -27,7 +39,10 @@ export async function decompose(query: string, llm: ILLM, maxSubqueries: number)
       .slice(0, maxSubqueries);
     // Always include the original query so we never lose the primary intent.
     return subs.length > 0 ? [query, ...subs] : [query];
-  } catch {
+  } catch (err) {
+    if (isAdapterConfigError(err)) {
+      throw err;
+    }
     return [query];
   }
 }

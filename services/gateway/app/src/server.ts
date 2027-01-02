@@ -803,6 +803,7 @@ export async function createServer(
       kv: userAuth?.kv,
       logger,
     });
+    await sharedQuotaEngine?.ensureCollections();
 
     // User-auth routes — all new endpoints + /auth/me.
     if (userAuth) {

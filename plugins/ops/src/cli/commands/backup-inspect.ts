@@ -10,7 +10,7 @@ export default defineCommand({
         const overrides = extractOverrides(input.flags);
         const bucketId = typeof input.flags['bucket'] === 'string' ? input.flags['bucket'] : undefined;
         const report = await inspectBackups({ hostId: overrides.hostId, bucketId });
-        return { exitCode: 0, result: report };
+        return report;
       } catch (err) {
         return formatOpsFailure(err);
       }

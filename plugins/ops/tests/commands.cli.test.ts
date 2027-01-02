@@ -113,20 +113,20 @@ describe('@kb-labs/ops CLI commands', () => {
   // case: S-379.5
   it('rejects invalid collect mode values', async () => {
     const ctx = makeCtx();
-    const res = await collectCmd.execute(ctx as never, { flags: { mode: 'bogus', json: true } }) as { exitCode: number; result: { error?: { code?: string } } };
-    expect(res.exitCode).not.toBe(0);
-    expect(res.result.error?.code).toBe('OPS_INVALID_INPUT');
+    const res = await collectCmd.execute(ctx as never, { flags: { mode: 'bogus', json: true } }) as { ok: boolean; error?: { code?: string } };
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe('OPS_INVALID_INPUT');
   });
 
   // case: S-379.6
   it('serves status, diagnose, container list, backup inspect, resources breakdown, diff, and history', async () => {
     const ctx = makeCtx();
-    const collected = await collectCmd.execute(ctx as never, { flags: { mode: 'fast', json: true } }) as { exitCode: number };
-    expect(collected.exitCode).toBe(0);
+    const collected = await collectCmd.execute(ctx as never, { flags: { mode: 'fast', json: true } }) as { ok?: boolean };
+    expect(collected.ok).not.toBe(false);
 
     for (const cmd of [statusCmd, diagnoseCmd, containerListCmd, backupInspectCmd, resourcesBreakdownCmd, diffCmd, historyCmd]) {
-      const res = await cmd.execute(ctx as never, { flags: { json: true } }) as { exitCode: number };
-      expect(res.exitCode).toBe(0);
+      const res = await cmd.execute(ctx as never, { flags: { json: true } }) as { ok?: boolean };
+      expect(res.ok).not.toBe(false);
     }
   });
 });

@@ -83,7 +83,11 @@ import {
 import { createProjectRouting } from "./project-runtime/routing.js";
 import { findScheduledProjects } from "./project-runtime/workflow-schedules.js";
 import { createProjectsRoutes, buildHostPrincipalFromRequest, type HostRbacDeps } from "./projects-routes.js";
-import { createPluginsRoutes, syncHostPluginRbacCatalog } from "./plugins-routes.js";
+import {
+  collectRegisteredProjectPluginManifests,
+  createPluginsRoutes,
+  syncHostPluginRbacCatalog,
+} from "./plugins-routes.js";
 import {
   createPlatformCatalogRefresher,
   reconcilePlatformCatalogOnBoot,
@@ -816,6 +820,7 @@ export async function createHostConfig(
               pdp: hostRbacDeps.pdp,
               rbacPluginCatalog: hostRbacDeps.rbacPluginCatalog,
               getCatalogManifests: () => ctx.runtime.catalog.snapshot().manifests,
+              getProjectCatalogManifests: () => collectRegisteredProjectPluginManifests(registry),
               bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
             }
           : undefined;
@@ -1309,6 +1314,9 @@ export async function createHostConfig(
                 securityAudit: userAuth.securityAudit,
                 bootstrapTenantId: userAuth.bootstrapTenantId,
               };
+              if (authEnabled || components === undefined || components.length > 0) {
+                void syncHostPluginRbacCatalog(getPluginsRbac, userAuth.bootstrapTenantId);
+              }
             }
           },
           configure: (config) =>

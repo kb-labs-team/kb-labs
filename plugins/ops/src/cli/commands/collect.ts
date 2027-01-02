@@ -22,7 +22,7 @@ export default defineCommand({
           hostId: overrides.hostId,
           overrides,
         });
-        return { exitCode: 0, result };
+        return result;
       } catch (err) {
         return formatOpsFailure(err);
       }

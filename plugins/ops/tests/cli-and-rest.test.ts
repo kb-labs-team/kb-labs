@@ -119,13 +119,11 @@ describe('@kb-labs/ops CLI, REST, and cron jobs', () => {
     const slowRes = await slowCollectJob.execute(ctx, {} as never);
     expect(slowRes).toMatchObject({ ok: true });
 
-    const status = await statusCmd.execute(ctx as never, { flags: { json: true } }) as { exitCode: number; result: unknown };
-    expect(status.exitCode).toBe(0);
-    expect(status.result).toMatchObject({ overall: 'ok' });
+    const status = await statusCmd.execute(ctx as never, { flags: { json: true } });
+    expect(status).toMatchObject({ overall: 'ok' });
 
-    const diag = await diagnoseCmd.execute(ctx as never, { flags: { json: true } }) as { exitCode: number; result: unknown };
-    expect(diag.exitCode).toBe(0);
-    expect(diag.result).toMatchObject({ overall: 'ok', anomalies: [] });
+    const diag = await diagnoseCmd.execute(ctx as never, { flags: { json: true } });
+    expect(diag).toMatchObject({ overall: 'ok', anomalies: [] });
 
     const overview = await overviewHandler.execute(ctx, { query: {}, body: undefined, params: {} } as never);
     expect(overview).toMatchObject({ overall: 'ok', containers: { total: 1, healthy: 1 } });
@@ -135,9 +133,8 @@ describe('@kb-labs/ops CLI, REST, and cron jobs', () => {
 
     const inspected = await containerInspectCmd.execute(ctx as never, {
       flags: { host: 'prod', name: 'api', json: true },
-    }) as { exitCode: number; result: unknown };
-    expect(inspected.exitCode).toBe(0);
-    expect(inspected.result).toMatchObject({ container: { name: 'api', imageDigest: 'sha256:111' } });
+    });
+    expect(inspected).toMatchObject({ container: { name: 'api', imageDigest: 'sha256:111' } });
   });
 
   // case: S-379.8

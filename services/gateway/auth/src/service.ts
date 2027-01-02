@@ -43,7 +43,10 @@ export class AuthService {
 
   // ── Register ──────────────────────────────────────────────────────────────
 
-  async register(req: RegisterRequest): Promise<RegisterResponse & { clientSecret: string }> {
+  async register(
+    req: RegisterRequest,
+    opts?: { namespaceId?: string },
+  ): Promise<RegisterResponse & { clientSecret: string }> {
     if (req.handle && await isHandleTaken(this.cache, req.handle)) {
       throw Object.assign(new Error(`Handle '${req.handle}' is already taken`), { code: 'HANDLE_TAKEN' });
     }
@@ -54,6 +57,7 @@ export class AuthService {
       capabilities: req.capabilities ?? [],
       publicKey: req.publicKey,
       secret,
+      ...(opts?.namespaceId !== undefined ? { namespaceId: opts.namespaceId } : {}),
       handle: req.handle,
       email: req.email,
       ...(req.projectId !== undefined ? { projectId: req.projectId } : {}),
