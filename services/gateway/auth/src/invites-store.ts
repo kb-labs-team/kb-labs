@@ -397,7 +397,7 @@ export class InvitesStore {
 
   async ensureSchema(): Promise<void> {
     if (!this.initialised) {
-      this.initialised = (async () => {
+      const pending = (async () => {
         await this.docs.ensureCollection(COLLECTION, {
           indexes: [
             { path: 'inviteId', unique: true },
@@ -408,6 +408,12 @@ export class InvitesStore {
           ],
         });
       })();
+      this.initialised = pending;
+      void pending.catch(() => {
+        if (this.initialised === pending) {
+          this.initialised = null;
+        }
+      });
     }
     await this.initialised;
   }

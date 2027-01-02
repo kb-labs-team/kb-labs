@@ -63,7 +63,7 @@ export interface TenantStats {
  * Health status
  */
 export interface HealthStatus {
-  status: 'ok' | 'degraded' | 'shutting_down';
+  status: 'ok' | 'degraded' | 'error' | 'shutting_down';
   version: string;
   stats: BrokerStats;
 }
@@ -78,9 +78,9 @@ export interface StateBroker {
   get<T>(key: string): Promise<T | null>;
 
   /**
-   * Set value with TTL
+   * Set value with TTL (omit for default TTL, pass null for non-expiring)
    */
-  set<T>(key: string, value: T, ttl?: number): Promise<void>;
+  set<T>(key: string, value: T, ttl?: number | null): Promise<void>;
 
   /**
    * Delete value
@@ -92,8 +92,8 @@ export interface StateBroker {
    */
   clear(pattern?: string): Promise<void>;
 
-  /** Set a value only when the key does not already exist. */
-  setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean>;
+  /** Set a value only when the key does not already exist (pass null for non-expiring). */
+  setIfNotExists<T>(key: string, value: T, ttl?: number | null): Promise<boolean>;
 
   /** Sorted-set operations used by cache-backed queues and schedulers. */
   zadd(key: string, score: number, member: string): Promise<void>;

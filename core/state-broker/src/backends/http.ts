@@ -5,11 +5,25 @@
 import type { StateBroker, BrokerStats, HealthStatus } from '../index';
 import { getHostServiceAddress, type HostServiceEnvironment } from '@kb-labs/core-platform';
 
+const DEFAULT_HTTP_TIMEOUT_MS = 5_000;
+
 export class HTTPStateBroker implements StateBroker {
   private readonly baseURL: string;
+  private readonly timeoutMs: number;
 
-  constructor(environment?: HostServiceEnvironment) {
+  constructor(environment?: HostServiceEnvironment, timeoutMs = DEFAULT_HTTP_TIMEOUT_MS) {
     this.baseURL = getHostServiceAddress('state-broker', environment);
+    this.timeoutMs =
+      typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? timeoutMs
+        : DEFAULT_HTTP_TIMEOUT_MS;
+  }
+
+  private fetchWithTimeout(input: string, init: RequestInit = {}): Promise<Response> {
+    return fetch(input, {
+      ...init,
+      signal: init.signal ?? AbortSignal.timeout(this.timeoutMs),
+    });
   }
 
   private getHeaders(extra?: Record<string, string>): Record<string, string> | undefined {
@@ -23,7 +37,7 @@ export class HTTPStateBroker implements StateBroker {
   async get<T>(key: string): Promise<T | null> {
     try {
       const headers = this.getHeaders();
-      const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}`, headers ? { headers } : undefined);
+      const res = await this.fetchWithTimeout(`${this.baseURL}/state/${encodeURIComponent(key)}`, headers ? { headers } : undefined);
 
       if (res.status === 404) {
         return null;
@@ -43,9 +57,9 @@ export class HTTPStateBroker implements StateBroker {
     }
   }
 
-  async set<T>(key: string, value: T, ttl?: number): Promise<void> {
+  async set<T>(key: string, value: T, ttl?: number | null): Promise<void> {
     try {
-      const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}`, {
+      const res = await this.fetchWithTimeout(`${this.baseURL}/state/${encodeURIComponent(key)}`, {
         method: 'PUT',
         headers: this.getHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ value, ttl }),
@@ -66,7 +80,7 @@ export class HTTPStateBroker implements StateBroker {
   async delete(key: string): Promise<void> {
     try {
       const headers = this.getHeaders();
-      const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}`, {
+      const res = await this.fetchWithTimeout(`${this.baseURL}/state/${encodeURIComponent(key)}`, {
         method: 'DELETE',
         ...(headers ? { headers } : {}),
       });
@@ -90,7 +104,7 @@ export class HTTPStateBroker implements StateBroker {
         : `${this.baseURL}/state/clear`;
       const headers = this.getHeaders();
 
-      const res = await fetch(url, {
+      const res = await this.fetchWithTimeout(url, {
         method: 'POST',
         ...(headers ? { headers } : {}),
       });
@@ -106,8 +120,8 @@ export class HTTPStateBroker implements StateBroker {
     }
   }
 
-  async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
-    const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}/if-absent`, {
+  async setIfNotExists<T>(key: string, value: T, ttl?: number | null): Promise<boolean> {
+    const res = await this.fetchWithTimeout(`${this.baseURL}/state/${encodeURIComponent(key)}/if-absent`, {
       method: 'PUT',
       headers: this.getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ value, ttl }),
@@ -124,7 +138,7 @@ export class HTTPStateBroker implements StateBroker {
 
   async zrangebyscore(key: string, min: number, max: number): Promise<string[]> {
     const headers = this.getHeaders();
-    const res = await fetch(
+    const res = await this.fetchWithTimeout(
       `${this.baseURL}/state/${encodeURIComponent(key)}/range?min=${min}&max=${max}`,
       headers ? { headers } : undefined,
     );
@@ -140,7 +154,7 @@ export class HTTPStateBroker implements StateBroker {
 
   async zremrangebyscore(key: string, min: number, max: number): Promise<number> {
     const headers = this.getHeaders();
-    const res = await fetch(
+    const res = await this.fetchWithTimeout(
       `${this.baseURL}/state/${encodeURIComponent(key)}/range?min=${encodeURIComponent(String(min))}&max=${encodeURIComponent(String(max))}`,
       { method: 'DELETE', ...(headers ? { headers } : {}) },
     );
@@ -152,7 +166,7 @@ export class HTTPStateBroker implements StateBroker {
   }
 
   private async zsetRequest(key: string, method: 'PUT' | 'DELETE', body: unknown): Promise<void> {
-    const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}/zset`, {
+    const res = await this.fetchWithTimeout(`${this.baseURL}/state/${encodeURIComponent(key)}/zset`, {
       method,
       headers: this.getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
@@ -164,7 +178,7 @@ export class HTTPStateBroker implements StateBroker {
 
   async getStats(): Promise<BrokerStats> {
     const headers = this.getHeaders();
-    const res = await fetch(`${this.baseURL}/stats`, headers ? { headers } : undefined);
+    const res = await this.fetchWithTimeout(`${this.baseURL}/stats`, headers ? { headers } : undefined);
 
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: ${await res.text()}`);
@@ -175,7 +189,7 @@ export class HTTPStateBroker implements StateBroker {
 
   async getHealth(): Promise<HealthStatus> {
     const headers = this.getHeaders();
-    const res = await fetch(`${this.baseURL}/health`, headers ? { headers } : undefined);
+    const res = await this.fetchWithTimeout(`${this.baseURL}/health`, headers ? { headers } : undefined);
 
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: ${await res.text()}`);

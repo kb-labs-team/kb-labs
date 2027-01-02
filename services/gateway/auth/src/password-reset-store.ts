@@ -26,13 +26,19 @@ export class PasswordResetStore {
 
   private async ensureSchema(): Promise<void> {
     if (!this.initialised) {
-      this.initialised = this.docs.ensureCollection(COLLECTION, {
+      const pending = this.docs.ensureCollection(COLLECTION, {
         indexes: [
           { path: 'resetId', unique: true },
           { path: 'tokenHash', unique: true },
           { path: ['tenantId', 'userId'] },
           { path: 'expiresAt', ttl: 0 },
         ],
+      });
+      this.initialised = pending;
+      void pending.catch(() => {
+        if (this.initialised === pending) {
+          this.initialised = null;
+        }
       });
     }
     await this.initialised;

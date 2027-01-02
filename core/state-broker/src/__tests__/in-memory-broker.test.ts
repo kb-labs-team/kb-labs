@@ -135,6 +135,25 @@ describe('InMemoryStateBroker', () => {
       const result = await broker.get('key');
       expect(result).toBe('value'); // Still valid
     }, 5000);
+
+    // case: S-280.15
+    it('keeps ttl: null entries past the 5-minute default window and treats them as live in setIfNotExists', async () => {
+      const baseNow = Date.now();
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow);
+      try {
+        await broker.set('permanent', 'stay', null);
+        await broker.set('default-exp', 'leave');
+        expect(await broker.setIfNotExists('permanent-nx', 'first', null)).toBe(true);
+
+        nowSpy.mockReturnValue(baseNow + 360_000);
+        expect(await broker.get('permanent')).toBe('stay');
+        expect(await broker.get('permanent-nx')).toBe('first');
+        expect(await broker.setIfNotExists('permanent-nx', 'second', null)).toBe(false);
+        expect(await broker.get('default-exp')).toBeNull();
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
   });
 
   describe('Background Cleanup', () => {

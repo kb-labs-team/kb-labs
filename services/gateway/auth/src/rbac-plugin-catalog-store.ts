@@ -276,12 +276,18 @@ export class RbacPluginCatalogStore {
 
   async ensureSchema(): Promise<void> {
     if (!this.initialised) {
-      this.initialised = this.docs.ensureCollection(COLLECTION, {
+      const pending = this.docs.ensureCollection(COLLECTION, {
         indexes: [
           { path: ['tenantId', 'permissionId'], unique: true },
           { path: ['tenantId', 'pluginId'] },
           { path: 'tenantId' },
         ],
+      });
+      this.initialised = pending;
+      void pending.catch(() => {
+        if (this.initialised === pending) {
+          this.initialised = null;
+        }
       });
     }
     await this.initialised;

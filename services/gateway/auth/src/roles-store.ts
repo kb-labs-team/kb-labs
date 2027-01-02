@@ -310,12 +310,18 @@ export class RolesStore {
 
   async ensureSchema(): Promise<void> {
     if (!this.initialised) {
-      this.initialised = this.docs.ensureCollection(COLLECTION, {
+      const pending = this.docs.ensureCollection(COLLECTION, {
         indexes: [
           { path: ['tenantId', 'roleId'], unique: true },
           { path: ['tenantId', 'slug'], unique: true },
           { path: 'tenantId' },
         ],
+      });
+      this.initialised = pending;
+      void pending.catch(() => {
+        if (this.initialised === pending) {
+          this.initialised = null;
+        }
       });
     }
     await this.initialised;

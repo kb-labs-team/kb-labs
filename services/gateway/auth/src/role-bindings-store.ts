@@ -121,7 +121,7 @@ export class RoleBindingsStore {
 
   async ensureSchema(): Promise<void> {
     if (!this.initialised) {
-      this.initialised = this.docs.ensureCollection(COLLECTION, {
+      const pending = this.docs.ensureCollection(COLLECTION, {
         indexes: [
           { path: 'bindingId', unique: true },
           {
@@ -140,6 +140,12 @@ export class RoleBindingsStore {
           { path: ['tenantId', 'projectId'] },
           { path: ['tenantId', 'roleId'] },
         ],
+      });
+      this.initialised = pending;
+      void pending.catch(() => {
+        if (this.initialised === pending) {
+          this.initialised = null;
+        }
       });
     }
     await this.initialised;

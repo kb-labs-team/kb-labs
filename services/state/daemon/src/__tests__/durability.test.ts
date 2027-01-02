@@ -60,11 +60,12 @@ describe('StateBroker durability', () => {
     }
   });
 
-  it('propagates journal I/O failure and rejects later writes without losing the original error', async () => {
+  it('propagates journal I/O failure, degrades health, and rejects later writes without losing the original error', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'kb-state-broker-io-failure-'));
     const stateDirectory = path.join(root, 'state-broker');
     try {
       const broker = await AppendOnlyJournalStateBroker.open(root);
+      expect((await broker.getHealth()).status).toBe('ok');
       await rm(stateDirectory, { recursive: true, force: true });
       let appendFailure: unknown;
       try {
@@ -76,6 +77,10 @@ describe('StateBroker durability', () => {
 
       await mkdir(stateDirectory, { recursive: true });
       await expect(broker.set('second', 'value', 60_000)).rejects.toBe(appendFailure);
+      // case: S-280.15
+      const health = await broker.getHealth();
+      expect(health.status).not.toBe('ok');
+      expect(health.status).toBe('error');
       await broker.stop();
     } finally {
       await rm(root, { recursive: true, force: true });
