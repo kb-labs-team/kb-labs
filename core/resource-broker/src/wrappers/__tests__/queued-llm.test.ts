@@ -467,4 +467,20 @@ describe('QueuedLLM', () => {
       expect(tryAcquireRelease).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('model forwarding', () => {
+    it('forwards model property and getModel() from wrapped LLM', () => {
+      const withProp = Object.assign(mockLLM, { model: 'gpt-5-mini' });
+      expect(new QueuedLLM(mockBroker, withProp).model).toBe('gpt-5-mini');
+
+      const withGetter = Object.assign(mockLLM, { model: undefined, getModel: () => 'claude-haiku-4-5' });
+      expect(new QueuedLLM(mockBroker, withGetter).model).toBe('claude-haiku-4-5');
+
+      const bare = {
+        complete: vi.fn(async () => mockResponse),
+        stream: vi.fn(async function* () { yield 'chunk'; }),
+      };
+      expect(new QueuedLLM(mockBroker, bare).model).toBeUndefined();
+    });
+  });
 });

@@ -797,5 +797,45 @@ describe('Domain A Opus Round 1 P0/P1/P2 fixes', () => {
       });
       expect(sweep2.expiredUnstarted).toEqual([r2.reservation!.reservationId]);
     });
+
+    it('shows tenant guardrail in local mode while hiding it from non-admin callers in secured mode', async () => {
+      const docs = new InMemoryDocumentDatabase();
+      const nowMs = Date.UTC(2027, 0, 15, 12, 0, 0);
+      const engine = new QuotaGovernanceEngine({ docs, now: () => nowMs });
+
+      await engine.upsertPolicy({
+        installationId: 'inst-a',
+        tenantId: 'ten-a',
+        projectId: '_org',
+        scopeType: 'tenant',
+        scopeId: 'ten-a',
+        resource: 'llm',
+        metric: 'ai.cost_nano_usd',
+        window: 'day',
+        mode: 'hard',
+        limitCanonical: '5000000000',
+        nowMs,
+      });
+
+      const localStatus = await engine.getCallerStatus({
+        billing: makeBilling({ mode: 'local', tenantId: 'ten-a', subjectId: 'local-admin' }),
+        resource: 'llm',
+        nowMs,
+      });
+      expect(localStatus.items).toHaveLength(1);
+      expect(localStatus.items[0]).toMatchObject({
+        scopeType: 'tenant',
+        scopeId: 'ten-a',
+        metric: 'ai.cost_nano_usd',
+      });
+
+      const securedStatus = await engine.getCallerStatus({
+        billing: makeBilling({ mode: 'secured', tenantId: 'ten-a', subjectId: 'usr-1' }),
+        resource: 'llm',
+        nowMs,
+      });
+      expect(securedStatus.items).toHaveLength(0);
+      expect(securedStatus.parentHealth).toBe('healthy');
+    });
   });
 });

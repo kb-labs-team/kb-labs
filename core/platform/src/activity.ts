@@ -983,7 +983,16 @@ export class ActivityService {
         const id = text(input.id, 'id');
         let row: Row | undefined;
         if (op === 'activity.control.acknowledge') { row = await this.find(tx, scope, 'command:' + id); }
-        else { row = await this.find(tx, scope, 'receipt:' + id); }
+        else {
+          row = await this.find(tx, scope, 'receipt:' + id);
+          if (!row) {
+            const receipts = await tx.find<Row>(COLLECTION, { scope, category: 'receipt' });
+            row = receipts.find(r => {
+              const candidate = (r.value as ReceiptData).receipt;
+              return Boolean(candidate.interactionId) && candidate.id === id;
+            });
+          }
+        }
         if (!row) { return fail('NOT_FOUND', 'Receipt is unavailable.', 'Check the receipt ID.'); }
         const data = row.value as ReceiptData;
         owned(data);

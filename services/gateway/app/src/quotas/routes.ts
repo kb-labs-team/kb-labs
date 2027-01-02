@@ -2220,7 +2220,10 @@ export function registerQuotaRoutes(
         },
         nowMs,
       });
-      return reply.send({ ok: true, data: { balance } });
+      return reply.send({
+        ok: true,
+        data: { policyId: existing.policyId, resetGeneration: balance.resetGeneration, balance },
+      });
     },
   );
 
@@ -3092,7 +3095,10 @@ export function registerQuotaRoutes(
         details: { resetGeneration: String(balance.resetGeneration), reason },
         nowMs,
       });
-      return reply.send({ ok: true, data: { balance } });
+      return reply.send({
+        ok: true,
+        data: { policyId: existing.policyId, resetGeneration: balance.resetGeneration, balance },
+      });
     },
   );
 

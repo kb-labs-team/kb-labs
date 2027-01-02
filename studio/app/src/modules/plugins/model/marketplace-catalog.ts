@@ -1,4 +1,4 @@
-import type { MarketplacePackageCompatibility, MarketplacePackageSummary, PluginManifestEntry } from '@kb-labs/studio-data-client';
+import type { MarketplaceInstalledPackage, MarketplacePackageCompatibility, MarketplacePackageSummary, PluginManifestEntry } from '@kb-labs/studio-data-client';
 import { permissionLabels } from './marketplace-permissions';
 
 const KIND_DESCRIPTORS = {
@@ -256,6 +256,32 @@ export function gatewayCatalogItems(entries: PluginManifestEntry[]): CatalogItem
         detailPath: packageDetailPath(entry.pluginId),
       };
     });
+}
+
+export function installedPluginCatalogItems(
+  entries: Iterable<MarketplaceInstalledPackage>,
+  existingIds: ReadonlySet<string>,
+): CatalogItem[] {
+  const items: CatalogItem[] = [];
+  for (const entry of entries) {
+    if (existingIds.has(entry.id) || EXCLUDED_OFFICIAL_DISCOVER_IDS.has(entry.id)) {
+      continue;
+    }
+    const kind = getPackageKind(entry.primaryKind) ?? 'plugin';
+    items.push({
+      kind,
+      source: 'gateway',
+      identity: entry.id,
+      name: entry.displayName?.trim() || packageDisplayName(entry.id, kind),
+      version: entry.version,
+      ...(entry.description ? { description: entry.description } : {}),
+      ...(entry.author ? { publisher: entry.author } : {}),
+      ...(entry.trust ? { trust: entry.trust } : {}),
+      permissions: permissionLabels(entry.permissions),
+      detailPath: packageDetailPath(entry.id),
+    });
+  }
+  return items;
 }
 
 export function registryCatalogItems(entries: MarketplacePackageSummary[]): CatalogItem[] {

@@ -6,19 +6,8 @@
  * it falls back to the original query alone.
  */
 
-import { AdapterCredentialsMissingError, AdapterUnavailableError, ErrorEnvelopeError } from '@kb-labs/sdk';
+import { isAdapterConfigError } from '../adapter-errors.js';
 import type { ILLM } from '../services';
-
-function isAdapterConfigError(err: unknown): boolean {
-  if (err instanceof AdapterUnavailableError || err instanceof AdapterCredentialsMissingError) {
-    return true;
-  }
-  return (
-    err instanceof ErrorEnvelopeError &&
-    (err.envelope.code === 'KB_ADAPTER_NOT_CONFIGURED' ||
-      err.envelope.code === 'KB_ADAPTER_CREDENTIALS_MISSING')
-  );
-}
 
 export async function decompose(query: string, llm: ILLM, maxSubqueries: number): Promise<string[]> {
   if (maxSubqueries <= 0) {

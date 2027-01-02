@@ -29,6 +29,7 @@ import {
   filterCatalogItems,
   gatewayCatalogItems,
   getKindDescriptor,
+  installedPluginCatalogItems,
   isUpdateAvailable,
   mcpDetailPath,
   packageDetailPath,
@@ -194,14 +195,23 @@ export function MarketplaceDiscover({ query, kind, source, returnTo, onResultCou
   const activeRegistryError = registryNotConfigured
     ? null
     : (registryBlockedError ?? (registry.isError ? registry.error : null));
+  const gatewayItems = source !== 'registry' ? gatewayCatalogItems(gateway.data?.manifests ?? []) : [];
+  const registryItems = source !== 'gateway' && !registryBlockedError && !registryNotConfigured
+    ? registryCatalogItems(registry.data ?? [])
+    : [];
+  const existingIds = new Set<string>([
+    ...gatewayItems.map(item => item.identity),
+    ...registryItems.map(item => item.identity),
+  ]);
   const rawItems = kind === 'mcp-server' ? [] : [
-    ...(source !== 'registry' ? gatewayCatalogItems(gateway.data?.manifests ?? []) : []),
-    ...(source !== 'gateway' && !registryBlockedError && !registryNotConfigured ? registryCatalogItems(registry.data ?? []) : []),
+    ...gatewayItems,
+    ...registryItems,
+    ...(source !== 'registry' ? installedPluginCatalogItems(mergedPlugins.values(), existingIds) : []),
   ].map(localizeItem);
 
   const items = filterCatalogItems(rawItems, query, kind, source);
   const packagesLoading = kind !== 'mcp-server' && (
-    (source !== 'registry' && gateway.isLoading)
+    (source !== 'registry' && (gateway.isLoading || (Boolean(projectId) && installedPlugins.isLoading)))
     || (source !== 'gateway' && !registryBlockedError && (status.isLoading || (!registryNotConfigured && registry.isLoading)))
   );
   const mcpLoading = showMcpCatalog && mcpCatalog.isLoading;

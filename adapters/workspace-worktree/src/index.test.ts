@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { WorktreeWorkspaceAdapter } from './index.js';
+import { manifest } from './manifest.js';
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -446,5 +447,10 @@ describe('WorktreeWorkspaceAdapter', () => {
         adapterAbsolute.materialize({ workspaceId: 'wt_abs_dist', sourceRef: 'main' }),
       ).rejects.toThrow('Invalid toolDistPath');
     });
+  });
+
+  it('manifest.id matches package.json name', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { name: string };
+    expect(manifest.id).toBe(pkg.name);
   });
 });

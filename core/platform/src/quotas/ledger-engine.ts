@@ -3599,11 +3599,13 @@ export class QuotaGovernanceEngine {
       const availableFemto =
         limitFemto > committedFemto ? limitFemto - committedFemto : 0n;
 
-      const isOwnScope = isOwnQuotaScope(
-        effectiveScopeType,
-        effectiveScopeId,
-        input.billing.subjectId,
-      );
+      const isOwnScope =
+        input.billing.mode === 'local' ||
+        isOwnQuotaScope(
+          effectiveScopeType,
+          effectiveScopeId,
+          input.billing.subjectId,
+        );
 
       if (!isOwnScope) {
         elevate(computeParentHealth(limitFemto, committedFemto, availableFemto));

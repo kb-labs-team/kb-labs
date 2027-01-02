@@ -170,4 +170,12 @@ describe('stream', () => {
     expect(callArg.execution?.cache?.mode).toBe('prefer');
     expect(callArg.temperature).toBe(0.3);
   });
+
+  it('forwards model property and getModel() from wrapped LLM', () => {
+    const withProp = Object.assign(mockLLM(), { model: 'gpt-4.1-mini' });
+    expect(new DefaultExecutionPolicyLLM(withProp, defaultPolicy).model).toBe('gpt-4.1-mini');
+
+    const withGetter = Object.assign(mockLLM(), { getModel: () => 'gemini-2.5-flash' });
+    expect(new DefaultExecutionPolicyLLM(withGetter, defaultPolicy).model).toBe('gemini-2.5-flash');
+  });
 });

@@ -110,6 +110,21 @@ interface ResolvedEntry {
 }
 
 /**
+ * Extract a concrete model identifier from an adapter or wrapper if exposed.
+ */
+function readAdapterModel(adapter: ILLM): string | undefined {
+  const adapterObj = adapter as { model?: unknown; getModel?: () => unknown };
+  if (typeof adapterObj.model === 'string' && adapterObj.model.trim()) {
+    return adapterObj.model.trim();
+  }
+  if (typeof adapterObj.getModel === 'function') {
+    const value = adapterObj.getModel();
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  }
+  return undefined;
+}
+
+/**
  * LLM Router - wraps ILLM adapters with tier-based routing.
  *
  * Features:
@@ -440,21 +455,19 @@ export class LLMRouter implements ILLM, ILLMRouter {
     const adapterPackage = entry?.adapter;
 
     const adapter = await this.getAdapter(adapterPackage);
-    const adapterObj = adapter as { model?: unknown; getModel?: () => unknown };
-    const adapterModel =
-      typeof adapterObj.model === 'string' && adapterObj.model.trim()
-        ? adapterObj.model.trim()
-        : typeof adapterObj.getModel === 'function'
-          ? (() => {
-              const value = adapterObj.getModel();
-              return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-            })()
-          : undefined;
+    const adapterModel = readAdapterModel(adapter);
     const model = entry?.model ?? this.currentModel ?? adapterModel ?? 'default';
 
     this.logger?.debug(`resolveAdapter: tier=${actualTier}, model=${model}`);
 
     return { adapter, model, tier: actualTier };
+  }
+
+  /**
+   * Current resolved model identifier, falling back to the underlying default adapter.
+   */
+  get model(): string | undefined {
+    return this.currentModel ?? readAdapterModel(this.defaultAdapter);
   }
 
   /**

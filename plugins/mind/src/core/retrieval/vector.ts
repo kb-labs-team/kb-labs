@@ -3,16 +3,16 @@
  */
 
 import { PluginError } from '@kb-labs/sdk';
+import { isAdapterConfigError } from '../adapter-errors.js';
 import { toMindCollection, type IVectorStore } from '../services';
 import type { Ranked } from './bm25';
 
 function isPassthroughError(error: unknown): error is Error {
   return (
     error instanceof PluginError ||
+    isAdapterConfigError(error) ||
     (error instanceof Error &&
-      (error.name === 'AdapterUnavailableError' ||
-        error.name === 'PluginError' ||
-        error.name === 'PermissionError'))
+      (error.name === 'PluginError' || error.name === 'PermissionError'))
   );
 }
 

@@ -6,7 +6,6 @@
  * being returned, so a drift fails loudly here rather than silently downstream.
  */
 
-import { AdapterCredentialsMissingError, AdapterUnavailableError, ErrorEnvelopeError } from '@kb-labs/sdk';
 import {
   AgentResponseSchema,
   type AgentResponse,
@@ -15,20 +14,10 @@ import {
   type AgentQueryMode,
   type SnippetMode,
 } from '../../contracts/index.js';
+import { isAdapterConfigError } from '../adapter-errors.js';
 import type { ILLM } from '../services';
 import type { RankedChunk } from '../retrieval/retrieve';
 import { snippetFrom } from './synthesize';
-
-function isAdapterConfigError(err: unknown): boolean {
-  if (err instanceof AdapterUnavailableError || err instanceof AdapterCredentialsMissingError) {
-    return true;
-  }
-  return (
-    err instanceof ErrorEnvelopeError &&
-    (err.envelope.code === 'KB_ADAPTER_NOT_CONFIGURED' ||
-      err.envelope.code === 'KB_ADAPTER_CREDENTIALS_MISSING')
-  );
-}
 
 const MAX_SNIPPET_CHARS = 600;
 

@@ -66,6 +66,20 @@ export class PIIRedactionLLM implements ILLM {
     return (this.realLLM as { hasQueuedBroker?: boolean }).hasQueuedBroker === true;
   }
 
+  get model(): string | undefined {
+    const inner = this.realLLM as { model?: unknown; getModel?: () => unknown };
+    if (typeof inner.model === 'string' && inner.model.trim()) {
+      return inner.model;
+    }
+    if (typeof inner.getModel === 'function') {
+      const m = inner.getModel();
+      if (typeof m === 'string' && m.trim()) {
+        return m;
+      }
+    }
+    return undefined;
+  }
+
   async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
     if (!this.realLLM.getProtocolCapabilities) {
       return { cache: { supported: false }, stream: { supported: true } };
