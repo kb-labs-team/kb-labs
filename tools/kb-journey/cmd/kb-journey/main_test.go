@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kb-labs/create/v2/catalog"
+	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/kb-journey/internal/spec"
 )
 
@@ -208,5 +210,59 @@ func TestBuiltinSuiteAllowsCandidateNpmOnly(t *testing.T) {
 		if got := builtinSuiteAllowsCandidateNpmOnly(tc.suite); got != tc.want {
 			t.Errorf("builtinSuiteAllowsCandidateNpmOnly(%q) = %v, want %v", tc.suite, got, tc.want)
 		}
+	}
+}
+
+func TestStripCanonicalProdRegistryFromReleaseIndexResealsDigest(t *testing.T) {
+	sources := `[{"kind":"registry","url":"https://api.kblabs.ru/api/v1/registry"},{"kind":"npm","url":"http://127.0.0.1:4873"}]`
+	sealed, err := catalog.Seal(catalog.Catalog{
+		Schema:   catalog.Schema,
+		Channels: map[contracts.Channel]string{contracts.ChannelCanary: "2.124.0-canary.1"},
+		Platforms: []catalog.PlatformBundle{
+			{
+				ID:          "platform",
+				Version:     "2.124.0-canary.1",
+				Package:     "@kb-labs/platform",
+				SHA256:      strings.Repeat("a", 64),
+				Tarball:     "http://127.0.0.1:4873/@kb-labs/platform/-/platform-2.124.0-canary.1.tgz",
+				Host:        &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"},
+				Profiles:    map[string]contracts.ServiceGraph{"default": {}},
+				AdapterRefs: []catalog.AdapterRef{},
+				Config: []catalog.ConfigRequirement{
+					{ID: "marketplace.sources", Path: "/marketplace/sources", Default: sources},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("catalog.Seal: %v", err)
+	}
+	raw, err := json.Marshal(sealed)
+	if err != nil {
+		t.Fatalf("marshal sealed catalog: %v", err)
+	}
+	stripped, changed := stripCanonicalProdRegistryFromReleaseIndex(raw)
+	if !changed {
+		t.Fatal("expected stripCanonicalProdRegistryFromReleaseIndex to report changed=true")
+	}
+	if strings.Contains(string(stripped), "api.kblabs.ru") {
+		t.Fatalf("expected canonical prod registry stripped, got: %s", string(stripped))
+	}
+	if !strings.Contains(string(stripped), "http://127.0.0.1:4873") {
+		t.Fatalf("expected loopback npm source preserved, got: %s", string(stripped))
+	}
+	var got catalog.Catalog
+	if err := json.Unmarshal(stripped, &got); err != nil {
+		t.Fatalf("unmarshal stripped catalog: %v", err)
+	}
+	resealed, err := catalog.Seal(got)
+	if err != nil {
+		t.Fatalf("catalog.Seal stripped catalog: %v", err)
+	}
+	if got.Digest == "" || got.Digest == sealed.Digest {
+		t.Fatalf("expected new digest after stripping, old=%q new=%q", sealed.Digest, got.Digest)
+	}
+	if got.Digest != resealed.Digest {
+		t.Fatalf("digest mismatch: got %q, want %q", got.Digest, resealed.Digest)
 	}
 }

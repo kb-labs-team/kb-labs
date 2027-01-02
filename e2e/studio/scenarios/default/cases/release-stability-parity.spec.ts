@@ -136,9 +136,31 @@ test('Switching Studio project closes previous Agent session and isolates state 
   const sessionAId = runBody.data?.sessionId ?? runBody.data?.session?.id ?? runBody.sessionId;
   expect(sessionAId, 'Project A run must return a valid sessionId').toBeTruthy();
 
-  const wsPromise = page.waitForEvent('websocket', ws => ws.url().includes(projectAId!) || ws.url().includes('/agents/'));
+  const expectedPathA = projectServicePath(
+    projectAId!,
+    'rest',
+    `ws/plugins/agents/session/${encodeURIComponent(sessionAId!)}`,
+  );
+  let receivedFramesA: string[] = [];
+  const wsPromise = page.waitForEvent('websocket', ws => {
+    if (new URL(ws.url()).pathname !== expectedPathA) return false;
+    receivedFramesA = [];
+    ws.on('framereceived', ({ payload }) => {
+      receivedFramesA.push(typeof payload === 'string' ? payload : Buffer.from(payload).toString('utf8'));
+    });
+    return true;
+  });
   await page.goto(`${gateway}/p/agent?session=${encodeURIComponent(sessionAId!)}`, { waitUntil: 'domcontentloaded' });
   const socketA = await wsPromise;
+  expect(new URL(socketA.url()).pathname).toBe(expectedPathA);
+  await expect.poll(() => receivedFramesA.some(frame => {
+    try {
+      const message = JSON.parse(frame);
+      return message.type === 'conversation:snapshot' && message.payload?.sessionId === sessionAId;
+    } catch {
+      return false;
+    }
+  }), { message: `Agents WebSocket should deliver the ${sessionAId} snapshot` }).toBe(true);
   const closedA = socketA.waitForEvent('close');
 
   const activeProject = page.getByRole('button', { name: /Active project:/ });

@@ -2253,15 +2253,57 @@
         "sourceName": "optional"
       },
       "structuredDetailFields": [
-        "source",
-        "packageManagerDiagnostic",
-        "packageManagerStage",
-        "packageManagerErrno",
-        "packageManagerSyscall",
-        "packageManagerPathCategory",
+        "configuredSources",
         "diagnosticPath",
-        "logPath"
-      ]
+        "expectedSource",
+        "logPath",
+        "packageId",
+        "packageManagerDiagnostic",
+        "packageManagerErrno",
+        "packageManagerPathCategory",
+        "packageManagerStage",
+        "packageManagerSyscall",
+        "reason",
+        "source",
+        "version"
+      ],
+      "structuredDetailSchemas": {
+        "configuredSources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "url"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "expectedSource": {
+          "type": "object",
+          "required": [
+            "kind",
+            "url"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
     },
     {
       "code": "KB_MARKETPLACE_AUTH_FAILED",

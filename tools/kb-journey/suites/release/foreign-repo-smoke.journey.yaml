@@ -567,6 +567,8 @@ scenarios:
           - S-199.2
         cli:
           command: "${{ vars.kbBin }}"
+          env:
+            OPENAI_API_KEY: "kb-journey-local-fixture-key"
           args:
             - mind
             - search
@@ -585,6 +587,8 @@ scenarios:
           - S-199.2
         cli:
           command: "${{ vars.kbBin }}"
+          env:
+            OPENAI_API_KEY: "kb-journey-local-fixture-key"
           args:
             - mind
             - search

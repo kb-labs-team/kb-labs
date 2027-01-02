@@ -95,50 +95,45 @@ func (f *LLMFixture) handleChatCompletions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var req struct {
-		Model    string `json:"model"`
-		Stream   bool   `json:"stream"`
-		Tools    []struct {
-			Type     string `json:"type"`
-			Function struct {
-				Name       string         `json:"name"`
-				Parameters map[string]any `json:"parameters"`
-			} `json:"function"`
-		} `json:"tools"`
-		Messages []struct {
-			Role    string `json:"role"`
-			Content any    `json:"content"`
-		} `json:"messages"`
+		Model    string            `json:"model"`
+		Stream   bool              `json:"stream"`
+		Tools    []fixtureToolSpec `json:"tools"`
+		Messages []fixtureMessage  `json:"messages"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
 		model = f.Model
 	}
-	hasToolResult := false
-	forbidTools := false
-	for _, m := range req.Messages {
-		if m.Role == "tool" {
-			hasToolResult = true
-		}
-		if m.Role == "user" {
-			if s, ok := m.Content.(string); ok && strings.Contains(strings.ToLower(s), "do not use tools") {
-				forbidTools = true
-			}
-		}
+	latestUser, hasToolResultSinceLastUser := latestUserTurn(req.Messages)
+	lowerLatestUser := strings.ToLower(latestUser)
+	forbidTools := strings.Contains(lowerLatestUser, "do not use tools") ||
+		strings.Contains(lowerLatestUser, "short story about a cat")
+	var toolCalls []fixtureToolCall
+	if !forbidTools && !hasToolResultSinceLastUser && len(req.Tools) > 0 {
+		toolCalls = selectFixtureToolCalls(req.Tools, latestUser)
 	}
-	emitToolCall := !forbidTools && len(req.Tools) > 0 && !hasToolResult && strings.TrimSpace(req.Tools[0].Function.Name) != ""
 	created := time.Now().UTC().Unix()
 	id := fmt.Sprintf("chatcmpl-journey-%d", created)
 
-	if emitToolCall {
-		toolName := strings.TrimSpace(req.Tools[0].Function.Name)
-		toolArgs := synthesizeToolArgs(req.Tools[0].Function.Parameters)
-		callID := fmt.Sprintf("call_journey_%d", created)
+	if len(toolCalls) > 0 {
 		if req.Stream {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.Header().Set("Cache-Control", "no-cache")
 			w.WriteHeader(http.StatusOK)
 			flusher, _ := w.(http.Flusher)
+			deltaCalls := make([]map[string]any, 0, len(toolCalls))
+			for i, tc := range toolCalls {
+				deltaCalls = append(deltaCalls, map[string]any{
+					"index": i,
+					"id":    fmt.Sprintf("call_journey_%d_%d", created, i),
+					"type":  "function",
+					"function": map[string]any{
+						"name":      tc.name,
+						"arguments": tc.args,
+					},
+				})
+			}
 			chunk := map[string]any{
 				"id":      id,
 				"object":  "chat.completion.chunk",
@@ -148,18 +143,8 @@ func (f *LLMFixture) handleChatCompletions(w http.ResponseWriter, r *http.Reques
 					{
 						"index": 0,
 						"delta": map[string]any{
-							"role": "assistant",
-							"tool_calls": []map[string]any{
-								{
-									"index": 0,
-									"id":    callID,
-									"type":  "function",
-									"function": map[string]any{
-										"name":      toolName,
-										"arguments": toolArgs,
-									},
-								},
-							},
+							"role":       "assistant",
+							"tool_calls": deltaCalls,
 						},
 						"finish_reason": nil,
 					},
@@ -190,6 +175,17 @@ func (f *LLMFixture) handleChatCompletions(w http.ResponseWriter, r *http.Reques
 			}
 			return
 		}
+		msgCalls := make([]map[string]any, 0, len(toolCalls))
+		for i, tc := range toolCalls {
+			msgCalls = append(msgCalls, map[string]any{
+				"id":   fmt.Sprintf("call_journey_%d_%d", created, i),
+				"type": "function",
+				"function": map[string]any{
+					"name":      tc.name,
+					"arguments": tc.args,
+				},
+			})
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id":      id,
 			"object":  "chat.completion",
@@ -199,18 +195,9 @@ func (f *LLMFixture) handleChatCompletions(w http.ResponseWriter, r *http.Reques
 				{
 					"index": 0,
 					"message": map[string]any{
-						"role":    "assistant",
-						"content": nil,
-						"tool_calls": []map[string]any{
-							{
-								"id":   callID,
-								"type": "function",
-								"function": map[string]any{
-									"name":      toolName,
-									"arguments": toolArgs,
-								},
-							},
-						},
+						"role":       "assistant",
+						"content":    nil,
+						"tool_calls": msgCalls,
 					},
 					"finish_reason": "tool_calls",
 				},
@@ -231,21 +218,50 @@ func (f *LLMFixture) handleChatCompletions(w http.ResponseWriter, r *http.Reques
 		w.Header().Set("Cache-Control", "no-cache")
 		w.WriteHeader(http.StatusOK)
 		flusher, _ := w.(http.Flusher)
-		chunk := map[string]any{
-			"id":      id,
-			"object":  "chat.completion.chunk",
-			"created": created,
-			"model":   model,
-			"choices": []map[string]any{
-				{
-					"index":         0,
-					"delta":         map[string]any{"role": "assistant", "content": reply},
-					"finish_reason": nil,
-				},
-			},
+		chunks := splitFixtureStreamChunks(reply)
+		chunkDelay := time.Duration(0)
+		if len(chunks) > 1 {
+			chunkDelay = (2 * time.Second) / time.Duration(len(chunks))
+			if chunkDelay > 250*time.Millisecond {
+				chunkDelay = 250 * time.Millisecond
+			}
+			if chunkDelay < 35*time.Millisecond {
+				chunkDelay = 35 * time.Millisecond
+			}
 		}
-		if b, err := json.Marshal(chunk); err == nil {
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		for i, piece := range chunks {
+			delta := map[string]any{"content": piece}
+			if i == 0 {
+				delta["role"] = "assistant"
+			}
+			chunk := map[string]any{
+				"id":      id,
+				"object":  "chat.completion.chunk",
+				"created": created,
+				"model":   model,
+				"choices": []map[string]any{
+					{
+						"index":         0,
+						"delta":         delta,
+						"finish_reason": nil,
+					},
+				},
+			}
+			if b, err := json.Marshal(chunk); err == nil {
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			if i < len(chunks)-1 && chunkDelay > 0 {
+				timer := time.NewTimer(chunkDelay)
+				select {
+				case <-r.Context().Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
 		}
 		doneChunk := map[string]any{
 			"id":      id,
@@ -368,28 +384,192 @@ func synthesizeToolArgs(params map[string]any) string {
 	return string(encoded)
 }
 
-func synthesizeFixtureReply(messages []struct {
+type fixtureToolSpec struct {
+	Type     string `json:"type"`
+	Function struct {
+		Name       string         `json:"name"`
+		Parameters map[string]any `json:"parameters"`
+	} `json:"function"`
+}
+
+type fixtureMessage struct {
 	Role    string `json:"role"`
 	Content any    `json:"content"`
-}) string {
-	var joined strings.Builder
-	var toolSummary string
+}
+
+type fixtureToolCall struct {
+	name string
+	args string
+}
+
+func latestUserTurn(messages []fixtureMessage) (string, bool) {
+	latestUser := ""
+	hasToolResultSinceLastUser := false
 	for _, m := range messages {
-		if s, ok := m.Content.(string); ok {
-			if m.Role == "tool" && toolSummary == "" && strings.TrimSpace(s) != "" {
+		if m.Role == "user" {
+			if s, ok := m.Content.(string); ok {
+				latestUser = s
+			}
+			hasToolResultSinceLastUser = false
+		} else if m.Role == "tool" {
+			hasToolResultSinceLastUser = true
+		}
+	}
+	return latestUser, hasToolResultSinceLastUser
+}
+
+func hasFixtureTool(tools []fixtureToolSpec, name string) (fixtureToolSpec, bool) {
+	for _, t := range tools {
+		if strings.TrimSpace(t.Function.Name) == name {
+			return t, true
+		}
+	}
+	return fixtureToolSpec{}, false
+}
+
+func selectFixtureToolCalls(tools []fixtureToolSpec, latestUser string) []fixtureToolCall {
+	lower := strings.ToLower(latestUser)
+	if strings.Contains(lower, "grep_search") && strings.Contains(lower, "parallel") {
+		if _, ok := hasFixtureTool(tools, "grep_search"); ok {
+			return []fixtureToolCall{
+				{name: "grep_search", args: `{"pattern":"export"}`},
+				{name: "grep_search", args: `{"pattern":"function"}`},
+			}
+		}
+	}
+	if strings.Contains(lower, "shell_exec") {
+		if _, ok := hasFixtureTool(tools, "shell_exec"); ok {
+			return []fixtureToolCall{
+				{name: "shell_exec", args: `{"command":"echo ready"}`},
+			}
+		}
+	}
+	if strings.Contains(lower, "readme.md") {
+		if _, ok := hasFixtureTool(tools, "fs_read"); ok {
+			return []fixtureToolCall{
+				{name: "fs_read", args: `{"path":"README.md"}`},
+			}
+		}
+	}
+	if strings.Contains(lower, "package.json") {
+		if _, ok := hasFixtureTool(tools, "fs_read"); ok {
+			return []fixtureToolCall{
+				{name: "fs_read", args: `{"path":"package.json"}`},
+			}
+		}
+	}
+	for _, t := range tools {
+		name := strings.TrimSpace(t.Function.Name)
+		if name == "" || strings.EqualFold(name, "Skill") {
+			continue
+		}
+		return []fixtureToolCall{{name: name, args: synthesizeToolArgs(t.Function.Parameters)}}
+	}
+	return nil
+}
+
+func splitFixtureStreamChunks(reply string) []string {
+	if paragraphs := strings.Split(reply, "\n\n"); len(paragraphs) >= 4 {
+		chunks := make([]string, len(paragraphs))
+		for i, p := range paragraphs {
+			if i < len(paragraphs)-1 {
+				chunks[i] = p + "\n\n"
+			} else {
+				chunks[i] = p
+			}
+		}
+		return chunks
+	}
+	if len(reply) < 80 {
+		return []string{reply}
+	}
+	words := strings.Fields(reply)
+	if len(words) <= 2 {
+		return []string{reply}
+	}
+	targetChunks := 10
+	if len(words) < targetChunks {
+		targetChunks = len(words)
+	}
+	size := (len(words) + targetChunks - 1) / targetChunks
+	chunks := make([]string, 0, targetChunks)
+	for i := 0; i < len(words); i += size {
+		end := i + size
+		if end > len(words) {
+			end = len(words)
+		}
+		piece := strings.Join(words[i:end], " ")
+		if i > 0 {
+			piece = " " + piece
+		}
+		chunks = append(chunks, piece)
+	}
+	return chunks
+}
+
+func synthesizeFixtureParagraphs(count int, topic string) string {
+	var sb strings.Builder
+	for i := 1; i <= count; i++ {
+		if i > 1 {
+			sb.WriteString("\n\n")
+		}
+		fmt.Fprintf(&sb,
+			"Paragraph %d describes %s with deterministic loopback verification details, clear architectural boundaries, predictable state transitions, and repeatable automated evidence across reloads.",
+			i, topic,
+		)
+	}
+	return sb.String()
+}
+
+func synthesizeFixtureReply(messages []fixtureMessage) string {
+	latestUser, hasToolResult := latestUserTurn(messages)
+	lowerLatest := strings.ToLower(latestUser)
+	if strings.Contains(lowerLatest, "ten detailed paragraphs") {
+		return synthesizeFixtureParagraphs(10, "this project")
+	}
+	if strings.Contains(lowerLatest, "40 detailed paragraphs") {
+		return synthesizeFixtureParagraphs(40, "software testing")
+	}
+	if strings.Contains(lowerLatest, "short story about a cat") {
+		return "Once upon a time, a curious little cat climbed onto the quiet windowsill, watched the morning rain tap softly against the glass, and drifted off to sleep beside a warm stack of notebooks."
+	}
+
+	var toolSummary string
+	seenLatestUser := false
+	for _, m := range messages {
+		if m.Role == "user" {
+			if s, ok := m.Content.(string); ok && s == latestUser {
+				seenLatestUser = true
+				toolSummary = ""
+			}
+			continue
+		}
+		if m.Role == "tool" && (!seenLatestUser || hasToolResult) {
+			if s, ok := m.Content.(string); ok && strings.TrimSpace(s) != "" && toolSummary == "" {
 				toolSummary = strings.TrimSpace(s)
 				if len(toolSummary) > 120 {
 					toolSummary = toolSummary[:120]
 				}
 			}
-			joined.WriteString(s)
-			joined.WriteByte('\n')
 		}
 	}
-	if toolSummary != "" {
+	if hasToolResult && toolSummary != "" {
+		if strings.Contains(lowerLatest, "package.json") {
+			return "Completed tool inspection of package.json: " + toolSummary
+		}
 		return "Completed tool inspection: " + toolSummary
 	}
-	lower := strings.ToLower(joined.String())
+	lower := lowerLatest
+	if lower == "" {
+		var joined strings.Builder
+		for _, m := range messages {
+			if s, ok := m.Content.(string); ok {
+				joined.WriteString(s)
+				joined.WriteByte('\n')
+			}
+		}
+		lower = strings.ToLower(joined.String())
+	}
 	if strings.Contains(lower, "50") && strings.Contains(lower, "numbered") && strings.Contains(lower, "line") {
 		var sb strings.Builder
 		for i := 1; i <= 50; i++ {

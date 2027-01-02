@@ -576,10 +576,8 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 		if err != nil {
 			return fmt.Errorf("S-500.9: before stats: %w", err)
 		}
-		resp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
-			"model":      "custom-unpriced-x",
-			"max_tokens": 16,
-			"messages":   []map[string]string{{"role": "user", "content": "unpriced check"}},
+		resp, err := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/platform/v1/llm/complete", resolved.AdminToken, map[string]any{
+			"args": []any{"unpriced check", map[string]any{"model": "custom-unpriced-x", "maxTokens": 16}},
 		}, nil)
 		if err != nil {
 			return err
@@ -785,6 +783,21 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 		const expectedDenied = totalCalls - expectedAdmitted
 		expectedLimit := big.NewInt(10_000_000_000)
 
+		// Pin both worst-case reservation (tx1) AND actual upstream usage to exact $1.00 (1_000_000_000 nano_usd).
+		// pricing-catalog enforces MAX_RATE_PER_1M_USD_FEMTO = $10,000/1M, so set input=0, cached-input=0,
+		// output=10000 ($10,000/1M) and send max_tokens=100: 100 * $10,000 / 1M = $1.00 exact reservation,
+		// matching the testservice costUsd="1.00" actual charge.
+		pinRes, err := runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "set", "--resource", "llm", "--provider", "openai", "--model", "gpt-4o", "--input", "0", "--cached-input", "0", "--output", "10000", "--json")
+		if err != nil {
+			return err
+		}
+		if _, err := requireJSONStatus(ctx, resolved, pinRes, 0, "S-500.12"); err != nil {
+			return err
+		}
+		defer func() {
+			_, _ = runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "reset", "--resource", "llm", "--provider", "openai", "--model", "gpt-4o", "--mode", "restore_builtin", "--json")
+		}()
+
 		if err := configureLLMTestService(ctx, resolved, map[string]any{"costUsd": "1.00"}); err != nil {
 			return fmt.Errorf("S-500.12: configure costUsd: %w", err)
 		}
@@ -811,7 +824,7 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 				defer wg.Done()
 				resp, reqErr := runQuotaHTTP(ctx, resolved, http.MethodPost, base+"/api/v1/llm/chat/completions", resolved.AdminToken, map[string]any{
 					"model":      "small",
-					"max_tokens": 16,
+					"max_tokens": 100,
 					"messages":   []map[string]string{{"role": "user", "content": fmt.Sprintf("barrier-%d", idx)}},
 				}, nil)
 				if reqErr != nil {
