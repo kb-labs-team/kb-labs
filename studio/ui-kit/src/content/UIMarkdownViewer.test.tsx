@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
-import { sanitizeUIMarkdown } from './UIMarkdownViewer.js';
+import * as React from 'react';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { cleanup, render } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { UIMarkdownViewer, sanitizeUIMarkdown } from './UIMarkdownViewer.js';
+
+afterEach(() => {
+  cleanup();
+});
 
 describe('UIMarkdownViewer — zero-click markdown image exfiltration defense', () => {
   it('renders ZERO <img> tags for external markdown images by default and converts them to links', () => {
@@ -55,5 +64,33 @@ describe('UIMarkdownViewer — zero-click markdown image exfiltration defense', 
     }
     expect(html).not.toContain('evil.test');
     expect(html).toContain('link');
+  });
+});
+
+describe('UIMarkdownViewer — horizontal overflow protection', () => {
+  it('wraps markdown tables in .kb-md-table-wrap for horizontal scrolling', () => {
+    const html = sanitizeUIMarkdown('| Col A | Col B |\n| --- | --- |\n| val1 | val2 |');
+    expect(html).toContain('<div class="kb-md-table-wrap"><table>');
+    expect(html).toContain('</table></div>');
+  });
+
+  it('constrains the root container and renders long unbroken inline code tokens intact', () => {
+    const longToken = `http://127.0.0.1:47822/media/${'a'.repeat(300)}`;
+    const { container } = render(<UIMarkdownViewer content={`URL: \`${longToken}\``} />);
+    const root = container.firstElementChild as HTMLElement | null;
+    expect(root).not.toBeNull();
+    expect(root?.style.minWidth).toBe('0');
+    expect(root?.style.maxWidth).toBe('100%');
+    const codeEl = container.querySelector('.kb-md code');
+    expect(codeEl?.textContent).toBe(longToken);
+  });
+
+  it('enforces wrapping rules for .md, inline code, pre code, and table wrappers in CSS', () => {
+    const cssPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'UIMarkdownViewer.module.css');
+    const css = readFileSync(cssPath, 'utf8');
+    expect(css).toMatch(/\.md\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/s);
+    expect(css).toMatch(/\.md code\s*\{[^}]*overflow-wrap:\s*anywhere;[^}]*word-break:\s*break-word;/s);
+    expect(css).toMatch(/\.md pre code\s*\{[^}]*overflow-wrap:\s*normal;[^}]*word-break:\s*normal;[^}]*white-space:\s*pre;/s);
+    expect(css).toMatch(/\.md :global\(\.kb-md-table-wrap\)\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/s);
   });
 });

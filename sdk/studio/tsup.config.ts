@@ -8,6 +8,7 @@ export default defineConfig({
     index: 'src/index.ts',
     catalog: 'src/catalog.ts',
     canvas: 'src/canvas.ts',
+    code: 'src/code.ts',
   },
   dts: { resolve: true },
   treeshake: false,

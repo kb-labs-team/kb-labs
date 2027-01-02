@@ -71,6 +71,8 @@
 
 .sheet:global(.ant-drawer-content) {
   position: relative;
+  display: flex;
+  flex-direction: column;
   border-radius: 20px 20px 0 0;
   max-height: calc(100dvh - max(24px, env(safe-area-inset-top, 0px)));
   background: var(--bg-secondary);
@@ -82,7 +84,8 @@
 .sheet :global(.ant-drawer-wrapper-body) {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1 1 auto;
+  height: auto;
   max-height: inherit;
   min-height: 0;
 }
@@ -90,7 +93,7 @@
 .sheet :global(.ant-drawer-header) {
   flex: 0 0 auto;
   position: relative;
-  padding: 20px 16px 12px;
+  padding: 6px 12px 10px;
   border-bottom: 1px solid var(--border-hairline, var(--border-primary));
   background: transparent;
 }
@@ -109,14 +112,32 @@
 }
 
 .sheetDraggable :global(.ant-drawer-header) {
-  padding: 26px 16px 12px;
+  padding: 2px 12px 10px;
+}
+
+.drawer :global(.ant-drawer-header-title) {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.drawer :global(.ant-drawer-title) {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.drawer :global(.ant-drawer-close) {
+  position: relative;
+  z-index: 4;
+  flex: 0 0 auto;
+  margin-inline-end: 0;
 }
 
 .grabHandleZone {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  flex: 0 0 24px;
+  position: relative;
+  width: 100%;
   height: 24px;
   display: flex;
   align-items: center;
@@ -186,13 +207,15 @@
     letter-spacing: -0.015em;
     color: var(--text-primary);
   }
+}
 
+@media (max-width: 1024px), (pointer: coarse) {
   .drawer :global(.ant-drawer-close) {
     margin-inline-end: 0;
-    width: 32px;
-    height: 32px;
-    min-width: 32px;
-    min-height: 32px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
     border-radius: 999px;
     background: var(--accent-pill-bg, var(--bg-tertiary));
     color: var(--text-secondary);

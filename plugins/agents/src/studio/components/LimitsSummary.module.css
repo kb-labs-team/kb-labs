@@ -96,10 +96,23 @@
 
 .windowRow {
   display: grid;
-  grid-template-columns: 36px 1fr 44px 50px;
+  grid-template-columns: minmax(48px, auto) minmax(56px, 1fr) minmax(44px, auto) minmax(48px, auto);
   align-items: center;
   gap: 10px;
   font-variant-numeric: tabular-nums;
+}
+
+.loadingSkeleton {
+  padding: 2px 0;
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .refreshBtn {
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+    padding: 0 10px;
+  }
 }
 
 .windowLabel {

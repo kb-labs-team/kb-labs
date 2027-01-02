@@ -170,6 +170,12 @@ describe('shared overlay surfaces', () => {
     );
 
     const handle = screen.getByTestId('ui-drawer-handle');
+    const drawerTitle = document.querySelector('.ant-drawer-title') as HTMLElement;
+    const drawerHeader = document.querySelector('.ant-drawer-header') as HTMLElement;
+    const closeBtn = document.querySelector('.ant-drawer-close') as HTMLElement;
+    expect(drawerTitle).not.toContainElement(handle);
+    expect(drawerHeader).not.toContainElement(handle);
+    expect(closeBtn).toBeInTheDocument();
     expect(handle).toHaveAttribute('data-sheet-detent', 'half');
 
     fireEvent.click(handle);

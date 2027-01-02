@@ -1,7 +1,7 @@
 .dockWrap {
   position: relative;
   margin: 0 12px;
-  z-index: 15;
+  z-index: 25;
 }
 
 .dock {
@@ -179,12 +179,13 @@
   z-index: 35;
   display: flex;
   flex-direction: column;
-  max-height: min(380px, 48dvh);
+  max-height: min(360px, calc(100dvh - 220px));
   background: var(--bg-elevated, var(--bg-secondary));
   border: 1px solid var(--border-hairline-strong, var(--border-primary));
   border-radius: 12px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.08);
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .rosterHeader {
@@ -304,6 +305,10 @@
   flex-shrink: 0;
 }
 
+.swarmCountCompact {
+  display: none;
+}
+
 @media (max-width: 767px) {
   .dockWrap {
     margin: 0 8px;
@@ -311,14 +316,33 @@
 
   .alertJumpBtn {
     max-width: 120px;
+    min-height: 44px;
+    height: 44px;
+  }
+
+  .chevronBtn,
+  .reviewBtn {
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
   }
 
   .swarmRow,
   .diffRow {
-    min-height: 36px;
+    min-height: 44px;
   }
 
   .rosterRow {
     min-height: 44px;
+  }
+}
+
+@media (max-width: 559px) {
+  .swarmCountFull {
+    display: none;
+  }
+
+  .swarmCountCompact {
+    display: inline;
   }
 }

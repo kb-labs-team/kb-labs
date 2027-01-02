@@ -7,6 +7,7 @@ import '@fontsource/geist-sans/600.css';
 import '@fontsource/geist-sans/700.css';
 import '@kb-labs/studio-ui-kit/dist/index.css';
 import '@kb-labs/studio-ui-kit/dist/canvas.css';
+import '@kb-labs/studio-ui-kit/dist/code.css';
 import { registerIconRenderer } from '@kb-labs/studio-ui-kit';
 import { renderIcon } from './components/ui/icons';
 import './index.css';

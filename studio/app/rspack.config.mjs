@@ -118,7 +118,7 @@ export default defineConfig({
       shared: Object.fromEntries(
         Object.entries(STUDIO_SHARED_DEPS).map(([key, val]) => [
           key,
-          { ...val, eager: key !== '@kb-labs/studio-ui-kit/canvas' },
+          { ...val, eager: key !== '@kb-labs/studio-ui-kit/canvas' && key !== '@kb-labs/studio-ui-kit/code' },
         ]),
       ),
     }),

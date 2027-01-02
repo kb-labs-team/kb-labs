@@ -18,8 +18,13 @@
       "types": "./dist/canvas.d.ts",
       "import": "./dist/canvas.js"
     },
+    "./code": {
+      "types": "./dist/code.d.ts",
+      "import": "./dist/code.js"
+    },
     "./dist/index.css": "./dist/index.css",
-    "./dist/canvas.css": "./dist/canvas.css"
+    "./dist/canvas.css": "./dist/canvas.css",
+    "./dist/code.css": "./dist/code.css"
   },
   "files": [
     "dist"
@@ -40,6 +45,10 @@
     "@floating-ui/react-dom": "^2.1.8",
     "@kb-labs/plugin-contracts": "workspace:*",
     "@kb-labs/studio-ui-core": "workspace:*",
+    "@shikijs/core": "^4.0.2",
+    "@shikijs/engine-javascript": "^4.0.2",
+    "@shikijs/langs": "^4.0.2",
+    "@shikijs/themes": "^4.0.2",
     "@xyflow/react": "^12.12.1",
     "clsx": "^2.1.1",
     "dompurify": "^3.4.17",

@@ -141,7 +141,7 @@ it('drills down from a parent run to its failed child and returns to the chat', 
   expect(screen.getByRole('tab', { name: 'Runs' })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByRole('button', { name: /Back to runs/ })).toBeVisible();
   expect(within(screen.getByRole('complementary', { name: 'Inspector' })).getByText('Check types')).toBeVisible();
-  await user.click(button('Return to conversation'));
+  await user.click(within(screen.getByRole('complementary', { name: 'Inspector' })).getByRole('button', { name: 'Close inspector' }));
   await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull(), { timeout: 5000 });
   expect(composer()).toBeVisible();
 });

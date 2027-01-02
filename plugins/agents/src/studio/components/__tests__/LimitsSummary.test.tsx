@@ -107,4 +107,16 @@ describe('LimitsSummary', () => {
     );
     expect(screen.getByText('Limits have not been checked yet.')).toBeInTheDocument();
   });
+
+  it('shows a loading skeleton instead of unavailable copy while loading', () => {
+    render(
+      <LimitsSummary
+        limits={null}
+        isLoading
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText('Usage limits are temporarily unavailable.')).toBeNull();
+    expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+  });
 });

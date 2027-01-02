@@ -111,6 +111,16 @@ function sanitizeMarkdownHtml(rawHtml: string, allowExternalImages: boolean): st
       img.replaceWith(text);
     }
   }
+  const tables = Array.from(wrapper.querySelectorAll('table'));
+  for (const table of tables) {
+    if (table.parentElement?.classList.contains('kb-md-table-wrap')) {
+      continue;
+    }
+    const tableWrap = wrapper.ownerDocument.createElement('div');
+    tableWrap.className = 'kb-md-table-wrap';
+    table.replaceWith(tableWrap);
+    tableWrap.appendChild(table);
+  }
   return wrapper.innerHTML;
 }
 
@@ -133,7 +143,7 @@ export const UIMarkdownViewer = React.memo(function UIMarkdownViewer({
   );
 
   return (
-    <UIBox className={className} style={{ padding: token.padding, ...customStyle }}>
+    <UIBox className={className} style={{ padding: token.padding, minWidth: 0, maxWidth: '100%', ...customStyle }}>
       <div
         className={clsx('kb-md', styles.md)}
         dangerouslySetInnerHTML={{ __html: html }}

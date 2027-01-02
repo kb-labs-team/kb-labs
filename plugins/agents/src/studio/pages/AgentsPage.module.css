@@ -154,7 +154,8 @@
 .chatHeader {
   width: 100%;
   max-width: 840px;
-  height: 48px;
+  height: 44px;
+  min-height: 44px;
   margin: 0 auto;
   padding: 0 20px;
   display: flex;
@@ -235,10 +236,12 @@
 
 .jumpWrap {
   position: absolute;
-  bottom: 14px;
+  bottom: 10px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 5;
+  padding: 10px 14px 4px;
+  background: radial-gradient(ellipse at center bottom, var(--bg-primary) 42%, transparent 80%);
   pointer-events: auto;
 }
 
