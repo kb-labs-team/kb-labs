@@ -151,7 +151,9 @@ describe('S-381.9 — route-mounter error stack hygiene', () => {
     const backend: ExecutionBackend = {
       execute: vi.fn(async () => {
         if (opts.throwInExecute) {
-          throw { ...envelope, error: serializeError(producerErr) };
+          throw Object.assign(new Error(envelope.message), envelope, {
+            error: serializeError(producerErr),
+          });
         }
         return {
           ok: false,
