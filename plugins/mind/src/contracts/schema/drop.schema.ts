@@ -7,9 +7,10 @@
  */
 
 import { z } from 'zod';
+import { indexIdSchema } from './validation';
 
 export const DropRequestSchema = z.object({
-  indexId: z.string().min(1),
+  indexId: indexIdSchema,
 });
 export type DropRequest = z.infer<typeof DropRequestSchema>;
 

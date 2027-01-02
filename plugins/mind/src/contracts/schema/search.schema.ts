@@ -7,6 +7,7 @@
 
 import { z } from 'zod';
 import { AgentSourceKindSchema, MatchedBySchema } from './agent.schema';
+import { optionalIndexIdSchema } from './validation';
 
 /** How much source text rides in the response (context-economy knob). */
 export const SnippetModeSchema = z.enum(['none', 'line', 'full']);
@@ -14,7 +15,7 @@ export type SnippetMode = z.infer<typeof SnippetModeSchema>;
 
 export const SearchRequestSchema = z.object({
   text: z.string().min(1),
-  indexId: z.string().optional(),
+  indexId: optionalIndexIdSchema,
   /** Optional query-intent hint for adaptive fusion weights. */
   intent: z.enum(['lookup', 'concept', 'architecture']).optional(),
   limit: z.coerce.number().int().positive().optional(), // CLI passes strings; REST passes numbers

@@ -3,6 +3,12 @@
  */
 
 import { z } from 'zod';
+import { optionalIndexIdSchema } from './validation';
+
+export const StatusQuerySchema = z.object({
+  indexId: optionalIndexIdSchema,
+});
+export type StatusQuery = z.infer<typeof StatusQuerySchema>;
 
 export const IndexSummarySchema = z.object({
   indexId: z.string(),

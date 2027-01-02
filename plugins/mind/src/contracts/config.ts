@@ -164,7 +164,7 @@ export interface EffectiveIndexConfig {
  * index's overrides layered on top. Unknown index → global defaults.
  */
 export function effectiveIndexConfig(config: MindConfig, indexId: string): EffectiveIndexConfig {
-  const idx = config.indexes[indexId];
+  const idx = Object.hasOwn(config.indexes, indexId) ? config.indexes[indexId] : undefined;
   return {
     scope: resolveScope(idx?.scope),
     chunk: { ...config.chunk, ...idx?.chunk },

@@ -4,13 +4,13 @@ import {
   type SearchRequest,
   type SearchResponse,
 } from '../../contracts/index.js';
-import { buildMind } from '../../platform';
+import { buildMindForWorkspace } from '../../platform';
 
 export default defineHandler({
-  async execute(_ctx: PluginContextV3, input: RestInput<unknown, SearchRequest>): Promise<SearchResponse> {
+  async execute(ctx: PluginContextV3, input: RestInput<unknown, SearchRequest>): Promise<SearchResponse> {
     try {
       const req = SearchRequestSchema.parse(input.body ?? {});
-      const mind = await buildMind();
+      const mind = await buildMindForWorkspace(ctx.cwd);
       return await mind.search(req);
     } catch (err) {
       return rethrowForRest(err);

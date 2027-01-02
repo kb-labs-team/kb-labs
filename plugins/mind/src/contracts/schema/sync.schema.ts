@@ -3,23 +3,29 @@
  */
 
 import { z } from 'zod';
+import { optionalIndexIdSchema, safeRelativePathSchema } from './validation';
 
-const indexIdField = z.string().optional();
+const indexIdField = optionalIndexIdSchema;
+
+export const SyncQuerySchema = z.object({
+  indexId: indexIdField,
+});
+export type SyncQuery = z.infer<typeof SyncQuerySchema>;
 
 export const SyncAddRequestSchema = z.object({
-  paths: z.array(z.string()).min(1),
+  paths: z.array(safeRelativePathSchema).min(1),
   indexId: indexIdField,
 });
 export type SyncAddRequest = z.infer<typeof SyncAddRequestSchema>;
 
 export const SyncUpdateRequestSchema = z.object({
-  paths: z.array(z.string()).min(1),
+  paths: z.array(safeRelativePathSchema).min(1),
   indexId: indexIdField,
 });
 export type SyncUpdateRequest = z.infer<typeof SyncUpdateRequestSchema>;
 
 export const SyncDeleteRequestSchema = z.object({
-  paths: z.array(z.string()).min(1),
+  paths: z.array(safeRelativePathSchema).min(1),
   indexId: indexIdField,
 });
 export type SyncDeleteRequest = z.infer<typeof SyncDeleteRequestSchema>;

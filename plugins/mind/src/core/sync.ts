@@ -4,9 +4,8 @@
  * and the persisted manifest (BM25 corpus + bookkeeping).
  */
 
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { toMindCollection, type MindServices } from './services';
+import { assertSafeRelativePath, readSafeWorkspaceTextFile } from './path-policy';
 import type { Chunk, IndexManifest } from './types';
 import { hashContent } from './types';
 import { type ChunkOptions } from './ingest/chunk';
@@ -53,21 +52,21 @@ async function addPaths(
   paths: string[],
   services: MindServices,
   opts: SyncOptions,
-): Promise<number> {
+): Promise<Set<string>> {
   const newChunks: Chunk[] = [];
-  for (const path of paths) {
-    let content: string;
-    try {
-      content = await readFile(join(opts.cwd, path), 'utf8');
-    } catch {
+  const indexedPaths = new Set<string>();
+  for (const filePath of paths) {
+    const content = await readSafeWorkspaceTextFile(opts.cwd, filePath);
+    if (content === null) {
       continue;
     }
-    const chunks = chunkFile(path, content, opts.chunk, opts.ast);
+    const chunks = chunkFile(filePath, content, opts.chunk, opts.ast);
     if (chunks.length === 0) {
       continue;
     }
     newChunks.push(...chunks);
-    manifest.files[path] = { chunks: chunks.length, indexedAt: opts.now, hash: hashContent(content) };
+    manifest.files[filePath] = { chunks: chunks.length, indexedAt: opts.now, hash: hashContent(content) };
+    indexedPaths.add(filePath);
   }
 
   if (newChunks.length > 0) {
@@ -75,30 +74,48 @@ async function addPaths(
     await services.vectorStore.upsert(records, toMindCollection(opts.indexId));
     manifest.chunks.push(...newChunks);
   }
-  return newChunks.length;
+  return indexedPaths;
 }
 
 export async function syncAdd(paths: string[], services: MindServices, opts: SyncOptions): Promise<SyncCounts> {
+  for (const p of paths) {
+    assertSafeRelativePath(p, 'path');
+  }
   const manifest = await loadManifest(services.storage, opts.indexId);
   // Treat re-adding an existing path as an update (replace its chunks).
-  const existing = new Set(paths.filter((p) => manifest.files[p]));
+  const existing = new Set(paths.filter((p) => Object.hasOwn(manifest.files, p)));
   await removePaths(manifest, existing, services, opts.indexId);
-  await addPaths(manifest, paths, services, opts);
+  const indexed = await addPaths(manifest, paths, services, opts);
   manifest.updatedAt = opts.now;
   await saveManifest(services.storage, manifest);
-  return { added: paths.length - existing.size, updated: existing.size, deleted: 0 };
+  let added = 0;
+  let updated = 0;
+  for (const p of indexed) {
+    if (existing.has(p)) {
+      updated++;
+    } else {
+      added++;
+    }
+  }
+  return { added, updated, deleted: 0 };
 }
 
 export async function syncUpdate(paths: string[], services: MindServices, opts: SyncOptions): Promise<SyncCounts> {
+  for (const p of paths) {
+    assertSafeRelativePath(p, 'path');
+  }
   const manifest = await loadManifest(services.storage, opts.indexId);
   await removePaths(manifest, new Set(paths), services, opts.indexId);
-  await addPaths(manifest, paths, services, opts);
+  const indexed = await addPaths(manifest, paths, services, opts);
   manifest.updatedAt = opts.now;
   await saveManifest(services.storage, manifest);
-  return { added: 0, updated: paths.length, deleted: 0 };
+  return { added: 0, updated: indexed.size, deleted: 0 };
 }
 
 export async function syncDelete(paths: string[], services: MindServices, opts: SyncOptions): Promise<SyncCounts> {
+  for (const p of paths) {
+    assertSafeRelativePath(p, 'path');
+  }
   const manifest = await loadManifest(services.storage, opts.indexId);
   const deleted = await removePaths(manifest, new Set(paths), services, opts.indexId);
   manifest.updatedAt = opts.now;

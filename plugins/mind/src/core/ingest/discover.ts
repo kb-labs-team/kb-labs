@@ -14,8 +14,24 @@
  */
 
 import globby from 'globby';
-import { statSync, openSync, readSync, closeSync } from 'node:fs';
+import {
+  constants,
+  lstatSync,
+  realpathSync,
+  openSync,
+  fstatSync,
+  readSync,
+  closeSync,
+} from 'node:fs';
 import path from 'node:path';
+import {
+  MAX_TEXT_FILE_BYTES,
+  assertSafeDiscoverScope,
+  isBinaryBuffer,
+  isExcludedSecretFilePath,
+  isSafeRelativePath,
+  isStrictlyInside,
+} from '../path-policy';
 
 const IGNORE = [
   '**/node_modules/**',
@@ -55,9 +71,6 @@ const DENY_FILE = new Set([
   'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'go.sum', 'Cargo.lock', 'composer.lock',
 ]);
 
-/** Skip empty and oversized (usually generated/minified) files. */
-const MAX_BYTES = 512 * 1024;
-
 function extOf(file: string): string {
   const name = file.slice(file.lastIndexOf('/') + 1).toLowerCase();
   if (name.endsWith('.min.js')) {
@@ -70,21 +83,44 @@ function extOf(file: string): string {
   return dot === -1 ? '' : name.slice(dot + 1);
 }
 
-/** Cheap binary sniff: a NUL byte in the first 4 KB ⇒ treat as binary. */
-function isBinary(abs: string): boolean {
+/** Open safely with `O_NOFOLLOW`, verify file identity/size, and sniff first 4 KB for NUL. */
+function isReadableTextFile(realCwd: string, abs: string): boolean {
+  let lst;
+  try {
+    lst = lstatSync(abs);
+  } catch {
+    return false;
+  }
+  if (lst.isSymbolicLink() || !lst.isFile() || lst.size === 0 || lst.size > MAX_TEXT_FILE_BYTES) {
+    return false;
+  }
+
+  let realAbs: string;
+  try {
+    realAbs = realpathSync(abs);
+  } catch {
+    return false;
+  }
+  if (!isStrictlyInside(realCwd, realAbs)) {
+    return false;
+  }
+
+  const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   let fd: number | undefined;
   try {
-    fd = openSync(abs, 'r');
+    fd = openSync(abs, openFlags);
+    const fst = fstatSync(fd);
+    if (!fst.isFile() || fst.size === 0 || fst.size > MAX_TEXT_FILE_BYTES) {
+      return false;
+    }
+    if (fst.dev !== lst.dev || fst.ino !== lst.ino) {
+      return false;
+    }
     const buf = Buffer.alloc(4096);
     const n = readSync(fd, buf, 0, buf.length, 0);
-    for (let i = 0; i < n; i++) {
-      if (buf[i] === 0) {
-        return true;
-      }
-    }
-    return false;
+    return n > 0 && !isBinaryBuffer(buf.subarray(0, n));
   } catch {
-    return true; // unreadable ⇒ skip
+    return false; // unreadable or symlink race ⇒ skip
   } finally {
     if (fd !== undefined) {
       closeSync(fd);
@@ -110,8 +146,10 @@ export interface DiscoverScope {
 }
 
 export async function discover(cwd: string, scope?: DiscoverScope): Promise<string[]> {
-  const include = scope?.include && scope.include.length > 0 ? scope.include : ['.'];
-  const exclude = scope?.exclude ?? [];
+  const safeScope = assertSafeDiscoverScope(cwd, scope);
+  const include = safeScope?.include && safeScope.include.length > 0 ? safeScope.include : ['.'];
+  const exclude = safeScope?.exclude ?? [];
+  const realCwd = realpathSync(cwd);
 
   // Each include root → a recursive glob ('.' ⇒ whole repo). exclude globs
   // join the ignore list, so they're subtracted from whatever include matched.
@@ -130,21 +168,19 @@ export async function discover(cwd: string, scope?: DiscoverScope): Promise<stri
   });
 
   return candidates.filter((rel) => {
-    if (DENY_FILE.has(rel.slice(rel.lastIndexOf('/') + 1))) {
+    if (!isSafeRelativePath(rel)) {
+      return false;
+    }
+    if (isExcludedSecretFilePath(rel)) {
+      return false;
+    }
+    if (DENY_FILE.has(path.basename(rel))) {
       return false;
     }
     if (DENY_EXT.has(extOf(rel))) {
       return false;
     }
-    const abs = path.join(cwd, rel);
-    try {
-      const st = statSync(abs);
-      if (st.size === 0 || st.size > MAX_BYTES) {
-        return false;
-      }
-    } catch {
-      return false;
-    }
-    return !isBinary(abs);
+    const abs = path.resolve(cwd, rel);
+    return isReadableTextFile(realCwd, abs);
   });
 }

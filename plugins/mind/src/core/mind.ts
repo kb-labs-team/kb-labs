@@ -31,6 +31,7 @@ import type {
 import { effectiveIndexConfig, resolveScope } from '../contracts/index.js';
 import { AdapterUnavailableError } from '@kb-labs/sdk';
 import { toMindCollection, type MindServices } from './services';
+import { assertValidIndexId } from './path-policy';
 import type { RankedChunk } from './retrieval/retrieve';
 import { ingest, type IngestProgress } from './ingest/ingest';
 import { syncAdd, syncUpdate, syncDelete, type SyncOptions } from './sync';
@@ -81,7 +82,7 @@ export function createMind(
   const cwd = options.cwd ?? process.cwd();
 
   function resolveIndexId(indexId?: string): string {
-    return indexId && indexId.trim() !== '' ? indexId : config.defaultIndex;
+    return assertValidIndexId(indexId && indexId.trim() !== '' ? indexId : config.defaultIndex);
   }
 
   function syncOpts(indexId: string): SyncOptions {
@@ -369,7 +370,7 @@ export function createMind(
       const indexes: IndexSummary[] = [];
       for (const id of ids) {
         const manifest = await loadManifest(services.storage, id);
-        const declared = config.indexes[id];
+        const declared = Object.hasOwn(config.indexes, id) ? config.indexes[id] : undefined;
         const sc = resolveScope(declared?.scope);
         const coverage =
           sc.include.join(', ') + (sc.exclude.length ? ` · excl ${sc.exclude.join(', ')}` : '');

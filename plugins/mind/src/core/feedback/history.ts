@@ -6,10 +6,11 @@
  */
 
 import type { ICache } from '../services';
+import { assertValidIndexId } from '../path-policy';
 import { MIND_NAMESPACE_PREFIX } from '../../contracts/index.js';
 
 function historyKey(indexId: string): string {
-  return `${MIND_NAMESPACE_PREFIX}history:${indexId}`;
+  return `${MIND_NAMESPACE_PREFIX}history:${assertValidIndexId(indexId)}`;
 }
 
 export async function recordQuery(
@@ -18,8 +19,9 @@ export async function recordQuery(
   query: string,
   at: number,
 ): Promise<void> {
+  const key = historyKey(indexId);
   try {
-    await cache.zadd(historyKey(indexId), at, query);
+    await cache.zadd(key, at, query);
   } catch {
     // Feedback is best-effort; never fail the user's query because of it.
   }
@@ -30,8 +32,9 @@ export async function recentQueries(
   indexId: string,
   sinceMs = 0,
 ): Promise<string[]> {
+  const key = historyKey(indexId);
   try {
-    return await cache.zrangebyscore(historyKey(indexId), sinceMs, Number.MAX_SAFE_INTEGER);
+    return await cache.zrangebyscore(key, sinceMs, Number.MAX_SAFE_INTEGER);
   } catch {
     return [];
   }
