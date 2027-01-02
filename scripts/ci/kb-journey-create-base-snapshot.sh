@@ -226,6 +226,21 @@ PY
   "$BIN_DIR/kb-create" "${install_args[@]}"
 
   test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
+
+  SNAP_KB_BIN="$INSTALLED_ROOT/bin/kb"
+  if [[ ! -x "$SNAP_KB_BIN" ]]; then
+    SNAP_KB_BIN="$INSTALLED_ROOT/current/.kb/v2/bin/kb"
+  fi
+  if [[ -x "$SNAP_KB_BIN" ]]; then
+    for preinstalled_pkg in "@kb-labs/commit" "@kb-labs/workflow-studio"; do
+      echo "Granting platform-scoped trust to preinstalled explore plugin ${preinstalled_pkg}"
+      KB_PLATFORM_ROOT="$INSTALLED_ROOT" "$SNAP_KB_BIN" marketplace trust grant "$preinstalled_pkg" --scope platform --json
+    done
+  else
+    echo "::error::Installed kb CLI not found under '${INSTALLED_ROOT}' to grant trust for preinstalled explore plugins." >&2
+    exit 1
+  fi
+
   "$BIN_DIR/kb-create" stop --platform-root "$INSTALLED_ROOT" --json >/dev/null 2>&1 || true
   if [[ -n "${CANDIDATE_REG_TAR:-}" ]]; then
     echo "Packaging compact candidate registry bundle into ${CANDIDATE_REG_TAR}"

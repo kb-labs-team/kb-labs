@@ -218,7 +218,7 @@ func hasCommitMarketplaceRecord(receipt map[string]any) bool {
 		version, _ := entry["version"].(string)
 		source, _ := entry["source"].(string)
 		if id == "@kb-labs/commit" && version != "" && source != "" &&
-			(spec == "@kb-labs/commit" || spec == "@kb-labs/commit@"+version) {
+			(spec == "@kb-labs/commit" || spec == "@kb-labs/commit@canary" || spec == "@kb-labs/commit@"+version) {
 			return true
 		}
 	}

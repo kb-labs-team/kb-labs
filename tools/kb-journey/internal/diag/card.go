@@ -529,9 +529,9 @@ func extractInvocationExcerpt(path string) *InvocationExcerpt {
 		}
 	}
 
-	chosen := lastNonZero
+	chosen := lastAny
 	if chosen == nil {
-		chosen = lastAny
+		chosen = lastNonZero
 	}
 	if chosen == nil {
 		return nil

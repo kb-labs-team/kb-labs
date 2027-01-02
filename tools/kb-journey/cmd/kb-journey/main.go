@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -560,39 +561,65 @@ func runManagedCLI(ctx context.Context, managed *host.ManagedHost, env map[strin
 }
 
 func configureSnapshotLLMBaseURL(platformRoot, llmBaseURL string) error {
-	cfgPath := filepath.Join(platformRoot, "state", "kb.config.json")
-	var doc map[string]any
-	if raw, err := os.ReadFile(cfgPath); err == nil {
-		_ = json.Unmarshal(raw, &doc)
+	installRoot := platformRoot
+	if filepath.Base(platformRoot) == "current" {
+		installRoot = filepath.Dir(platformRoot)
 	}
-	if doc == nil {
-		doc = make(map[string]any)
+	v1URL := strings.TrimRight(llmBaseURL, "/") + "/v1"
+	targets := []string{
+		filepath.Join(installRoot, "state", "kb.config.json"),
+		filepath.Join(installRoot, "current", ".kb", "kb.config.local.jsonc"),
 	}
-	plat, _ := doc["platform"].(map[string]any)
-	if plat == nil {
-		plat = make(map[string]any)
+	written := 0
+	for _, cfgPath := range targets {
+		var doc map[string]any
+		if raw, err := os.ReadFile(cfgPath); err == nil {
+			_ = json.Unmarshal(raw, &doc)
+		}
+		if doc == nil {
+			doc = make(map[string]any)
+		}
+		plat, _ := doc["platform"].(map[string]any)
+		if plat == nil {
+			plat = make(map[string]any)
+		}
+		opts, _ := plat["adapterOptions"].(map[string]any)
+		if opts == nil {
+			opts = make(map[string]any)
+		}
+		llm, _ := opts["llm"].(map[string]any)
+		if llm == nil {
+			llm = make(map[string]any)
+		}
+		llm["baseURL"] = v1URL
+		opts["llm"] = llm
+
+		embeddings, _ := opts["embeddings"].(map[string]any)
+		if embeddings == nil {
+			embeddings = make(map[string]any)
+		}
+		embeddings["baseURL"] = v1URL
+		opts["embeddings"] = embeddings
+
+		plat["adapterOptions"] = opts
+		doc["platform"] = plat
+		encoded, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return err
+		}
+		encoded = append(encoded, '\n')
+		if err := os.MkdirAll(filepath.Dir(cfgPath), 0o750); err != nil {
+			return fmt.Errorf("mkdir %s: %w", filepath.Dir(cfgPath), err)
+		}
+		if err := os.WriteFile(cfgPath, encoded, 0o600); err != nil {
+			return fmt.Errorf("write %s: %w", cfgPath, err)
+		}
+		written++
 	}
-	opts, _ := plat["adapterOptions"].(map[string]any)
-	if opts == nil {
-		opts = make(map[string]any)
+	if written == 0 {
+		return fmt.Errorf("no config target written under %s", installRoot)
 	}
-	llm, _ := opts["llm"].(map[string]any)
-	if llm == nil {
-		llm = make(map[string]any)
-	}
-	llm["baseUrl"] = strings.TrimRight(llmBaseURL, "/") + "/v1"
-	opts["llm"] = llm
-	plat["adapterOptions"] = opts
-	doc["platform"] = plat
-	encoded, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	encoded = append(encoded, '\n')
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o750); err != nil {
-		return err
-	}
-	return os.WriteFile(cfgPath, encoded, 0o600)
+	return nil
 }
 
 func lookupSuiteEnv(env map[string]string, key string) string {
@@ -896,6 +923,38 @@ func newRunCommand() *cobra.Command {
 					ctx = context.Background()
 				}
 				provisionEnv := collectProvisionEnv()
+				isQuotaGoSuite := specPath == "" && shardName == "" && playwrightJSONPath == "" &&
+					(suiteName == "quotas-financial-and-fault" || suiteName == "quotas-secured-hierarchy-and-surfaces")
+				isSecuredQuotaSuite := suiteName == "quotas-secured-hierarchy-and-surfaces" && mode == "secured"
+				var quotaAdminPass string
+				if isQuotaGoSuite {
+					llmAPIKey := strings.TrimSpace(provisionEnv["OPENAI_API_KEY"])
+					if llmAPIKey == "" {
+						llmAPIKey = "kb-journey-quota-testservices-key"
+						provisionEnv["OPENAI_API_KEY"] = llmAPIKey
+					}
+					tsFx, tsErr := host.StartTestServicesFixture(ctx, llmAPIKey)
+					if tsErr != nil {
+						return diag.Wrap(tsErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to start kb-testservices for suite %q.", suiteName), diag.WithCause(tsErr.Error()))
+					}
+					defer tsFx.Close()
+					provisionEnv["KB_TESTSERVICES_LLM_URL"] = tsFx.LLMURL
+					provisionEnv["KB_TESTSERVICES_S3_URL"] = tsFx.S3URL
+					provisionEnv["KB_TESTSERVICES_TELEGRAM_URL"] = tsFx.TelegramURL
+					if isSecuredQuotaSuite {
+						provisionEnv["KB_MULTI_TENANT"] = "true"
+						provisionEnv["GATEWAY_BOOTSTRAP_ADMIN_EMAIL"] = "admin@kb-labs.local"
+						quotaAdminPass = strings.TrimSpace(provisionEnv["GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"])
+						if quotaAdminPass == "" {
+							var pErr error
+							quotaAdminPass, pErr = generateEphemeralPassword()
+							if pErr != nil {
+								return diag.Wrap(pErr, "KB_RUNTIME_UNEXPECTED", "Failed to generate bootstrap admin password for secured quota suite.")
+							}
+							provisionEnv["GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"] = quotaAdminPass
+						}
+					}
+				}
 				allowCandidateNpmOnly := (preloadedSpec != nil && !specRequiresTrustedRegistry(preloadedSpec)) ||
 					(preloadedSpec == nil && specPath == "" && shardName == "" && playwrightJSONPath == "" && builtinSuiteAllowsCandidateNpmOnly(suiteName))
 				var err error
@@ -910,8 +969,30 @@ func newRunCommand() *cobra.Command {
 				if err != nil {
 					return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to provision managed host from snapshot.")
 				}
+				if isQuotaGoSuite {
+					if cfgErr := configureSnapshotLLMBaseURL(managed.PlatformRoot, provisionEnv["KB_TESTSERVICES_LLM_URL"]); cfgErr != nil {
+						return diag.Wrap(cfgErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to configure kb-testservices LLM baseURL for suite %q.", suiteName), diag.WithCause(cfgErr.Error()))
+					}
+					if isSecuredQuotaSuite {
+						if secErr := enableSecuredHostConfig(managed.PlatformRoot, "admin@kb-labs.local"); secErr != nil {
+							return diag.Wrap(secErr, "KB_RUNTIME_UNEXPECTED", "Failed to enable secured host config for quotas-secured-hierarchy-and-surfaces.", diag.WithCause(secErr.Error()))
+						}
+					}
+				}
 				effectiveInstallRoot = managed.PlatformRoot
 				hostEnv = managed.EnvMap()
+				if isQuotaGoSuite {
+					for _, k := range []string{"KB_TESTSERVICES_LLM_URL", "KB_TESTSERVICES_S3_URL", "KB_TESTSERVICES_TELEGRAM_URL", "OPENAI_API_KEY"} {
+						if v := strings.TrimSpace(provisionEnv[k]); v != "" {
+							hostEnv[k] = v
+						}
+					}
+					if isSecuredQuotaSuite {
+						hostEnv["KB_MULTI_TENANT"] = "true"
+						hostEnv["GATEWAY_BOOTSTRAP_ADMIN_EMAIL"] = "admin@kb-labs.local"
+						hostEnv["GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"] = quotaAdminPass
+					}
+				}
 				timing.PlatformRoot = managed.PlatformRoot
 				timing.ProvisionMode = managed.ProvisionMode
 				timing.Ports = append([]int(nil), managed.Ports...)
@@ -927,6 +1008,18 @@ func newRunCommand() *cobra.Command {
 						effectiveBaseURL = managed.BaseURL
 						managedBaseURL = managed.BaseURL
 						hostEnv = managed.EnvMap()
+						if isQuotaGoSuite {
+							for _, k := range []string{"KB_TESTSERVICES_LLM_URL", "KB_TESTSERVICES_S3_URL", "KB_TESTSERVICES_TELEGRAM_URL", "OPENAI_API_KEY"} {
+								if v := strings.TrimSpace(provisionEnv[k]); v != "" {
+									hostEnv[k] = v
+								}
+							}
+							if isSecuredQuotaSuite {
+								hostEnv["KB_MULTI_TENANT"] = "true"
+								hostEnv["GATEWAY_BOOTSTRAP_ADMIN_EMAIL"] = "admin@kb-labs.local"
+								hostEnv["GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"] = quotaAdminPass
+							}
+						}
 					} else if preloadedSpec != nil && specRequiresLiveHost(preloadedSpec, preloadedSteps) {
 						return diag.New("KB_RUNTIME_INPUT_INVALID",
 							fmt.Sprintf("Spec %q requires a live host (http/mcp/auth), but snapshot %q has no startable host receipt and --base-url is empty.", preloadedSpec.Name, provisionFrom),
@@ -1167,7 +1260,43 @@ func newRunCommand() *cobra.Command {
 					if projBDir, projBID, projBErr := provisionIsolatedNamedProject(cmd.Context(), managed, hostEnv, "journey-project-b", true); projBErr == nil {
 						hostEnv["KB_JOURNEY_PROJECT_B_DIR"] = projBDir
 						hostEnv["KB_JOURNEY_PROJECT_B_ID"] = projBID
+						hostEnv["KB_PROJECT_B_ID"] = projBID
 					}
+				}
+				if suiteName == "quotas-secured-hierarchy-and-surfaces" && mode == "secured" && effectiveBaseURL != "" {
+					adminPass := lookupSuiteEnv(hostEnv, "GATEWAY_BOOTSTRAP_ADMIN_PASSWORD")
+					if adminPass == "" {
+						return diag.New("KB_RUNTIME_UNEXPECTED", "Missing GATEWAY_BOOTSTRAP_ADMIN_PASSWORD for quotas-secured-hierarchy-and-surfaces.")
+					}
+					if kbHome := lookupSuiteEnv(hostEnv, "KB_HOME"); kbHome != "" {
+						if authErr := host.AuthenticateCLISession(cmd.Context(), effectiveBaseURL, kbHome, "admin@kb-labs.local", adminPass); authErr != nil {
+							return diag.Wrap(authErr, "KB_RUNTIME_UNEXPECTED", "Failed to authenticate admin CLI session for quotas-secured-hierarchy-and-surfaces.", diag.WithCause(authErr.Error()))
+						}
+					}
+					actorPass, pErr := generateEphemeralPassword()
+					if pErr != nil {
+						return diag.Wrap(pErr, "KB_RUNTIME_UNEXPECTED", "Failed to generate actor password for quotas-secured-hierarchy-and-surfaces.")
+					}
+					actors, seedErr := host.SeedSecuredQuotaActors(
+						cmd.Context(),
+						effectiveBaseURL,
+						"admin@kb-labs.local",
+						adminPass,
+						actorPass,
+						lookupSuiteEnv(hostEnv, "KB_PROJECT_ID"),
+						lookupSuiteEnv(hostEnv, "KB_PROJECT_B_ID"),
+					)
+					if seedErr != nil {
+						return diag.Wrap(seedErr, "KB_RUNTIME_UNEXPECTED", "Failed to seed secured quota actors.", diag.WithCause(seedErr.Error()))
+					}
+					hostEnv["KB_JOURNEY_ADMIN_TOKEN"] = actors.AdminToken
+					hostEnv["KB_JOURNEY_DEVELOPER_TOKEN"] = actors.DeveloperToken
+					hostEnv["KB_JOURNEY_ORG_MEMBER_TOKEN"] = actors.OrgMemberToken
+					hostEnv["KB_JOURNEY_VIEWER_TOKEN"] = actors.ViewerToken
+					hostEnv["KB_JOURNEY_GUEST_TOKEN"] = actors.GuestToken
+					hostEnv["KB_JOURNEY_PROJECT_ADMIN_TOKEN"] = actors.ProjectAdminToken
+					hostEnv["KB_JOURNEY_VASYA_PAT_TOKEN"] = actors.VasyaPATToken
+					hostEnv["KB_JOURNEY_APP_TOKEN"] = actors.AppToken
 				}
 				if suiteName == "workflows-cli" || suiteName == "workflows-activity" || suiteName == "workflows-resilience" {
 					if pDir := lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_DIR"); pDir != "" {
@@ -1211,7 +1340,7 @@ func newRunCommand() *cobra.Command {
 					}
 				}
 				if suiteName == "installer-p0-core" && workspaceRoot != "" {
-					cleanups, seedErr := seedInstallerFixtureFiles(workspaceRoot, managed.WorkDir, hostEnv)
+					cleanups, seedErr := seedInstallerFixtureFiles(workspaceRoot, managed.WorkDir, hostEnv, true)
 					if seedErr != nil {
 						return diag.Wrap(seedErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to seed installer fixture files for %s.", suiteName), diag.WithCause(seedErr.Error()))
 					}
@@ -2005,6 +2134,7 @@ func runShardSpecIsolated(
 				"marketplace-trust-and-sources",
 				"studio-release-train-and-parity",
 				"studio-agent-chat-experience",
+				"studio-agent-rethink-experience",
 				"studio-responsive-i18n-and-plugins",
 				"installer-lifecycle-and-boundaries":
 				for _, pkg := range []string{"@kb-labs/agents", "@kb-labs/release"} {
@@ -2020,6 +2150,12 @@ func runShardSpecIsolated(
 					return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install @kb-labs/e2e-analytics-emitter fixture for spec %q (S-017).", loadedSpec.Name))
 				}
 			case "project-plugin-isolation":
+				if out, rErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "remove", "@kb-labs/commit", "--scope", "platform", "--json"); rErr != nil {
+					lowerErr := strings.ToLower(rErr.Error() + " " + out)
+					if !strings.Contains(lowerErr, "not found") && !strings.Contains(lowerErr, "not installed") && !strings.Contains(lowerErr, "no plugin") {
+						return nil, diag.Wrap(rErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to remove platform-scoped @kb-labs/commit for spec %q (S-197.5, S-350.5): %v", loadedSpec.Name, rErr), diag.WithCause(rErr.Error()))
+					}
+				}
 				if err := stageDeterministicLLMFixture(ctx, specManaged, opts.WorkspaceRoot); err != nil {
 					return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to build/stage @kb-labs/e2e-llm-deterministic fixture for spec %q (S-350).", loadedSpec.Name))
 				}
@@ -2153,7 +2289,7 @@ func runShardSpecIsolated(
 	}
 
 	if loadedSpec.Name == "installer-lifecycle-and-boundaries" && opts.WorkspaceRoot != "" {
-		cleanups, seedErr := seedInstallerFixtureFiles(opts.WorkspaceRoot, specManaged.WorkDir, specEnv)
+		cleanups, seedErr := seedInstallerFixtureFiles(opts.WorkspaceRoot, specManaged.WorkDir, specEnv, !specRequiresTrustedRegistry(loadedSpec))
 		if seedErr != nil {
 			return nil, diag.Wrap(seedErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to seed installer fixture files for spec %q.", loadedSpec.Name), diag.WithCause(seedErr.Error()))
 		}
@@ -2898,7 +3034,7 @@ func installMarketplaceRegistryPlugin(ctx context.Context, managed *host.Managed
 		if out, iErr := installCmd.CombinedOutput(); iErr != nil {
 			return fmt.Errorf("pnpm install @kb-labs/marketplace-registry... failed: %w (%s)", iErr, strings.TrimSpace(string(out)))
 		}
-		buildCmd := exec.CommandContext(ctx, "pnpm", "--filter", "@kb-labs/marketplace-registry", "build")
+		buildCmd := exec.CommandContext(ctx, "pnpm", "--filter", "@kb-labs/marketplace-registry...", "build")
 		buildCmd.Dir = workspaceRoot
 		if out, bErr := buildCmd.CombinedOutput(); bErr != nil {
 			return fmt.Errorf("build @kb-labs/marketplace-registry fixture at %s failed: %w (%s)", localDir, bErr, strings.TrimSpace(string(out)))
@@ -3295,7 +3431,7 @@ func copyDirRecursive(src, dst string) error {
 	})
 }
 
-func seedInstallerFixtureFiles(workspaceRoot, workDir string, specEnv map[string]string) ([]func(), error) {
+func seedInstallerFixtureFiles(workspaceRoot, workDir string, specEnv map[string]string, stripCanonicalProdRegistry bool) ([]func(), error) {
 	var cleanups []func()
 	indexDst := filepath.Join(workspaceRoot, "release-index.json")
 	if _, err := os.Stat(indexDst); os.IsNotExist(err) {
@@ -3345,10 +3481,22 @@ func seedInstallerFixtureFiles(workspaceRoot, workDir string, specEnv map[string
 			}
 		}
 	}
+	indexSigDst := indexDst + ".sig"
+	// When running against a loopback candidate npm registry, strip the canonical
+	// prod Registry default (https://api.kblabs.ru/api/v1/registry) before signing
+	// so ephemeral-key fixture verification never contacts production (S-040).
+	if stripCanonicalProdRegistry && lookupSuiteEnv(specEnv, "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY") == "" {
+		if idxBytes, rErr := os.ReadFile(indexDst); rErr == nil {
+			if stripped, changed := stripCanonicalProdRegistryFromReleaseIndex(idxBytes); changed {
+				if wErr := os.WriteFile(indexDst, stripped, 0o600); wErr == nil {
+					_ = os.Remove(indexSigDst)
+				}
+			}
+		}
+	}
 	// Ensure release-index.json has a valid detached Ed25519 signature when
 	// unsigned candidate artifacts omit release-index.json.sig and no trusted
 	// public key is configured (real signature verification remains enabled).
-	indexSigDst := indexDst + ".sig"
 	if _, sigErr := os.Stat(indexSigDst); os.IsNotExist(sigErr) {
 		if lookupSuiteEnv(specEnv, "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY") == "" {
 			if idxBytes, rErr := os.ReadFile(indexDst); rErr == nil {
@@ -3418,6 +3566,99 @@ func seedInstallerFixtureFiles(workspaceRoot, workDir string, specEnv map[string
 		}
 	}
 	return cleanups, nil
+}
+
+func stripCanonicalProdRegistryFromReleaseIndex(raw []byte) ([]byte, bool) {
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return raw, false
+	}
+	isProd := func(rawURL string) bool {
+		u, err := url.Parse(strings.TrimSpace(rawURL))
+		if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "api.kblabs.ru") {
+			return false
+		}
+		if port := u.Port(); port != "" && port != "443" {
+			return false
+		}
+		if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return false
+		}
+		return strings.TrimRight(u.Path, "/") == "/api/v1/registry"
+	}
+	filterSources := func(items []any) ([]any, bool) {
+		kept := make([]any, 0, len(items))
+		removed := false
+		for _, item := range items {
+			m, ok := item.(map[string]any)
+			if !ok {
+				kept = append(kept, item)
+				continue
+			}
+			kind, _ := m["kind"].(string)
+			u, _ := m["url"].(string)
+			if kind == "registry" && isProd(u) {
+				removed = true
+				continue
+			}
+			kept = append(kept, item)
+		}
+		if !removed || len(kept) == 0 {
+			return items, false
+		}
+		return kept, true
+	}
+	changed := false
+	stripReqs := func(reqs []any) {
+		for _, r := range reqs {
+			req, ok := r.(map[string]any)
+			if !ok {
+				continue
+			}
+			id, _ := req["id"].(string)
+			path, _ := req["path"].(string)
+			if id != "marketplace.sources" && path != "/marketplace/sources" {
+				continue
+			}
+			switch def := req["default"].(type) {
+			case string:
+				var arr []any
+				if err := json.Unmarshal([]byte(def), &arr); err == nil {
+					if filtered, ok := filterSources(arr); ok {
+						if enc, mErr := json.Marshal(filtered); mErr == nil {
+							req["default"] = string(enc)
+							changed = true
+						}
+					}
+				}
+			case []any:
+				if filtered, ok := filterSources(def); ok {
+					req["default"] = filtered
+					changed = true
+				}
+			}
+		}
+	}
+	if reqs, ok := doc["configRequirements"].([]any); ok {
+		stripReqs(reqs)
+	}
+	if platforms, ok := doc["platforms"].([]any); ok {
+		for _, p := range platforms {
+			if pm, ok := p.(map[string]any); ok {
+				if reqs, ok := pm["configRequirements"].([]any); ok {
+					stripReqs(reqs)
+				}
+			}
+		}
+	}
+	if !changed {
+		return raw, false
+	}
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return raw, false
+	}
+	return append(encoded, '\n'), true
 }
 
 func specRequiresTrustedRegistry(s *spec.JourneySpec) bool {

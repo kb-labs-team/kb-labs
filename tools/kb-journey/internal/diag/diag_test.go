@@ -65,6 +65,39 @@ func TestRedactTextThreeLayers(t *testing.T) {
 			mustHide: []string{"alice:superpass"},
 			mustKeep: []string{"postgres://[REDACTED]@host:5432/db"},
 		},
+		{
+			name:     "compact json url before scoped package and non-secret keys",
+			input:    `{"registry":"https://registry.npmjs.org","flow":"platform","pluginId":"@kb-labs/release","key":"platform.adapters.llm","scopeKey":"tenant:alpha","secret":true,"password":false,"token":null,"apiKey":"sk-real-secret-value-1234","url":"https://user:pass@host/path"}`,
+			mustHide: []string{"sk-real-secret-value-1234", "user:pass@"},
+			mustKeep: []string{
+				`"registry":"https://registry.npmjs.org"`,
+				`"flow":"platform"`,
+				`"pluginId":"@kb-labs/release"`,
+				`"key":"platform.adapters.llm"`,
+				`"scopeKey":"tenant:alpha"`,
+				`"secret":true`,
+				`"password":false`,
+				`"token":null`,
+				`"apiKey":"[REDACTED]"`,
+				`"url":"https://[REDACTED]@host/path"`,
+			},
+		},
+		{
+			name:     "compact json url without slash stops at quote and comma delimiters",
+			input:    `{"a":"https://u:p@host","b":"https://example.org","c":"@kb-labs/commit"}`,
+			mustHide: []string{"u:p@"},
+			mustKeep: []string{
+				`"a":"https://[REDACTED]@host"`,
+				`"b":"https://example.org"`,
+				`"c":"@kb-labs/commit"`,
+			},
+		},
+		{
+			name:     "specific secret key variants are redacted",
+			input:    `{"privateKey":"p1","access_key":"a1","secret-key":"s1","signingKey":"sg1","client_secret":"c1","access_token":"t1"}`,
+			mustHide: []string{`"p1"`, `"a1"`, `"s1"`, `"sg1"`, `"c1"`, `"t1"`},
+			mustKeep: []string{`"[REDACTED]"`},
+		},
 	}
 
 	for _, tc := range cases {

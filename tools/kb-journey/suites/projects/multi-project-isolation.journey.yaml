@@ -896,13 +896,13 @@ scenarios:
             ok: false
           noSecret: true
       - id: allow-local-version-outside
-        name: Confirm local-only --version command still succeeds outside registered projects
+        name: Confirm local-only version command still succeeds outside registered projects
         cases:
           - S-196.4
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - --version
+            - version
           cwd: "${{ vars.outsideDir }}"
         expect:
           exitCode: 0

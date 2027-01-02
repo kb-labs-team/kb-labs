@@ -63,7 +63,7 @@ func TestCollectFailureCardsEmptyMissingAndPassing(t *testing.T) {
 	}
 }
 
-func TestFailureCardExtractsADR0049EnvelopeAndSelectsLastNonZeroInvocation(t *testing.T) {
+func TestFailureCardExtractsADR0049EnvelopeAndSelectsLastInvocation(t *testing.T) {
 	reportDir := t.TempDir()
 	t0 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	envelope := `{"error":{"code":"KB_RESTART_WORK_IN_FLIGHT","message":"Host restart refused while 2 jobs are active","hint":"Wait for active jobs to finish or pass --force"}}`
@@ -81,20 +81,20 @@ func TestFailureCardExtractsADR0049EnvelopeAndSelectsLastNonZeroInvocation(t *te
 		Invocations: []InvocationRecord{
 			{
 				Command:    "kb",
-				Argv:       []string{"kb", "host", "restart", "--json"},
+				Argv:       []string{"kb", "probe", "--json"},
 				StartedAt:  t0,
-				FinishedAt: t0.Add(500 * time.Millisecond),
-				ExitCode:   2,
-				Stdout:     "starting restart...\n" + envelope + "\n",
-				Stderr:     "failed cleanly",
+				FinishedAt: t0.Add(200 * time.Millisecond),
+				ExitCode:   1,
+				Stderr:     "stale probe failure",
 			},
 			{
 				Command:    "kb",
-				Argv:       []string{"kb", "status"},
+				Argv:       []string{"kb", "host", "restart", "--json"},
 				StartedAt:  t0.Add(time.Second),
-				FinishedAt: t0.Add(1200 * time.Millisecond),
-				ExitCode:   0,
-				Stdout:     "still running",
+				FinishedAt: t0.Add(1500 * time.Millisecond),
+				ExitCode:   2,
+				Stdout:     "starting restart...\n" + envelope + "\n",
+				Stderr:     "failed cleanly",
 			},
 		},
 	})
@@ -145,6 +145,46 @@ func TestFailureCardExtractsADR0049EnvelopeAndSelectsLastNonZeroInvocation(t *te
 		if !strings.Contains(md, want) {
 			t.Errorf("rendered markdown missing %q:\n%s", want, md)
 		}
+	}
+
+	// Verify lastAny (exit 0 returning unexpected payload) wins over an earlier stale non-zero invocation.
+	reportDir2 := t.TempDir()
+	_, _, err = WriteBundle(BundleInput{
+		ReportDir:    reportDir2,
+		RunID:        "run-last-any",
+		StepName:     "Assertion failed on final exit-0 command",
+		StepSlug:     "final-exit-zero",
+		Status:       "FAIL",
+		ErrorMessage: "expected field missing",
+		StartedAt:    t0,
+		FinishedAt:   t0.Add(time.Second),
+		Invocations: []InvocationRecord{
+			{
+				Command:  "kb",
+				Argv:     []string{"kb", "stale-check"},
+				ExitCode: 1,
+				Stderr:   "expected non-zero earlier check",
+			},
+			{
+				Command:  "kb",
+				Argv:     []string{"kb", "project", "show", "--json"},
+				ExitCode: 0,
+				Stdout:   `{"ok":true,"data":{"project":{"path":"/tmp/x"}}}`,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("WriteBundle lastAny: %v", err)
+	}
+	cards2, err := CollectFailureCards(reportDir2)
+	if err != nil {
+		t.Fatalf("CollectFailureCards lastAny: %v", err)
+	}
+	if len(cards2) != 1 || cards2[0].Invocation == nil {
+		t.Fatalf("expected 1 invocation card, got %+v", cards2)
+	}
+	if cards2[0].Invocation.ExitCode != 0 || !strings.Contains(cards2[0].Invocation.StdoutExcerpt, `"path":"/tmp/x"`) {
+		t.Fatalf("expected final exit-0 invocation selected over stale non-zero, got %+v", cards2[0].Invocation)
 	}
 }
 

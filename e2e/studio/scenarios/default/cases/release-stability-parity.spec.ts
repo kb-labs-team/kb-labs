@@ -75,26 +75,31 @@ test('Agents task starts with default orchestrator in selected project @S-337.5'
   expect(projectAId, 'KB_STUDIO_PROJECT_ID must identify project A').toBeTruthy();
 
   await openProject(page, projectAId!, '/p/agent');
-  const expectedPath = projectServicePath(projectAId!, 'rest', 'plugins/agents/sessions');
-  const createPromise = page.waitForResponse(response =>
+  const expectedPath = projectServicePath(projectAId!, 'rest', 'plugins/agents/run');
+  const runPromise = page.waitForResponse(response =>
     response.request().method() === 'POST' && new URL(response.url()).pathname === expectedPath,
   );
-  const input = page.getByRole('textbox').first();
+  const input = page.getByPlaceholder('Message the agent...', { exact: false }).first();
   await expect(input).toBeVisible();
   await input.fill(`default-orchestrator-check-${Date.now()}`);
   await input.press('Enter');
 
-  const response = await createPromise;
+  const response = await runPromise;
   expect(response.status()).toBeLessThan(300);
+  const reqBody = response.request().postDataJSON() as { agentId?: string };
+  expect(reqBody?.agentId).toBe('orchestrator');
+
   const body = await response.json() as {
-    data?: { session?: { id?: string; agentId?: string }; id?: string; agentId?: string };
-    session?: { id?: string; agentId?: string };
-    id?: string;
-    agentId?: string;
+    data?: { sessionId?: string; session?: { id?: string; projectId?: string }; projectId?: string };
+    sessionId?: string;
   };
-  const session = body.data?.session ?? body.data ?? body.session ?? body;
-  expect(session.id).toBeTruthy();
-  expect(session.agentId ?? 'orchestrator').toBe('orchestrator');
+  const sessionId = body.data?.sessionId ?? body.data?.session?.id ?? body.sessionId;
+  expect(sessionId, 'POST plugins/agents/run must return a sessionId').toBeTruthy();
+
+  const sessionRes = await page.request.get(
+    `${gateway}${projectServicePath(projectAId!, 'rest', `plugins/agents/sessions/${encodeURIComponent(sessionId!)}`)}`,
+  );
+  expect(sessionRes.ok(), `Expected Project A to own session ${sessionId}`).toBe(true);
 });
 
 test('Switching Studio project closes previous Agent session and isolates state @S-337.6', async ({ page }) => {
@@ -104,6 +109,7 @@ test('Switching Studio project closes previous Agent session and isolates state 
   expect(projectAName, 'Project A name is required').toBeTruthy();
   expect(projectBName, 'Project B name is required').toBeTruthy();
 
+  const runPathA = projectServicePath(projectAId!, 'rest', 'plugins/agents/run');
   const wsPrefixA = projectServicePath(projectAId!, 'rest', 'plugins/agents/');
   const projectBRequests: string[] = [];
   page.on('request', req => {
@@ -114,7 +120,24 @@ test('Switching Studio project closes previous Agent session and isolates state 
   });
 
   await openProject(page, projectAId!, '/p/agent');
+  const runPromise = page.waitForResponse(response =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === runPathA,
+  );
+  const input = page.getByPlaceholder('Message the agent...', { exact: false }).first();
+  await expect(input).toBeVisible();
+  await input.fill(`project-switch-isolation-${Date.now()}`);
+  await input.press('Enter');
+  const runResponse = await runPromise;
+  expect(runResponse.status()).toBeLessThan(300);
+  const runBody = await runResponse.json() as {
+    data?: { sessionId?: string; session?: { id?: string } };
+    sessionId?: string;
+  };
+  const sessionAId = runBody.data?.sessionId ?? runBody.data?.session?.id ?? runBody.sessionId;
+  expect(sessionAId, 'Project A run must return a valid sessionId').toBeTruthy();
+
   const wsPromise = page.waitForEvent('websocket', ws => ws.url().includes(projectAId!) || ws.url().includes('/agents/'));
+  await page.goto(`${gateway}/p/agent?session=${encodeURIComponent(sessionAId!)}`, { waitUntil: 'domcontentloaded' });
   const socketA = await wsPromise;
   const closedA = socketA.waitForEvent('close');
 
@@ -124,6 +147,7 @@ test('Switching Studio project closes previous Agent session and isolates state 
   await closedA;
 
   expect(projectBRequests.some(p => p.includes(wsPrefixA))).toBe(false);
+  expect(new URL(page.url()).searchParams.get('session')).not.toBe(sessionAId);
   await expect(page.getByRole('button', { name: `Active project: ${projectBName}` })).toBeVisible();
 });
 

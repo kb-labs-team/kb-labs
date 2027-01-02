@@ -78,7 +78,7 @@ scenarios:
             mode: hard
             thresholdsPct: [80, 100]
         expect:
-          status: 200
+          status: 201
           contains:
             - '"500000"'
             - '"llm.tokens"'
@@ -236,7 +236,7 @@ scenarios:
           args:
             - quotas
             - boost
-            - "${{ steps.cli-set-boost-reset-unset.out.json.policy.policyId }}"
+            - "${{ steps.cli-set-boost-reset-unset.out.json.data.policy.policyId }}"
             - --percent
             - "25"
             - --reason
@@ -264,7 +264,7 @@ scenarios:
           args:
             - quotas
             - reset-window
-            - "${{ steps.cli-set-boost-reset-unset.out.json.policy.policyId }}"
+            - "${{ steps.cli-set-boost-reset-unset.out.json.data.policy.policyId }}"
             - --json
           cwd: "${{ vars.workDir }}"
           env:
@@ -287,7 +287,7 @@ scenarios:
           args:
             - quotas
             - unset
-            - "${{ steps.cli-set-boost-reset-unset.out.json.policy.policyId }}"
+            - "${{ steps.cli-set-boost-reset-unset.out.json.data.policy.policyId }}"
             - --json
           cwd: "${{ vars.workDir }}"
           env:
@@ -298,7 +298,8 @@ scenarios:
         expect:
           exitCode: 0
           jsonPath:
-            deleted: true
+            ok: true
+            data.deleted: true
           noSecret: true
       - id: deny-pat-quota-mutation
         name: Reject delegated kbl_pat_* quota mutation with 403 KB_AUTH_FORBIDDEN

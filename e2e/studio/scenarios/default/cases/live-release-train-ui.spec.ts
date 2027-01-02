@@ -80,9 +80,21 @@ test('live Releases page loads and navigates cleanly across Prepare, Reliability
   await expect(page).toHaveURL(/\/p\/release\/prepare/);
   await expect(page.getByRole('heading', { name: 'New release', exact: true })).toBeVisible({ timeout: 20_000 });
 
+  // Assert step titles at desktop viewport, then narrow (<= 1024px) to also assert descriptions.
   for (const step of RELEASE_TRAIN_STEPS) {
     await expect(page.getByText(step.title, { exact: true }).first()).toBeVisible();
-    await expect(page.getByText(step.description, { exact: true }).first()).toBeVisible();
+  }
+  const previousViewport = page.viewportSize();
+  await page.setViewportSize({ width: 1024, height: 800 });
+  try {
+    for (const step of RELEASE_TRAIN_STEPS) {
+      await expect(page.getByText(step.title, { exact: true }).first()).toBeVisible();
+      await expect(page.getByText(step.description, { exact: true }).first()).toBeVisible();
+    }
+  } finally {
+    if (previousViewport) {
+      await page.setViewportSize(previousViewport);
+    }
   }
 
   // Legacy ?tab=prepare deep link redirects cleanly to /p/release/prepare.

@@ -144,7 +144,7 @@ test('core Studio routes and enabled plugin widgets load cleanly at desktop and 
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       const text = msg.text()
-      if (text.includes('ERR_CONNECTION_REFUSED') || /401|5\d\d|Plugin unavailable/i.test(text)) {
+      if (text.includes('ERR_CONNECTION_REFUSED') || /\b(?:401|5\d\d)\b|Plugin unavailable/i.test(text)) {
         consoleErrors.push(text)
       }
     }

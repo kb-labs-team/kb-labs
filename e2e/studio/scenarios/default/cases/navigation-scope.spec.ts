@@ -308,7 +308,7 @@ test('scoped API tokens support role snapshot and explicit permissions in Studio
   await page.getByText('Custom', { exact: true }).click()
   const createButton = page.getByRole('button', { name: 'Create token', exact: true })
   await expect(createButton).toBeDisabled()
-  const searchInput = page.getByPlaceholder(/Search plugins and permissions|Поиск по плагинам/i)
+  const searchInput = page.getByPlaceholder(/Search plugins or permissions|Поиск по плагинам/i)
   await searchInput.fill('projects:read')
   await page.locator('label').filter({ hasText: 'projects:read' }).first().click()
   await page.getByLabel('Token name').fill('journey-s103-custom-token')
