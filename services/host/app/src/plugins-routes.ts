@@ -332,11 +332,12 @@ export async function collectRegisteredProjectPluginManifests(
   try {
     const { projects } = await registry.list();
     const collected: PluginCatalogManifestEntry[] = [];
-    for (const project of projects) {
-      if (!project?.path) {
+    for (const view of projects) {
+      const projectPath = view?.project?.path;
+      if (!projectPath) {
         continue;
       }
-      collected.push(...(await readProjectPluginCatalogManifests(project.path)));
+      collected.push(...(await readProjectPluginCatalogManifests(projectPath)));
     }
     return collected;
   } catch {

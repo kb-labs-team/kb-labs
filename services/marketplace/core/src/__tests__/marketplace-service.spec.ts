@@ -3590,21 +3590,19 @@ describe('MarketplaceService Registry signature policy', () => {
     const service = new MarketplaceService({
       platformRoot: tmpDir,
       allowLocalPaths: true,
-      strategies: new Map([
-        ['adapter', {
-          kind: 'adapter',
-          detect: async () => true,
-          extractProvides: async () => ['adapter'],
-          resolveId: async () => 'custom-adapter-id',
-        }],
-      ]),
+      strategies: [{
+        kind: 'adapter',
+        detectKind: async () => 'adapter',
+        extractProvides: async () => ['adapter'],
+        resolveId: async () => 'custom-adapter-id',
+      }],
       sources: [],
       logger: new NoOpLogger(),
       resolveSelectedAdapterSlot: async () => null,
     });
 
     await service.install({ scope: 'platform' }, [localAdapterDir]);
-    const lock = await readMarketplaceLock(tmpDir);
+    const lock = await readMarketplaceLock(tmpDir, new DiagnosticCollector());
     expect(lock?.adapters?.['custom-adapter-id']).toMatchObject({
       package: '@vendor/custom-adapter',
       source: 'local',

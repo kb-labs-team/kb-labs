@@ -855,7 +855,30 @@ describe("createPluginsRoutes", () => {
 
       const syncInstalledPlugins = vi.fn(async () => undefined);
       const clearCaches = vi.fn();
-      const { syncHostPluginRbacCatalog, readProjectPluginCatalogManifests } = await import("../plugins-routes.js");
+      const {
+        syncHostPluginRbacCatalog,
+        readProjectPluginCatalogManifests,
+        collectRegisteredProjectPluginManifests,
+      } = await import("../plugins-routes.js");
+      const registeredManifests = await collectRegisteredProjectPluginManifests({
+        list: vi.fn(async () => ({
+          projects: [
+            {
+              project: {
+                id: "prj_1",
+                path: projectRoot,
+                name: "demo",
+                status: "active",
+                addedAt: "2027-01-01T00:00:00.000Z",
+              },
+              declaration: "present",
+              pathExists: true,
+              stateDir: join(projectRoot, ".kb"),
+            },
+          ],
+        })),
+      } as unknown as IProjectRegistry);
+      expect(registeredManifests.map((m) => m.pluginId)).toEqual(["@kb-labs/agents"]);
       await syncHostPluginRbacCatalog(
         () => ({
           rbacPluginCatalog: { syncInstalledPlugins } as unknown as PluginsRbacDeps["rbacPluginCatalog"],
