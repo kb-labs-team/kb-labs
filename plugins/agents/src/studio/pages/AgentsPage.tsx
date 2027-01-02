@@ -1457,8 +1457,11 @@ function AgentsPage() {
             <UIButton
               size="small"
               variant="text"
-              aria-label={t('inspector.toggleAria', undefined, 'Toggle inspector')}
+              aria-label={workspaceTabs.isOpen
+                ? t('inspector.closeAria', undefined, 'Close inspector')
+                : t('inspector.toggleAria', undefined, 'Toggle inspector')}
               aria-expanded={workspaceTabs.isOpen}
+              aria-pressed={workspaceTabs.isOpen}
               icon={<UIIcon name="panel-right" size="sm" />}
               onClick={() => workspaceTabs.togglePane(defaultInspectorTab)}
               style={workspaceTabs.isOpen ? { background: token.colorFillSecondary, color: token.colorText } : undefined}

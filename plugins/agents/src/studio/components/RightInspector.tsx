@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   UIButton,
   UIDiffViewer,
@@ -25,7 +25,6 @@ import {
 } from '@kb-labs/sdk/studio';
 import type { InspectorTab } from '../hooks/useAgentInspector';
 import {
-  agentTabId,
   isCoreTabId,
   surfaceTabId,
   type AgentTabSnapshot,
@@ -376,7 +375,7 @@ export function RightInspector({
   );
   const runDetailQuery = useData<SessionRunDetailResponse>(
     `/v1/plugins/agents/sessions/${sessionId}/runs/${queriedRunId ?? ''}`,
-    { enabled: activeCoreTab === 'runs' && !!queriedRunId },
+    { enabled: activeCoreTab === 'runs' && !!queriedRunId, retry: false },
   );
   const runDiffTargetId = runDetailQuery.data?.run.runId ?? activeAgentFromSelection?.runId ?? queriedRunId ?? '';
   const runDiffQuery = useData<{ available?: boolean; workspaceId: string | null; baseCommit: string | null; changedFiles: string[]; diff: string }>(
@@ -791,9 +790,6 @@ export function RightInspector({
             <UIButton size="small" variant="text" onClick={() => setSelectedRun(null)}>
               ← {t('runActivity.backToRuns', undefined, 'Back to runs')}
             </UIButton>
-            <UIButton size="small" variant="text" onClick={onClose}>
-              {t('runActivity.returnToConversation', undefined, 'Return to conversation')}
-            </UIButton>
           </div>
         )}
 
@@ -891,7 +887,7 @@ export function RightInspector({
               ) : (
                 <div className={styles.section}>
                   <UITypographyText type="secondary" className={styles.statsText}>
-                    {t('runActivity.diffHeader', { workspaceId: runDiffQuery.data.workspaceId, baseCommit: runDiffQuery.data.baseCommit }, `Workspace ${runDiffQuery.data.workspaceId} · Base ${runDiffQuery.data.baseCommit}`)}
+                    {t('runActivity.diffHeader', { workspaceId: runDiffQuery.data.workspaceId ?? '', baseCommit: runDiffQuery.data.baseCommit ?? '' }, `Workspace ${runDiffQuery.data.workspaceId ?? ''} · Base ${runDiffQuery.data.baseCommit ?? ''}`)}
                   </UITypographyText>
                   {runDiffQuery.data.changedFiles.length > 0 && (
                     <ul className={styles.evidenceList}>
@@ -1020,19 +1016,21 @@ export function RightInspector({
               )}
               {!netDiff.isLoading && !netDiff.isError && netDiff.data && (
                 <>
-                  <div className={styles.summaryRow}>
-                    <UITypographyText strong className={styles.statsText}>
-                      {t(
-                        'inspector.netDiffSummary',
-                        {
-                          count: netDiff.data.diffStats.files,
-                          added: netDiff.data.diffStats.added,
-                          removed: netDiff.data.diffStats.removed,
-                        },
-                        `${netDiff.data.diffStats.files} files · +${netDiff.data.diffStats.added} -${netDiff.data.diffStats.removed}`,
-                      )}
-                    </UITypographyText>
-                  </div>
+                  {netDiff.data.files.length > 0 && (
+                    <div className={styles.summaryRow}>
+                      <UITypographyText strong className={styles.statsText}>
+                        {t(
+                          'inspector.netDiffSummary',
+                          {
+                            count: netDiff.data.diffStats.files,
+                            added: netDiff.data.diffStats.added,
+                            removed: netDiff.data.diffStats.removed,
+                          },
+                          `${netDiff.data.diffStats.files} files · +${netDiff.data.diffStats.added} -${netDiff.data.diffStats.removed}`,
+                        )}
+                      </UITypographyText>
+                    </div>
+                  )}
                   {isWorktree && (
                     <div className={styles.worktreeActions}>
                       <UIButton
@@ -1430,7 +1428,6 @@ export function RightInspector({
           rootClassName={styles.inspectorDrawer}
           aria-label={t('inspector.title', undefined, 'Inspector')}
           styles={{
-            header: { padding: '0 12px', minHeight: 48, borderBottom: `1px solid ${token.colorBorderSecondary}` },
             body: { padding: 0, display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 },
           }}
         >

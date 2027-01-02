@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
   UIButton,
+  UIDrawer,
   UIIcon,
   UISegmented,
   usePluginI18n,
+  useViewport,
 } from '@kb-labs/sdk/studio';
 import type { RunTreeNode, SubAgentStep, Turn } from '../../contracts/index.js';
 import type { AgentTabSnapshot } from '../hooks/useWorkspaceTabs';
@@ -288,6 +290,8 @@ export function ComposerDock({
   onReviewChanges,
 }: ComposerDockProps) {
   const { t, locale } = usePluginI18n('@kb-labs/agents');
+  const viewport = useViewport();
+  const isMobile = viewport.isMobile;
   const [filter, setFilter] = useState<RosterFilter>('all');
 
   const showSwarm = wave.visible;
@@ -307,23 +311,127 @@ export function ComposerDock({
   if (!showSwarm && !showDiff) { return null; }
 
   const singleItem = wave.total === 1 ? wave.items[0]! : null;
-  const statusParts: Array<{ key: string; text: string; tone?: 'running' | 'failed' | 'interrupted' }> = [];
+  const statusParts: Array<{ key: string; text: string; compact: string; tone?: 'running' | 'failed' | 'interrupted' }> = [];
   if (wave.running > 0) {
-    statusParts.push({ key: 'running', text: t('dock.swarmRunning', { count: wave.running }, `${wave.running} running`), tone: 'running' });
+    statusParts.push({
+      key: 'running',
+      text: t('dock.swarmRunning', { count: wave.running }, `${wave.running} running`),
+      compact: `● ${wave.running}`,
+      tone: 'running',
+    });
   }
   if (wave.completed > 0) {
-    statusParts.push({ key: 'done', text: t('dock.swarmDone', { count: wave.completed }, `${wave.completed} done`) });
+    statusParts.push({
+      key: 'done',
+      text: t('dock.swarmDone', { count: wave.completed }, `${wave.completed} done`),
+      compact: `✓ ${wave.completed}`,
+    });
   }
   if (wave.failed > 0) {
-    statusParts.push({ key: 'failed', text: t('dock.swarmFailed', { count: wave.failed }, `${wave.failed} failed`), tone: 'failed' });
+    statusParts.push({
+      key: 'failed',
+      text: t('dock.swarmFailed', { count: wave.failed }, `${wave.failed} failed`),
+      compact: `✕ ${wave.failed}`,
+      tone: 'failed',
+    });
   }
   if (wave.interrupted > 0) {
-    statusParts.push({ key: 'interrupted', text: t('dock.swarmInterrupted', { count: wave.interrupted }, `${wave.interrupted} interrupted`), tone: 'interrupted' });
+    statusParts.push({
+      key: 'interrupted',
+      text: t('dock.swarmInterrupted', { count: wave.interrupted }, `${wave.interrupted} interrupted`),
+      compact: `! ${wave.interrupted}`,
+      tone: 'interrupted',
+    });
   }
+
+  const rosterBody = (
+    <>
+      {showFilters && (
+        <div className={styles.rosterFilters}>
+          <UISegmented
+            block
+            size="sm"
+            aria-label={t('dock.swarmAria', undefined, 'Swarm status')}
+            value={filter}
+            onChange={(next) => setFilter(String(next) as RosterFilter)}
+            options={[
+              { value: 'all', label: t('dock.filterAll', undefined, 'All') },
+              { value: 'active', label: t('dock.filterActive', undefined, 'Active') },
+              { value: 'failed', label: t('dock.filterFailed', undefined, 'Failed') },
+            ]}
+          />
+        </div>
+      )}
+
+      <div className={styles.rosterList}>
+        {filteredItems.map((item) => {
+          const icon = statusIcon(item.status);
+          const dur = formatDockDuration(item.durationMs, locale);
+          const detail = item.status === 'failed'
+            ? (item.error ?? item.summary ?? item.task)
+            : (item.summary ?? item.task);
+          return (
+            <UIButton
+              key={item.runId}
+              size="small"
+              variant="text"
+              className={`${styles.rosterRow} ${item.depth === 1 ? styles.rosterRowChild : ''}`}
+              onClick={() => {
+                onRosterOpenChange(false);
+                onSelectAgent(item);
+              }}
+            >
+              <UIIcon name={icon.name} size="xs" color={icon.color} spin={icon.spin} />
+              <span className={styles.rosterRowText}>
+                <span className={styles.rosterRowTitle}>{item.title}</span>
+                {detail && detail !== item.title && (
+                  <span className={`${styles.rosterRowDetail} ${item.status === 'failed' ? styles.rosterRowError : ''}`}>
+                    {detail}
+                  </span>
+                )}
+              </span>
+              {dur && <span className={styles.rosterRowDur}>{dur}</span>}
+              <UIIcon name="RightOutlined" size="xs" color="tertiary" />
+            </UIButton>
+          );
+        })}
+      </div>
+    </>
+  );
 
   return (
     <div className={styles.dockWrap}>
-      {showSwarm && rosterOpen && (
+      {showSwarm && rosterOpen && (isMobile ? (
+        <UIDrawer
+          open
+          mobileBottomSheet
+          snapPoints={[0.62, 0.92]}
+          onClose={() => onRosterOpenChange(false)}
+          aria-label={t('dock.swarmAria', undefined, 'Swarm status')}
+          title={(
+            <div className={styles.rosterTitleGroup}>
+              <UIIcon name="git-fork" size="xs" color="secondary" />
+              <span className={styles.rosterTitle}>
+                {t('dock.swarmCount', { count: wave.total }, `Swarm · ${wave.total}`)}
+              </span>
+              <UIButton
+                size="small"
+                variant="text"
+                className={styles.rosterLinkBtn}
+                onClick={() => {
+                  onRosterOpenChange(false);
+                  onOpenFullTree();
+                }}
+              >
+                {t('dock.openFullTree', undefined, 'Open full tree')}
+              </UIButton>
+            </div>
+          )}
+          styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 } }}
+        >
+          {rosterBody}
+        </UIDrawer>
+      ) : (
         <section
           role="dialog"
           aria-label={t('dock.swarmAria', undefined, 'Swarm status')}
@@ -357,59 +465,9 @@ export function ComposerDock({
               />
             </div>
           </header>
-
-          {showFilters && (
-            <div className={styles.rosterFilters}>
-              <UISegmented
-                block
-                size="sm"
-                aria-label={t('dock.swarmAria', undefined, 'Swarm status')}
-                value={filter}
-                onChange={(next) => setFilter(String(next) as RosterFilter)}
-                options={[
-                  { value: 'all', label: t('dock.filterAll', undefined, 'All') },
-                  { value: 'active', label: t('dock.filterActive', undefined, 'Active') },
-                  { value: 'failed', label: t('dock.filterFailed', undefined, 'Failed') },
-                ]}
-              />
-            </div>
-          )}
-
-          <div className={styles.rosterList}>
-            {filteredItems.map((item) => {
-              const icon = statusIcon(item.status);
-              const dur = formatDockDuration(item.durationMs, locale);
-              const detail = item.status === 'failed'
-                ? (item.error ?? item.summary ?? item.task)
-                : (item.summary ?? item.task);
-              return (
-                <UIButton
-                  key={item.runId}
-                  size="small"
-                  variant="text"
-                  className={`${styles.rosterRow} ${item.depth === 1 ? styles.rosterRowChild : ''}`}
-                  onClick={() => {
-                    onRosterOpenChange(false);
-                    onSelectAgent(item);
-                  }}
-                >
-                  <UIIcon name={icon.name} size="xs" color={icon.color} spin={icon.spin} />
-                  <span className={styles.rosterRowText}>
-                    <span className={styles.rosterRowTitle}>{item.title}</span>
-                    {detail && detail !== item.title && (
-                      <span className={`${styles.rosterRowDetail} ${item.status === 'failed' ? styles.rosterRowError : ''}`}>
-                        {detail}
-                      </span>
-                    )}
-                  </span>
-                  {dur && <span className={styles.rosterRowDur}>{dur}</span>}
-                  <UIIcon name="RightOutlined" size="xs" color="tertiary" />
-                </UIButton>
-              );
-            })}
-          </div>
+          {rosterBody}
         </section>
-      )}
+      ))}
 
       <div className={styles.dock} role="region" aria-label={t('dock.swarmAria', undefined, 'Swarm status')}>
         {showSwarm && (
@@ -444,11 +502,14 @@ export function ComposerDock({
                 <span className={styles.swarmLead}>
                   {t('dock.swarmCount', { count: wave.total }, `Swarm · ${wave.total}`)}
                 </span>
-                <span className={styles.swarmMeta}>
+                <span className={styles.swarmMeta} aria-label={statusParts.map((p) => p.text).join(' · ')}>
                   {statusParts.map((part, idx) => (
                     <React.Fragment key={part.key}>
-                      {idx > 0 && <span className={styles.swarmSep}>·</span>}
-                      <span className={styles.swarmCountPart} data-tone={part.tone}>{part.text}</span>
+                      {idx > 0 && <span className={styles.swarmSep} aria-hidden="true">·</span>}
+                      <span className={styles.swarmCountPart} data-tone={part.tone}>
+                        <span className={styles.swarmCountFull}>{part.text}</span>
+                        <span className={styles.swarmCountCompact} aria-hidden="true">{part.compact}</span>
+                      </span>
                     </React.Fragment>
                   ))}
                 </span>

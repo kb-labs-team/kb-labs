@@ -11,10 +11,12 @@
  */
 
 import * as React from 'react';
+import clsx from 'clsx';
 import { Tabs as AntTabs } from 'antd';
 import { useSearchParams, useNavigate, useParams } from 'react-router-dom';
 import { toAntSize } from '../core/UISize';
 import type { UICompatibleSize } from '../core/UISize';
+import styles from './UITabs.module.css';
 
 export interface UITabItem {
   /** Tab key */
@@ -140,7 +142,7 @@ function UITabsBase({
         tabBarGutter={tabBarGutter}
         onChange={onChange}
         onEdit={handleEdit}
-        className={className}
+        className={clsx(styles.tabs, className)}
         style={style}
       />
     </div>

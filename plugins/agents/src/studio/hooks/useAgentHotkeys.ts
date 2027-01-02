@@ -47,7 +47,8 @@ export function useAgentHotkeys({
       }
 
       if (mod && event.key === '.' && !event.shiftKey && !event.altKey && onToggleInspector) {
-        if (inEditable || inDialog) { return; }
+        const isComposer = target?.dataset?.agentComposer === 'true';
+        if ((inEditable && !isComposer) || inDialog) { return; }
         event.preventDefault();
         onToggleInspector();
         return;
