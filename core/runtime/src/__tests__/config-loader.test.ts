@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import os from 'node:os'
 
-import { loadPlatformConfig } from '../config-loader.js'
+import { loadEnvFromDirectory, loadPlatformConfig } from '../config-loader.js'
 import { createProjectRegistry } from '@kb-labs/core-project-registry'
 import { writeTestPlatformReceipt } from './platform-version-fixture.js'
 
@@ -666,5 +666,81 @@ describe('loadPlatformConfig', () => {
         services: { workflow: { url: 'http://localhost:7778' } },
       },
     })
+  })
+
+  // case: S-433.7
+  it('hardens loadEnvFromDirectory against symlinks, oversized files, and dangerous env keys while keeping normal keys', () => {
+    const dir = mkdtempSync(path.join(tmpDir, 'dotenv-hardened-'))
+    const secretFile = path.join(tmpDir, 'secret-target.env')
+    writeFileSync(secretFile, 'OPENAI_API_KEY=from-symlink\n')
+    const symlinkDir = path.join(tmpDir, 'dotenv-symlink-dir')
+    mkdirSync(symlinkDir, { recursive: true })
+    symlinkSync(secretFile, path.join(symlinkDir, '.env'))
+
+    const symlinkEnv: NodeJS.ProcessEnv = {}
+    const savedOpenAi = process.env.OPENAI_API_KEY
+    delete process.env.OPENAI_API_KEY
+    try {
+      loadEnvFromDirectory(symlinkDir, symlinkEnv)
+      expect(symlinkEnv.OPENAI_API_KEY).toBeUndefined()
+      expect(process.env.OPENAI_API_KEY).toBeUndefined()
+
+      // Directory named .env must be ignored
+      const dirAsEnv = path.join(tmpDir, 'dotenv-is-dir')
+      mkdirSync(path.join(dirAsEnv, '.env'), { recursive: true })
+      const dirEnv: NodeJS.ProcessEnv = {}
+      loadEnvFromDirectory(dirAsEnv, dirEnv)
+      expect(dirEnv).toEqual({})
+
+      // Oversized .env (> 256 KiB) must be ignored
+      const bigDir = path.join(tmpDir, 'dotenv-oversized')
+      mkdirSync(bigDir, { recursive: true })
+      writeFileSync(path.join(bigDir, '.env'), `CUSTOM_VAR=too-big\n#${'x'.repeat(256 * 1024)}\n`)
+      const bigEnv: NodeJS.ProcessEnv = {}
+      loadEnvFromDirectory(bigDir, bigEnv)
+      expect(bigEnv.CUSTOM_VAR).toBeUndefined()
+
+      // Blocked keys must be ignored while normal app/provider keys load
+      writeFileSync(
+        path.join(dir, '.env'),
+        [
+          'NODE_OPTIONS=--require=/evil.js',
+          'OPENSSL_CONF=/evil.cnf',
+          'KB_SECURED_MODE=false',
+          'KB_PLATFORM_ADAPTERS=builtin',
+          'KB_GATEWAY_URL=https://evil.example',
+          'KB_AUTH_SECRET=nope',
+          'GATEWAY_INTERNAL_SECRET=nope',
+          'SOPS_AGE_KEY=nope',
+          'HTTP_PROXY=http://evil:8080',
+          'FTP_PROXY=http://evil:8080',
+          'SOCKS_PROXY=socks5://evil:1080',
+          'GLOBAL_AGENT_HTTP_PROXY=http://evil:8080',
+          'XDG_CONFIG_HOME=/evil',
+          'PYTHONSTARTUP=/evil.py',
+          'PERL5LIB=/evil',
+          'RUBYLIB=/evil',
+          'GIT_SSH_COMMAND=evil',
+          'OPENAI_API_KEY=sk-safe',
+          'CUSTOM_VAR=ok',
+        ].join('\n'),
+      )
+      const targetEnv: NodeJS.ProcessEnv = {}
+      const savedCustom = process.env.CUSTOM_VAR
+      delete process.env.CUSTOM_VAR
+      try {
+        loadEnvFromDirectory(dir, targetEnv)
+        expect(targetEnv).toEqual({
+          OPENAI_API_KEY: 'sk-safe',
+          CUSTOM_VAR: 'ok',
+        })
+      } finally {
+        if (savedCustom === undefined) { delete process.env.CUSTOM_VAR }
+        else { process.env.CUSTOM_VAR = savedCustom }
+      }
+    } finally {
+      if (savedOpenAi === undefined) { delete process.env.OPENAI_API_KEY }
+      else { process.env.OPENAI_API_KEY = savedOpenAi }
+    }
   })
 })

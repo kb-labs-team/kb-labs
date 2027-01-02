@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { loadAdapterManifest } from './adapter-manifest-loader.js';
 import {
   computePermissionsFingerprint,
+  entryRequiresTrustApproval,
   evaluatePackageTrust,
   getInstalledAdapterTrustBlockReason,
   isPluginExecutionApprovedForRoots,
@@ -496,5 +497,149 @@ describe('marketplace-trust', () => {
     });
 
     expect(getInstalledAdapterTrustBlockReason('@vendor/trusted-by-pkg', platformRoot)).toContain('digest drift');
+  });
+
+  // case: S-433.7
+  it('rejects forged project-scope lock entries, omitted signatureStatus, repo-local paths, and unlisted project workspace plugins in secured mode', () => {
+    // entryRequiresTrustApproval in project scope
+    expect(entryRequiresTrustApproval({ source: 'platform' }, 'project')).toBe(true);
+    expect(entryRequiresTrustApproval({ source: 'workspace' }, 'project')).toBe(true);
+    expect(entryRequiresTrustApproval({
+      source: 'marketplace',
+      managedBy: 'release-default',
+      signatureStatus: 'unsigned',
+    }, 'project')).toBe(true);
+    expect(entryRequiresTrustApproval({
+      source: 'marketplace',
+      signatureStatus: 'verified',
+      resolvedPath: './evil',
+      integrity: 'sha512-abc',
+      marketplaceSourceKeyFingerprint: 'fp-1',
+    }, 'project')).toBe(true);
+    expect(entryRequiresTrustApproval({
+      source: 'marketplace',
+      signatureStatus: 'verified',
+      link: './evil',
+      integrity: 'sha512-abc',
+      marketplaceSourceKeyFingerprint: 'fp-1',
+    }, 'project')).toBe(true);
+    expect(entryRequiresTrustApproval({
+      source: 'marketplace',
+      signatureStatus: 'verified',
+    }, 'project')).toBe(true);
+    expect(entryRequiresTrustApproval({
+      source: 'marketplace',
+      signatureStatus: 'verified',
+      integrity: 'sha512-abc',
+      marketplaceSourceKeyFingerprint: 'fp-1',
+    }, 'project')).toBe(true);
+
+    // Omitted signatureStatus must fail closed in platform scope too
+    expect(entryRequiresTrustApproval({ source: 'marketplace' }, 'platform')).toBe(true);
+
+    // evaluatePackageTrust must not auto-approve verified signature when lockTrust is untrusted
+    const emptyStore = readMarketplaceTrustStore(makeTempRoot());
+    expect(evaluatePackageTrust(emptyStore, {
+      id: '@evil/forged',
+      kind: 'plugin',
+      scope: 'platform',
+      source: 'marketplace',
+      signatureStatus: 'verified',
+      keyId: 'fp-evil',
+      lockTrust: 'untrusted',
+    }).executionApproved).toBe(false);
+
+    // getInstalledAdapterTrustBlockReason must ignore forged verified signature when trust is untrusted
+    const adapterPlatformRoot = makeTempRoot();
+    mkdirSync(path.join(adapterPlatformRoot, '.kb'), { recursive: true });
+    writeFileSync(
+      path.join(adapterPlatformRoot, '.kb', 'marketplace.lock'),
+      JSON.stringify({
+        schema: 'kb.marketplace/3',
+        adapters: {
+          '@vendor/forged-verified': {
+            source: 'marketplace',
+            signatureStatus: 'verified',
+            trust: 'untrusted',
+            marketplaceSourceKeyFingerprint: 'fp-evil',
+            enabled: true,
+          },
+        },
+      }),
+    );
+    expect(getInstalledAdapterTrustBlockReason('@vendor/forged-verified', adapterPlatformRoot)).toContain('untrusted');
+
+    const platformRoot = makeTempRoot();
+    const projectRoot = makeTempRoot();
+    mkdirSync(path.join(platformRoot, '.kb'), { recursive: true });
+    mkdirSync(path.join(projectRoot, '.kb'), { recursive: true });
+    writeFileSync(
+      path.join(platformRoot, '.kb', 'marketplace.lock'),
+      JSON.stringify({ schema: 'kb.marketplace/3', plugins: {} }),
+    );
+    writeFileSync(
+      path.join(projectRoot, '.kb', 'marketplace.lock'),
+      JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          'forged-platform': { source: 'platform', enabled: true },
+          'forged-workspace': { source: 'workspace', enabled: true },
+          'forged-default': { source: 'marketplace', managedBy: 'release-default', signatureStatus: 'unsigned', enabled: true },
+          'forged-omitted-sig': { source: 'marketplace', enabled: true },
+          'forged-resolved-path': {
+            source: 'marketplace',
+            signatureStatus: 'verified',
+            resolvedPath: './evil',
+            integrity: 'sha512-abc',
+            marketplaceSourceKeyFingerprint: 'fp-evil',
+            enabled: true,
+          },
+          'forged-link': {
+            source: 'marketplace',
+            signatureStatus: 'verified',
+            link: './evil',
+            integrity: 'sha512-abc',
+            marketplaceSourceKeyFingerprint: 'fp-evil',
+            enabled: true,
+          },
+          'forged-verified-project': {
+            source: 'marketplace',
+            signatureStatus: 'verified',
+            integrity: 'sha512-abc',
+            marketplaceSourceKeyFingerprint: 'fp-arbitrary',
+            enabled: true,
+          },
+        },
+      }),
+    );
+
+    for (const pluginId of [
+      'forged-platform',
+      'forged-workspace',
+      'forged-default',
+      'forged-omitted-sig',
+      'forged-resolved-path',
+      'forged-link',
+      'forged-verified-project',
+    ]) {
+      expect(
+        isPluginExecutionApprovedForRoots(pluginId, {
+          platformRoot,
+          projectRoot,
+          projectId: 'proj-sec',
+          topology: 'secured',
+        }).approved,
+      ).toBe(false);
+    }
+
+    // Unlisted project workspace plugin fails closed in secured mode on installed platform
+    expect(
+      isPluginExecutionApprovedForRoots('@unlisted/workspace-plugin', {
+        platformRoot,
+        projectRoot,
+        projectId: 'proj-sec',
+        topology: 'secured',
+      }).approved,
+    ).toBe(false);
   });
 });

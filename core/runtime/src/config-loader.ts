@@ -36,7 +36,7 @@
  */
 
 import path from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { createHash } from "node:crypto";
 
 import {
@@ -210,16 +210,128 @@ export type LoadPlatformConfigResult = LoadPlatformConfigResultBase & (
 // Internals
 // ──────────────────────────────────────────────────────────────────────────
 
+const MAX_DOTENV_BYTES = 256 * 1024;
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const BLOCKED_DOTENV_PREFIXES = [
+  "NODE_",
+  "LD_",
+  "DYLD_",
+  "GIT_",
+  "NPM_CONFIG_",
+  "PNPM_",
+  "SSL_",
+  "CURL_",
+] as const;
+
+const BLOCKED_DOTENV_EXACT = new Set([
+  "PATH",
+  "HOME",
+  "SHELL",
+  "BASH_ENV",
+  "ENV",
+  "ZDOTDIR",
+  "PROMPT_COMMAND",
+  "IFS",
+  "PYTHONPATH",
+  "PYTHONHOME",
+  "PYTHONSTARTUP",
+  "PERL5LIB",
+  "PERL5OPT",
+  "RUBYLIB",
+  "RUBYOPT",
+  "JAVA_TOOL_OPTIONS",
+  "OPENSSL_CONF",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "FTP_PROXY",
+  "SOCKS_PROXY",
+  "GLOBAL_AGENT_HTTP_PROXY",
+  "XDG_CONFIG_HOME",
+  "KB_SECURED_MODE",
+  "KB_PLATFORM_ADAPTERS",
+  "KB_HOME",
+  "KB_PLATFORM_ROOT",
+  "KB_PROJECT_ROOT",
+  "KB_GATEWAY_URL",
+  "KB_API_TOKEN",
+  "KB_AUTH_SECRET",
+  "KB_RUNTIME_TOKEN",
+  "KB_PROJECT_RUNTIME_TOKEN",
+  "KB_STATE_DAEMON_SECRET",
+  "KB_HOST_CONTROL_TOKEN",
+  "KB_REGISTRY_SIGNING_KEY",
+  "KB_PLATFORM_SOCKET_TOKEN",
+  "KB_RAW_CONFIG_JSON",
+  "GATEWAY_INTERNAL_SECRET",
+  "GATEWAY_JWT_SECRET",
+  "GATEWAY_BOOTSTRAP_ADMIN_PASSWORD",
+  "SOPS_AGE_KEY",
+  "SOPS_AGE_KEY_FILE",
+]);
+
+function isBlockedDotenvKey(key: string): boolean {
+  if (!ENV_KEY_PATTERN.test(key)) {
+    return true;
+  }
+  const upper = key.toUpperCase();
+  if (BLOCKED_DOTENV_EXACT.has(upper) || upper.endsWith("_INTERNAL_SECRET")) {
+    return true;
+  }
+  return BLOCKED_DOTENV_PREFIXES.some((prefix) => upper.startsWith(prefix));
+}
+
+function readRegularDotenvFile(envPath: string): string | undefined {
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  let fd: number | undefined;
+  try {
+    fd = openSync(envPath, flags);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_DOTENV_BYTES) {
+      return undefined;
+    }
+    const maxRead = MAX_DOTENV_BYTES + 1;
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    while (totalBytes < maxRead) {
+      const buf = Buffer.allocUnsafe(Math.min(16 * 1024, maxRead - totalBytes));
+      const bytesRead = readSync(fd, buf, 0, buf.length, null);
+      if (bytesRead === 0) {
+        break;
+      }
+      totalBytes += bytesRead;
+      if (totalBytes > MAX_DOTENV_BYTES) {
+        return undefined;
+      }
+      chunks.push(buf.subarray(0, bytesRead));
+    }
+    return Buffer.concat(chunks, totalBytes).toString("utf-8");
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close error
+      }
+    }
+  }
+}
+
 export function loadEnvFromDirectory(
   dir: string,
   env: NodeJS.ProcessEnv = process.env,
 ): void {
   const envPath = path.join(dir, ".env");
-  if (!existsSync(envPath)) {
+  const content = readRegularDotenvFile(envPath);
+  if (content === undefined) {
     return;
   }
   try {
-    for (const line of readFileSync(envPath, "utf-8").split("\n")) {
+    for (const line of content.split("\n")) {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith("#")) {
         continue;
@@ -234,7 +346,7 @@ export function loadEnvFromDirectory(
         .trim()
         .replace(/^["'](.*?)["']$/, "$1")
         .replace(/^`(.*?)`$/, "$1");
-      if (key && !(key in env)) {
+      if (key && !isBlockedDotenvKey(key) && !(key in env)) {
         // process.env remains the process-wide compatibility target. Populate
         // a custom map as well for isolated hosts and tests.
         const effectiveValue = process.env[key] ?? val;

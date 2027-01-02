@@ -388,6 +388,40 @@ export class DiscoveryManager {
       return fail('package-missing', message);
     }
 
+    // Enforce realpath containment for project-scope resolvedPath entries (except
+    // intentional external local links) so untrusted repo symlinks cannot escape
+    // projectRoot. Platform-scope symlinks (such as pnpm node_modules links or
+    // platform fixtures) are owned by the platform root.
+    const lockEntryFields: { source?: string; link?: string; resolvedPath?: string } | undefined = entry;
+    if (candidate.scope === 'project' && lockEntryFields?.resolvedPath && !(lockEntryFields.source === 'local' && lockEntryFields.link)) {
+      try {
+        const [realRoot, realPkg] = await Promise.all([
+          fs.realpath(candidate.root),
+          fs.realpath(packageRoot),
+        ]);
+        const rel = path.relative(realRoot, realPkg);
+        if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+          const message = `Package directory "${lockEntryFields.resolvedPath}" escapes scope root "${candidate.root}" via symlink.`;
+          const remediation = 'Run "kb marketplace sync" to regenerate .kb/marketplace.lock without escaping symlinks.';
+          diag.error('LOCK_SCHEMA_INVALID', message, {
+            pluginId: id,
+            filePath: packageRoot,
+            remediation,
+          });
+          return fail('manifest', message, packageRoot, 'LOCK_SCHEMA_INVALID', remediation);
+        }
+      } catch (error) {
+        const message = `Could not verify package directory containment for "${id}": ${error instanceof Error ? error.message : String(error)}`;
+        const remediation = 'Run "kb marketplace sync" to regenerate .kb/marketplace.lock.';
+        diag.error('LOCK_SCHEMA_INVALID', message, {
+          pluginId: id,
+          filePath: packageRoot,
+          remediation,
+        });
+        return fail('manifest', message, packageRoot, 'LOCK_SCHEMA_INVALID', remediation);
+      }
+    }
+
     // Verify integrity for non-local packages. Local packages change frequently
     // (rebuilds, version bumps) — integrity is updated at install/sync time, not here.
     const expectedTreeIntegrity = entry
@@ -398,7 +432,9 @@ export class DiscoveryManager {
       typeof entry.artifactSha256 === 'string' &&
       /^[a-f0-9]{64}$/.test(entry.artifactSha256);
     // Tarball sha512 SRI cannot be compared against the sha256 directory-tree hash.
+    // Only skip for platform-scope entries; project-scope entries must not bypass integrity checks.
     const skipTarballSriTreeCheck =
+      candidate.scope === 'platform' &&
       hasArchiveSha256 &&
       !expectedTreeIntegrity &&
       Boolean(entry.integrity?.startsWith('sha512-'));

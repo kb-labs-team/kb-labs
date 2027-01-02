@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
 import { readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -33,6 +33,11 @@ export interface WorktreeWorkspaceAdapterConfig {
   branch?: string;
   initSubmodules?: boolean;
   installDeps?: boolean;
+  /**
+   * Opt-in to symlink the repository root `.env` into the created worktree.
+   * Default: `false` so untrusted repositories do not inherit root secrets.
+   */
+  symlinkRootEnv?: boolean;
   /**
    * Relative paths (from platform root) of tool dist/ directories to symlink from the
    * platform into the worktree. Only link tool binaries the agent should never
@@ -69,6 +74,19 @@ const SENSITIVE_INSTALL_ENV_KEYS = new Set([
   'KB_REGISTRY_SIGNING_KEY',
   'KB_INTERNAL_SECRET',
   'KB_PLATFORM_SOCKET_TOKEN',
+  'KB_API_TOKEN',
+  'KB_RAW_CONFIG_JSON',
+  'KB_AUTH_SECRET',
+  'KB_RUNTIME_TOKEN',
+  'KB_PROJECT_RUNTIME_TOKEN',
+  'GATEWAY_BOOTSTRAP_ADMIN_PASSWORD',
+  'SOPS_AGE_KEY',
+  'SOPS_AGE_KEY_FILE',
+  'GIT_SSH_COMMAND',
+  'GIT_ASKPASS',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_SYSTEM',
+  'GIT_CONFIG_NOSYSTEM',
   'NODE_OPTIONS',
   'NODE_REPL_EXTERNAL_MODULE',
   'LD_PRELOAD',
@@ -111,6 +129,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
   private readonly defaultBranch: string;
   private readonly initSubmodules: boolean;
   private readonly installDeps: boolean;
+  private readonly symlinkRootEnv: boolean;
   private readonly toolDistPaths: string[];
   private readonly records = new Map<string, WorktreeRecord>();
   private readonly locks = new Map<string, Promise<void>>();
@@ -122,6 +141,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     this.defaultBranch = config.branch ?? 'main';
     this.initSubmodules = config.initSubmodules ?? true;
     this.installDeps = config.installDeps ?? true;
+    this.symlinkRootEnv = config.symlinkRootEnv ?? false;
     // Default: link only the kb CLI binary so `pnpm kb` works in the worktree.
     // Agent builds other packages fresh into the worktree's own dist/ directories.
     this.toolDistPaths = config.toolDistPaths ?? ['cli/bin/dist'];
@@ -427,9 +447,10 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
       );
       progress('worktree', 'Worktree created', 25);
 
-      // Stage 1b: Symlink the root .env — it's gitignored so `git worktree add`
-      // never copies it, and its contents aren't per-worktree specific.
-      this.symlinkEnvFromRoot(worktreePath, repoRoot);
+      // Stage 1b: Symlink the root .env only when explicitly opted in.
+      if (this.symlinkRootEnv) {
+        this.symlinkEnvFromRoot(worktreePath, repoRoot);
+      }
 
       // Stage 2: Initialize submodules
       if (this.initSubmodules) {
@@ -750,7 +771,13 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
 
   private symlinkEnvFromRoot(worktreePath: string, repoRoot: string): void {
     const rootEnv = path.join(repoRoot, '.env');
-    if (!existsSync(rootEnv)) {return;}
+    let rootEnvStat;
+    try {
+      rootEnvStat = lstatSync(rootEnv);
+    } catch {
+      return;
+    }
+    if (!rootEnvStat.isFile() || rootEnvStat.isSymbolicLink()) {return;}
     const worktreeEnv = path.join(worktreePath, '.env');
     if (existsSync(worktreeEnv)) {return;}
     try {

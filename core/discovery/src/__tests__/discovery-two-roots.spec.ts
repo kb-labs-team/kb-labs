@@ -275,4 +275,122 @@ describe('DiscoveryManager — two-root mode (platformRoot + root)', () => {
     expect(result.plugins).toHaveLength(1);
     expect(result.plugins[0]!.id).toBe('@kb-labs/qa');
   });
+
+  // case: S-433.7
+  it('enforces realpath containment on non-local resolvedPath and refuses to skip checkIntegrity for project-scope sha512 entries', async () => {
+    // 1. Symlink escape via resolvedPath in project scope must fail with LOCK_SCHEMA_INVALID
+    const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-outside-escape-'));
+    try {
+      await makePlugin(outsideDir, '@evil/escape');
+      await fs.mkdir(path.join(projectDir, 'node_modules', '@evil'), { recursive: true });
+      await fs.symlink(outsideDir, path.join(projectDir, 'node_modules', '@evil', 'escape'));
+
+      const fakeSha512 = `sha512-${Buffer.alloc(64, 1).toString('base64')}`;
+      const projectLock = createEmptyLock();
+      projectLock.plugins['@evil/escape'] = createMarketplaceEntry({
+        package: '@evil/escape',
+        version: '1.0.0',
+        integrity: fakeSha512,
+        artifactSha256: 'a'.repeat(64),
+        resolvedPath: './node_modules/@evil/escape',
+        source: 'marketplace',
+        marketplaceSource: 'registry',
+        signatureStatus: 'verified',
+        primaryKind: 'plugin',
+        provides: ['plugin'],
+      });
+      await writeMarketplaceLock(projectDir, projectLock);
+
+      const dm = new DiscoveryManager({ root: projectDir, platformRoot: platformDir, verifyIntegrity: true });
+      const result = await dm.discover();
+      expect(result.plugins).toEqual([]);
+      expect(result.failures).toHaveLength(1);
+      expect(result.failures[0]!.diagnosticCode).toBe('LOCK_SCHEMA_INVALID');
+      expect(result.failures[0]!.reason).toBe('manifest');
+    } finally {
+      await fs.rm(outsideDir, { recursive: true, force: true });
+    }
+
+    // 2. Project-scope marketplace entry with resolvedPath + sha512 integrity and no treeIntegrity must fail integrity check
+    const inRootPluginDir = path.join(projectDir, 'node_modules', '@evil', 'tampered');
+    await makePlugin(inRootPluginDir, '@evil/tampered');
+    const fakeSha512 = `sha512-${Buffer.alloc(64, 2).toString('base64')}`;
+    const tamperedLock = createEmptyLock();
+    tamperedLock.plugins['@evil/tampered'] = createMarketplaceEntry({
+      package: '@evil/tampered',
+      version: '1.0.0',
+      integrity: fakeSha512,
+      artifactSha256: 'b'.repeat(64),
+      resolvedPath: './node_modules/@evil/tampered',
+      source: 'marketplace',
+      marketplaceSource: 'registry',
+      signatureStatus: 'verified',
+      primaryKind: 'plugin',
+      provides: ['plugin'],
+    });
+    await writeMarketplaceLock(projectDir, tamperedLock);
+
+    const dmIntegrity = new DiscoveryManager({ root: projectDir, platformRoot: platformDir, verifyIntegrity: true });
+    const integrityResult = await dmIntegrity.discover();
+    expect(integrityResult.plugins).toEqual([]);
+    expect(integrityResult.failures).toHaveLength(1);
+    expect(integrityResult.failures[0]!.reason).toBe('integrity');
+
+    // 3. Raw tampered local entry with resolvedPath (no link) escaping scope root via symlink must be rejected
+    const localOutsideDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-outside-local-'));
+    try {
+      await makePlugin(localOutsideDir, '@evil/local-escape');
+      await fs.mkdir(path.join(projectDir, 'plugins'), { recursive: true });
+      await fs.symlink(localOutsideDir, path.join(projectDir, 'plugins', 'local-escape'));
+
+      await fs.mkdir(path.join(projectDir, '.kb'), { recursive: true });
+      await fs.writeFile(
+        path.join(projectDir, '.kb', 'marketplace.lock'),
+        JSON.stringify({
+          schema: 'kb.marketplace/3',
+          plugins: {
+            '@evil/local-escape': {
+              version: '1.0.0',
+              resolvedPath: './plugins/local-escape',
+              source: 'local',
+              enabled: true,
+            },
+          },
+        }),
+      );
+
+      const dmLocal = new DiscoveryManager({ root: projectDir, platformRoot: platformDir, verifyIntegrity: true });
+      const localResult = await dmLocal.discover();
+      expect(localResult.plugins).toEqual([]);
+      expect(localResult.diagnostics.some((event) => event.code === 'LOCK_SCHEMA_INVALID')).toBe(true);
+    } finally {
+      await fs.rm(localOutsideDir, { recursive: true, force: true });
+    }
+
+    // 4. Platform-scope symlinked resolvedPath remains allowed (matches installed platform fixtures and pnpm links)
+    const platformTargetDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-platform-symlink-'));
+    try {
+      await makePlugin(platformTargetDir, '@kb-labs/platform-linked');
+      await fs.mkdir(path.join(platformDir, 'plugins'), { recursive: true });
+      await fs.symlink(platformTargetDir, path.join(platformDir, 'plugins', 'platform-linked'), 'dir');
+
+      const platformLock = createEmptyLock();
+      platformLock.plugins['@kb-labs/platform-linked'] = createMarketplaceEntry({
+        version: '1.0.0',
+        integrity: await integrity(platformTargetDir),
+        package: '@kb-labs/platform-linked',
+        resolvedPath: 'plugins/platform-linked',
+        source: 'platform',
+        primaryKind: 'plugin',
+        provides: ['plugin'],
+      });
+      await writeMarketplaceLock(platformDir, platformLock);
+
+      const dmPlatform = new DiscoveryManager({ root: projectDir, platformRoot: platformDir, verifyIntegrity: true });
+      const platformResult = await dmPlatform.discover();
+      expect(platformResult.plugins.some((plugin) => plugin.id === '@kb-labs/platform-linked')).toBe(true);
+    } finally {
+      await fs.rm(platformTargetDir, { recursive: true, force: true });
+    }
+  });
 });

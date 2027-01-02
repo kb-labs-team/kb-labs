@@ -2665,8 +2665,14 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         managedBy: 'managedBy' in next ? next.managedBy : undefined,
         trust: 'trust' in next ? next.trust : undefined,
         signatureStatus: 'signatureStatus' in next ? next.signatureStatus : undefined,
-      });
-      const isReleaseDefault = next.source === 'marketplace' && 'managedBy' in next && next.managedBy === 'release-default';
+        link: 'link' in next ? next.link : undefined,
+        resolvedPath: 'resolvedPath' in next ? next.resolvedPath : undefined,
+        integrity: 'integrity' in next ? next.integrity : undefined,
+        marketplaceSourceKeyFingerprint: 'marketplaceSourceKeyFingerprint' in next
+          ? next.marketplaceSourceKeyFingerprint
+          : undefined,
+      }, next.scope === 'project' ? 'project' : 'platform');
+      const isReleaseDefault = next.scope !== 'project' && next.source === 'marketplace' && 'managedBy' in next && next.managedBy === 'release-default';
       return {
         ...next,
         trustApprovalRequired,
