@@ -735,10 +735,12 @@ it('marks only same-origin local Studio requests as local operator', async () =>
     const forged = await server.inject({ method: 'GET', url: '/internal/echo',
       headers: { host: 'localhost:4000', 'x-kb-auth-source': 'local-studio' } });
     expect(forged.json().source).toBeUndefined();
-    const remoteRes = (await request('GET', base, '192.0.2.1')).json();
-    expect(remoteRes.source).toBeUndefined();
-    expect(remoteRes.assurance).toBe('none');
+    const remoteRes = await request('GET', base, '192.0.2.1');
+    expect(remoteRes.statusCode).toBe(403);
+    expect(remoteRes.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
     expect((await request('POST', base)).json().source).toBeUndefined();
-    expect((await request('POST', { ...base, origin: 'http://evil.example' })).json().source).toBeUndefined();
+    const evilPost = await request('POST', { ...base, origin: 'http://evil.example' });
+    expect(evilPost.statusCode).toBe(403);
+    expect(evilPost.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
   } finally { await server.close(); }
 });

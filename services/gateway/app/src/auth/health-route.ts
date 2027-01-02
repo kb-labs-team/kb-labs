@@ -57,7 +57,7 @@ const isLoopbackAddress = (address: string | undefined): boolean => address !== 
 
 const isLoopbackHostname = (hostname: string): boolean => hostname === 'localhost' || isLoopbackIp(hostname);
 
-const hasForwardingHeader = (headers: FastifyRequest['headers']): boolean => {
+export const hasForwardingHeader = (headers: FastifyRequest['headers']): boolean => {
   for (const name of FORWARDING_HEADERS) {
     if (headers[name] !== undefined) {
       return true;
@@ -71,7 +71,7 @@ const hasForwardingHeader = (headers: FastifyRequest['headers']): boolean => {
   return false;
 };
 
-const hasDuplicateHostHeader = (rawHeaders: readonly string[] | undefined): boolean => {
+export const hasDuplicateHostHeader = (rawHeaders: readonly string[] | undefined): boolean => {
   if (!Array.isArray(rawHeaders)) {
     return false;
   }

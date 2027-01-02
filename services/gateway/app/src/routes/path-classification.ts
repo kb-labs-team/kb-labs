@@ -1,7 +1,7 @@
 const gatewayPathRoots: ReadonlySet<string> = new Set([
   "auth", "health", "ready", "metrics",
   "hosts", "clients", "internal", "webhooks", "telemetry", "docs", "docs-all",
-  "openapi.json", "openapi-merged.json", "echo",
+  "openapi.json", "openapi-merged.json", "echo", "mcp",
 ]);
 
 const gatewayExactPaths: ReadonlySet<string> = new Set([

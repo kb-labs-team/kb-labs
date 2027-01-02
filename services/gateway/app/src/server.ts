@@ -179,6 +179,7 @@ import {
   registerProjectRoutes,
   registerProjectWsRejectionCleanup,
   rewriteStaticProxyRequestHeaders,
+  stripUpstreamCorsHeaders,
   type ProjectRouting,
 } from "./project-routing.js";
 import { isTrustedGatewayOrigin } from "./project-origin.js";
@@ -697,6 +698,7 @@ export async function createServer(
             authContext: request.authContext,
           });
         },
+        rewriteHeaders: (headers) => stripUpstreamCorsHeaders(headers),
       },
       // Disable http-proxy WS for socket upstreams — the gateway dialer owns it.
       websocket: wsOverSocket ? false : (upstream.websocket ?? false),

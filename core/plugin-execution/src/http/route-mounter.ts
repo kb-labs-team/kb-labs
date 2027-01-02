@@ -349,7 +349,7 @@ export async function mountRoutes(
             reply.header("X-Trace-Id", traceId);
             reply.header("X-Execution-Id", executionId);
 
-            const error = toRestErrorEnvelope(result.error, requestId);
+            const error = toRestErrorEnvelope(result.error, requestId, isSecuredMode);
             const statusCode = statusForHttpFailure(error, 500);
             return reply.code(statusCode).send(createUxFailureResult(error));
           }
@@ -360,7 +360,11 @@ export async function mountRoutes(
             "Handler execution failed unexpectedly",
           );
 
-          const envelope = toRestErrorEnvelope(error, requestId);
+          const envelope = toRestErrorEnvelope(
+            error,
+            requestId,
+            isSecuredMode || Boolean(options.internalSecret || process.env.GATEWAY_INTERNAL_SECRET?.trim()),
+          );
           return reply.code(500).send(createUxFailureResult(envelope));
         }
       },
@@ -377,7 +381,31 @@ export async function mountRoutes(
   }
 }
 
-function toRestErrorEnvelope(error: unknown, correlationId: string) {
+function shouldExposeErrorStack(securedModeOption: boolean): boolean {
+  if (securedModeOption) {
+    return false;
+  }
+  const normalize = (value: string | undefined): string => (value ?? "").trim().toLowerCase();
+  const securedModeEnv = normalize(process.env.KB_SECURED_MODE);
+  const deploymentModeEnv = normalize(process.env.KB_DEPLOYMENT_MODE);
+  const topologyEnv = normalize(process.env.KB_TOPOLOGY);
+  const nodeEnv = normalize(process.env.NODE_ENV);
+  return !(
+    securedModeEnv === "true" ||
+    securedModeEnv === "1" ||
+    securedModeEnv === "yes" ||
+    deploymentModeEnv === "secured" ||
+    deploymentModeEnv === "cloud" ||
+    deploymentModeEnv === "prod" ||
+    deploymentModeEnv === "production" ||
+    topologyEnv === "secured" ||
+    topologyEnv === "cloud" ||
+    nodeEnv === "production" ||
+    Boolean(process.env.GATEWAY_INTERNAL_SECRET?.trim())
+  );
+}
+
+function toRestErrorEnvelope(error: unknown, correlationId: string, securedModeOption = false) {
   const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
     ? error.code
     : undefined;
@@ -391,7 +419,13 @@ function toRestErrorEnvelope(error: unknown, correlationId: string) {
   const envelope = isErrorEnvelope(candidate)
     ? toErrorEnvelope(candidate, { correlationId })
     : toErrorEnvelope(error, { correlationId });
-  if (typeof producerError === "object" && producerError !== null && "stack" in producerError && typeof producerError.stack === "string") {
+  if (
+    shouldExposeErrorStack(securedModeOption) &&
+    typeof producerError === "object" &&
+    producerError !== null &&
+    "stack" in producerError &&
+    typeof producerError.stack === "string"
+  ) {
     return { ...envelope, cause: producerError.stack };
   }
   return envelope;
