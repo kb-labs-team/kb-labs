@@ -214,23 +214,182 @@ async function forwardEvents(events: SanitizedEvent[], isRetry = false): Promise
   }
 }
 
-export async function POST(req: Request): Promise<NextResponse> {
-  let rawText: string;
-  try {
-    rawText = await req.text();
-  } catch {
-    return new NextResponse(null, { status: 400 });
+async function readBodyWithinLimit(
+  req: Request,
+  limitBytes: number,
+): Promise<{ ok: true; text: string } | { ok: false; reason: 'too_large' | 'read_error' }> {
+  const contentLength = req.headers.get('content-length');
+  if (contentLength !== null) {
+    const parsedLength = Number(contentLength);
+    if (Number.isFinite(parsedLength) && parsedLength > limitBytes) {
+      await req.body?.cancel().catch(() => undefined);
+      return { ok: false, reason: 'too_large' };
+    }
   }
 
-  if (!rawText || Buffer.byteLength(rawText, 'utf8') > MAX_BODY_BYTES) {
-    return new NextResponse(null, { status: 400 });
+  if (!req.body) {
+    return { ok: true, text: '' };
+  }
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > limitBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, reason: 'too_large' };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, reason: 'read_error' };
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+  return { ok: true, text: merged.toString('utf8') };
+}
+
+function getAllowedExtraOrigins(): Set<string> {
+  const raw = process.env.EVENTS_ALLOWED_ORIGINS ?? '';
+  const allowed = new Set<string>();
+  for (const entry of raw.split(',')) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        allowed.add(parsed.origin);
+      }
+    } catch {
+      // ignore invalid origin entries
+    }
+  }
+  return allowed;
+}
+
+function classifyOrigin(
+  req: Request,
+  rawOrigin: string,
+): { allowed: true; origin: string; crossOrigin: boolean } | { allowed: false } {
+  if (rawOrigin === 'null') {
+    return { allowed: false };
+  }
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(rawOrigin);
+  } catch {
+    return { allowed: false };
+  }
+  if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+    return { allowed: false };
+  }
+
+  const sameOrigins = new Set<string>();
+  let reqProto = '';
+  try {
+    const reqUrl = new URL(req.url);
+    sameOrigins.add(reqUrl.origin);
+    reqProto = reqUrl.protocol;
+  } catch {
+    // ignore malformed req.url
+  }
+
+  // Prefer req.url.origin and Host (do not trust arbitrary X-Forwarded-Host;
+  // matches runtime/nginx/sites/kblabs.ru proxy conventions).
+  const host = req.headers.get('host')?.trim();
+  const forwardedProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  if (host && (forwardedProto === 'http' || forwardedProto === 'https')) {
+    try {
+      sameOrigins.add(new URL(`${forwardedProto}://${host}`).origin);
+    } catch {
+      // ignore invalid forwarded origin
+    }
+  } else if (host && (reqProto === 'http:' || reqProto === 'https:')) {
+    try {
+      sameOrigins.add(new URL(`${reqProto}//${host}`).origin);
+    } catch {
+      // ignore invalid host origin
+    }
+  }
+
+  if (sameOrigins.has(parsedOrigin.origin)) {
+    return { allowed: true, origin: parsedOrigin.origin, crossOrigin: false };
+  }
+
+  if (getAllowedExtraOrigins().has(parsedOrigin.origin)) {
+    return { allowed: true, origin: parsedOrigin.origin, crossOrigin: true };
+  }
+
+  return { allowed: false };
+}
+
+function corsHeaders(origin: string): Record<string, string> {
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Max-Age': '600',
+    Vary: 'Origin',
+  };
+}
+
+export async function OPTIONS(req: Request): Promise<NextResponse> {
+  const origin = req.headers.get('origin');
+  if (!origin) {
+    return new NextResponse(null, { status: 403 });
+  }
+  const decision = classifyOrigin(req, origin);
+  if (!decision.allowed) {
+    return new NextResponse(null, { status: 403 });
+  }
+  return new NextResponse(null, {
+    status: 204,
+    headers: corsHeaders(decision.origin),
+  });
+}
+
+export async function POST(req: Request): Promise<NextResponse> {
+  const origin = req.headers.get('origin');
+  let extraHeaders: Record<string, string> | undefined;
+  if (origin !== null && origin !== '') {
+    const decision = classifyOrigin(req, origin);
+    if (!decision.allowed) {
+      return new NextResponse(null, { status: 403 });
+    }
+    if (decision.crossOrigin) {
+      extraHeaders = {
+        'Access-Control-Allow-Origin': decision.origin,
+        Vary: 'Origin',
+      };
+    }
+  }
+
+  const body = await readBodyWithinLimit(req, MAX_BODY_BYTES);
+  if (!body.ok) {
+    return new NextResponse(null, {
+      status: body.reason === 'too_large' ? 413 : 400,
+      headers: extraHeaders,
+    });
+  }
+
+  const rawText = body.text;
+  if (!rawText) {
+    return new NextResponse(null, { status: 400, headers: extraHeaders });
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    return new NextResponse(null, { status: 400 });
+    return new NextResponse(null, { status: 400, headers: extraHeaders });
   }
 
   let rawEvents: unknown[];
@@ -245,7 +404,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     .filter((evt): evt is SanitizedEvent => evt !== null);
 
   if (sanitized.length === 0) {
-    return new NextResponse(null, { status: 204 });
+    return new NextResponse(null, { status: 204, headers: extraHeaders });
   }
 
   try {
@@ -254,5 +413,5 @@ export async function POST(req: Request): Promise<NextResponse> {
     // Fire-and-forget: never expose upstream failures or credentials to the client.
   }
 
-  return new NextResponse(null, { status: 204 });
+  return new NextResponse(null, { status: 204, headers: extraHeaders });
 }

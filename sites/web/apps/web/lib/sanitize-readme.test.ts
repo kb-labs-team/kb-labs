@@ -165,4 +165,56 @@ describe('S-380.5 — untrusted Marketplace README safe Markdown rendering & san
     expect(html).toContain('<hr/>');
     expect(html).not.toMatch(/javascript:/i);
   });
+
+  // case: S-380.7
+  it('caps inline nesting recursion depth and oversized README input without throwing RangeError', () => {
+    const deepBrackets = '['.repeat(50) + 'link' + '](https://kblabs.ru)'.repeat(50);
+    const deepBold = '**'.repeat(50) + 'bold' + '**'.repeat(50);
+    const deepMixed = '**[x](https://kblabs.ru) '.repeat(50);
+
+    expect(() => {
+      const htmlBrackets = renderToStaticMarkup(
+        React.createElement('div', null, renderSafeReadmeMarkdown(deepBrackets)),
+      );
+      expect(htmlBrackets).toContain('link');
+      const anchorCount = (htmlBrackets.match(/<a /g) ?? []).length;
+      expect(anchorCount).toBeLessThanOrEqual(12);
+    }).not.toThrow();
+
+    expect(() => {
+      const htmlBold = renderToStaticMarkup(
+        React.createElement('div', null, renderSafeReadmeMarkdown(deepBold)),
+      );
+      expect(htmlBold).toContain('bold');
+    }).not.toThrow();
+
+    expect(() => {
+      renderToStaticMarkup(React.createElement('div', null, renderSafeReadmeMarkdown(deepMixed)));
+    }).not.toThrow();
+
+    // > 300 KiB README must be truncated cleanly
+    const hugeReadme = '# Header\n\n' + 'hello world '.repeat(30_000);
+    expect(hugeReadme.length).toBeGreaterThan(300 * 1024);
+    const htmlHuge = renderToStaticMarkup(
+      React.createElement('div', null, renderSafeReadmeMarkdown(hugeReadme)),
+    );
+    expect(htmlHuge).toContain('<h1>Header</h1>');
+    expect(htmlHuge.length).toBeLessThan(hugeReadme.length);
+
+    // 50-deep nested blockquotes must cap depth without throwing RangeError
+    const deepQuotes = '> '.repeat(50) + 'deep';
+    const htmlQuotes = renderToStaticMarkup(
+      React.createElement('div', null, renderSafeReadmeMarkdown(deepQuotes)),
+    );
+    expect(htmlQuotes).toContain('deep');
+    expect((htmlQuotes.match(/<blockquote>/g) ?? []).length).toBeLessThanOrEqual(12);
+
+    // Truncating right across a UTF-16 surrogate pair must not emit a lone surrogate
+    const emojiBoundary = 'a'.repeat(256 * 1024 - 1) + '🚀' + 'b'.repeat(100);
+    const htmlEmoji = renderToStaticMarkup(
+      React.createElement('div', null, renderSafeReadmeMarkdown(emojiBoundary)),
+    );
+    expect(htmlEmoji).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    expect(htmlEmoji).not.toContain('🚀');
+  });
 });
