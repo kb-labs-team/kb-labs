@@ -18,7 +18,7 @@ export default defineCommand({
           );
         }
         const detail = await inspectContainer({ hostId: overrides.hostId, name });
-        return { exitCode: 0, result: detail };
+        return detail;
       } catch (err) {
         return formatOpsFailure(err);
       }

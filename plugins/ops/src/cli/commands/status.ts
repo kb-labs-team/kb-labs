@@ -20,7 +20,7 @@ export default defineCommand({
           hostCount: summary.hosts.length,
           fresh: Boolean(input.flags['fresh']),
         });
-        return { exitCode: 0, result: summary };
+        return summary;
       } catch (err) {
         await trackOpsEvent(ctx, 'ops.status.failed', {
           errorCode: err instanceof OpsError ? err.code : 'UNKNOWN',

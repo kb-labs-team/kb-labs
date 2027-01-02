@@ -811,4 +811,124 @@ describe("createPluginsRoutes", () => {
     expect(syncInstalledPlugins).toHaveBeenCalledWith("default", []);
     expect(clearCaches).toHaveBeenCalledTimes(1);
   });
+
+  // case: S-503.8
+  it("merges platform and project-scoped plugin manifests when syncing Host RBAC catalog", async () => {
+    const projectRoot = await mkdtemp(join(tmpdir(), "kb-host-project-rbac-"));
+    const pluginDir = join(projectRoot, "node_modules", "@kb-labs", "agents");
+    try {
+      await mkdir(join(projectRoot, ".kb"), { recursive: true });
+      await mkdir(join(pluginDir, "dist"), { recursive: true });
+      await writeFile(
+        join(projectRoot, ".kb", "marketplace.lock"),
+        JSON.stringify({
+          plugins: {
+            "@kb-labs/agents": {
+              enabled: true,
+              resolvedPath: "node_modules/@kb-labs/agents",
+            },
+          },
+        }),
+      );
+      await writeFile(
+        join(pluginDir, "package.json"),
+        JSON.stringify({
+          name: "@kb-labs/agents",
+          version: "2.0.0",
+          kb: { manifest: "./dist/manifest.js" },
+        }),
+      );
+      await writeFile(
+        join(pluginDir, "dist", "manifest.json"),
+        JSON.stringify({
+          schema: "kb.plugin/3",
+          id: "@kb-labs/agents",
+          version: "2.0.0",
+          display: { name: "Agents" },
+          rbac: {
+            permissions: [
+              { id: "plugin:@kb-labs/agents:access", title: "Access Agents", defaultGrant: "developer" },
+            ],
+          },
+        }),
+      );
+
+      const syncInstalledPlugins = vi.fn(async () => undefined);
+      const clearCaches = vi.fn();
+      const {
+        syncHostPluginRbacCatalog,
+        readProjectPluginCatalogManifests,
+        collectRegisteredProjectPluginManifests,
+      } = await import("../plugins-routes.js");
+      const registeredManifests = await collectRegisteredProjectPluginManifests({
+        list: vi.fn(async () => ({
+          projects: [
+            {
+              project: {
+                id: "prj_1",
+                path: projectRoot,
+                name: "demo",
+                status: "active",
+                addedAt: "2027-01-01T00:00:00.000Z",
+              },
+              declaration: "present",
+              pathExists: true,
+              stateDir: join(projectRoot, ".kb"),
+            },
+          ],
+        })),
+      } as unknown as IProjectRegistry);
+      expect(registeredManifests.map((m) => m.pluginId)).toEqual(["@kb-labs/agents"]);
+      await syncHostPluginRbacCatalog(
+        () => ({
+          rbacPluginCatalog: { syncInstalledPlugins } as unknown as PluginsRbacDeps["rbacPluginCatalog"],
+          pdp: { clearCaches } as unknown as PluginsRbacDeps["pdp"],
+          getCatalogManifests: () => [
+            {
+              pluginId: "@kb-labs/mind",
+              manifest: {
+                id: "@kb-labs/mind",
+                version: "1.0.0",
+                display: { name: "Mind" },
+                rbac: { permissions: [{ id: "plugin:@kb-labs/mind:access", title: "Access Mind", defaultGrant: "developer" }] },
+              },
+            },
+            {
+              pluginId: "@kb-labs/agents",
+              manifest: {
+                id: "@kb-labs/agents",
+                version: "2.0.0",
+                display: { name: "Agents" },
+                rbac: { permissions: [{ id: "agents:extra", title: "Extra", defaultGrant: "admin" }] },
+              },
+            },
+          ],
+          getProjectCatalogManifests: () => readProjectPluginCatalogManifests(projectRoot),
+          bootstrapTenantId: "default",
+        }),
+        "default",
+      );
+
+      expect(syncInstalledPlugins).toHaveBeenCalledWith("default", [
+        {
+          pluginId: "@kb-labs/mind",
+          title: "Mind",
+          version: "1.0.0",
+          rbacPermissions: [{ id: "plugin:@kb-labs/mind:access", title: "Access Mind", defaultGrant: "developer" }],
+        },
+        {
+          pluginId: "@kb-labs/agents",
+          title: "Agents",
+          version: "2.0.0",
+          rbacPermissions: [
+            { id: "agents:extra", title: "Extra", defaultGrant: "admin" },
+            { id: "plugin:@kb-labs/agents:access", title: "Access Agents", defaultGrant: "developer" },
+          ],
+        },
+      ]);
+      expect(clearCaches).toHaveBeenCalledTimes(1);
+    } finally {
+      await rm(projectRoot, { recursive: true, force: true });
+    }
+  });
 });

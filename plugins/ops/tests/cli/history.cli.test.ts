@@ -94,21 +94,17 @@ describe('ops.history CLI', () => {
     await collectCmd.execute(ctx, { flags: { mode: 'fast', json: true } });
 
     const res = (await historyCmd.execute(ctx, { flags: { since: '24h', host: 'prod', json: true } })) as {
-      exitCode: number;
-      result: {
         sinceIso: string;
         snapshots: unknown[];
         bucketSamples: unknown[];
         incidents: Array<{ entityId: string }>;
         configuredHosts: string[];
       };
-    };
 
-    expect(res.exitCode).toBe(0);
-    expect(typeof res.result.sinceIso).toBe('string');
-    expect(res.result.snapshots).toHaveLength(1);
-    expect(res.result.configuredHosts).toEqual(['prod']);
-    expect(res.result.incidents.length).toBeGreaterThanOrEqual(1);
+    expect(typeof res.sinceIso).toBe('string');
+    expect(res.snapshots).toHaveLength(1);
+    expect(res.configuredHosts).toEqual(['prod']);
+    expect(res.incidents.length).toBeGreaterThanOrEqual(1);
   });
 
   // audit: ops-history-entity-filter
@@ -116,12 +112,8 @@ describe('ops.history CLI', () => {
     const ctx = makeCtx();
     await collectCmd.execute(ctx, { flags: { mode: 'fast', json: true } });
 
-    const res = (await historyCmd.execute(ctx, { flags: { entity: 'nonexistent-entity', json: true } })) as {
-      exitCode: number;
-      result: { incidents: unknown[] };
-    };
+    const res = (await historyCmd.execute(ctx, { flags: { entity: 'nonexistent-entity', json: true } })) as { incidents: unknown[] };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.incidents).toEqual([]);
+    expect(res.incidents).toEqual([]);
   });
 });

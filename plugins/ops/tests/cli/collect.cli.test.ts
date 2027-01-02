@@ -102,13 +102,9 @@ describe('ops.collect CLI', () => {
   // audit: ops-collect-fast-default
   it('runs fast collection by default and probes configured endpoints', async () => {
     const { ctx, exec, fetchFn } = makeCtx();
-    const res = (await collectCmd.execute(ctx, { flags: { json: true } })) as {
-      exitCode: number;
-      result: { mode: string; hostSnapshots: unknown[]; endpointProbes: unknown[] };
-    };
+    const res = (await collectCmd.execute(ctx, { flags: { json: true } })) as { mode: string; hostSnapshots: unknown[]; endpointProbes: unknown[] };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.mode).toBe('fast');
+    expect(res.mode).toBe('fast');
     expect(exec).toHaveBeenCalledOnce();
     expect(fetchFn).toHaveBeenCalledOnce();
   });
@@ -116,14 +112,10 @@ describe('ops.collect CLI', () => {
   // audit: ops-collect-invalid-mode
   it('rejects invalid --mode values with OPS_INVALID_INPUT', async () => {
     const { ctx, exec } = makeCtx();
-    const res = (await collectCmd.execute(ctx, { flags: { mode: 'turbo', json: true } })) as {
-      exitCode: number;
-      result: { ok: boolean; error: { code: string } };
-    };
+    const res = (await collectCmd.execute(ctx, { flags: { mode: 'turbo', json: true } })) as { ok: boolean; error: { code: string } };
 
-    expect(res.exitCode).toBe(1);
-    expect(res.result.ok).toBe(false);
-    expect(res.result.error.code).toBe('OPS_INVALID_INPUT');
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('OPS_INVALID_INPUT');
     expect(exec).not.toHaveBeenCalled();
   });
 
@@ -132,10 +124,9 @@ describe('ops.collect CLI', () => {
     const { ctx, exec } = makeCtx();
     const res = (await collectCmd.execute(ctx, {
       flags: { mode: 'slow', 'ssh-host': '198.51.100.7', 'ssh-user': 'ops', json: true },
-    })) as { exitCode: number; result: { mode: string } };
+    })) as { mode: string };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.mode).toBe('slow');
+    expect(res.mode).toBe('slow');
     const [, sshArgs] = exec.mock.calls[0] as [string, string[]];
     expect(sshArgs.some((arg) => arg.includes('ops@198.51.100.7'))).toBe(true);
   });
@@ -143,12 +134,9 @@ describe('ops.collect CLI', () => {
   // audit: ops-collect-unknown-host
   it('returns OPS_HOST_NOT_FOUND when --host does not match config', async () => {
     const { ctx } = makeCtx();
-    const res = (await collectCmd.execute(ctx, { flags: { host: 'ghost', json: true } })) as {
-      exitCode: number;
-      result: { ok: boolean; error: { code: string } };
-    };
+    const res = (await collectCmd.execute(ctx, { flags: { host: 'ghost', json: true } })) as { ok: boolean; error: { code: string } };
 
-    expect(res.exitCode).toBe(1);
-    expect(res.result.error.code).toBe('OPS_HOST_NOT_FOUND');
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe('OPS_HOST_NOT_FOUND');
   });
 });

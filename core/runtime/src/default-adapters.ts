@@ -2,7 +2,7 @@
 
 import { findDiscoveredAdapter, type DiscoveredAdapter } from './discover-adapters.js';
 import { resolveRuntimeStatePath } from '@kb-labs/core-project-registry';
-import { ADAPTER_DEFAULTS, type AdapterSlot } from '@kb-labs/core-platform';
+import { ADAPTER_DEFAULTS, type AdapterDefault, type AdapterSlot } from '@kb-labs/core-platform';
 import { ADAPTER_CONFIG_KEYS, type AdapterValue, type AdaptersConfig } from './config.js';
 
 export interface ResolvedAdapterConfig {
@@ -99,7 +99,8 @@ export function resolveDiscoveredAdapterDefaults(
       if (!config) {
         throw new Error(defaultMappingError(adapter.packageName, slot));
       }
-      if (config.value) {continue;}
+      if (config.value !== undefined) {continue;}
+      if ((ADAPTER_DEFAULTS[slot as AdapterSlot] as AdapterDefault | undefined)?.preferInstalledDefault === false) {continue;}
       const candidates = defaults.get(slot) ?? [];
       candidates.push(adapter);
       defaults.set(slot, candidates);
@@ -107,7 +108,8 @@ export function resolveDiscoveredAdapterDefaults(
   }
 
   for (const [slot, candidates] of defaults) {
-    if (configuredAdapterForSlot(slot, adapters)?.value) {continue;}
+    if (configuredAdapterForSlot(slot, adapters)?.value !== undefined) {continue;}
+    if ((ADAPTER_DEFAULTS[slot as AdapterSlot] as AdapterDefault | undefined)?.preferInstalledDefault === false) {continue;}
     if (candidates.length !== 1) {
       throw new Error(`Multiple installed adapters declare ${slot} as a default: ${candidates.map(candidate => candidate.packageName).join(', ')}. Bind one with \`kb adapter bind ${slot} <package>\`.`);
     }
@@ -137,7 +139,18 @@ export function resolveDiscoveredAdapterDefaults(
     const resolved = findDiscoveredAdapter(adapterPath, discovered);
     const adapter = resolved?.adapter;
     if (!adapter) {continue;}
-    const manifest = adapter.entrypointManifests?.[resolved.subpath] ?? adapter.module.manifest;
+    let effectiveSubpath = resolved.subpath;
+    if (!effectiveSubpath) {
+      const defaultEntrypoint = resolveDefaultSubpathForConfigKey(adapter.module.manifest.defaultFor, configKey);
+      if (defaultEntrypoint && defaultEntrypoint.length > 0) {
+        effectiveSubpath = defaultEntrypoint.join('/');
+        const rewrittenPath = [adapter.packageName, effectiveSubpath].join('/');
+        adapters[configKey as keyof AdaptersConfig] = Array.isArray(configured)
+          ? [rewrittenPath, ...configured.slice(1)]
+          : rewrittenPath;
+      }
+    }
+    const manifest = adapter.entrypointManifests?.[effectiveSubpath] ?? adapter.module.manifest;
     adapterOptions[configKey] = {
       ...declaredDefaults(manifest, projectRoot),
       ...asRecord(adapterOptions[configKey]),
@@ -146,6 +159,22 @@ export function resolveDiscoveredAdapterDefaults(
 
   return { adapters, adapterOptions };
 
+}
+
+function resolveDefaultSubpathForConfigKey(
+  defaultFor: Readonly<Record<string, readonly string[]>> | undefined,
+  configKey: string,
+): readonly string[] | undefined {
+  if (!defaultFor) {return undefined;}
+  const direct = defaultFor[configKey];
+  if (Array.isArray(direct) && direct.length > 0) {return direct;}
+  for (const [slot, mapping] of Object.entries(ADAPTER_CONFIG_KEYS)) {
+    if ((mapping.keys as readonly string[]).includes(configKey)) {
+      const entry = defaultFor[slot];
+      if (Array.isArray(entry) && entry.length > 0) {return entry;}
+    }
+  }
+  return undefined;
 }
 
 function defaultMappingError(packageName: string, slot: string): string {

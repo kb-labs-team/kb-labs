@@ -177,6 +177,7 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
         const list = await get<{
           entries?: Array<{
             id: string;
+            package?: string;
             version?: string;
             primaryKind?: string;
             source?: string;
@@ -185,7 +186,10 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
             link?: string;
           }>;
         }>('/packages', query);
-        const installed = (list.entries ?? []).find((entry) => entry.id === packageId);
+        const installed = (list.entries ?? []).find(
+          (entry) => entry.id === packageId || entry.package === packageId,
+        );
+        const resolvedId = installed?.id ?? packageId;
         const resolvedVersion = flags.version ?? installed?.version;
         const resolvedSha = flags.sha256 ?? installed?.artifactSha256;
         const resolvedPath = flags.path ?? installed?.link ?? installed?.resolvedPath;
@@ -209,10 +213,10 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
         }
         const resolvedKind = flags.kind ?? installed?.primaryKind ?? 'plugin';
         const resolvedPermissions = resolvedKind === 'plugin'
-          ? await resolvePluginManifestPermissions(packageId, scopeCtx.scope, effectiveProjectId)
+          ? await resolvePluginManifestPermissions(resolvedId, scopeCtx.scope, effectiveProjectId)
           : undefined;
         const res = await post<{ data?: { grant?: unknown }; grant?: unknown }>('/trust/grant', {
-          id: packageId,
+          id: resolvedId,
           kind: resolvedKind,
           scope: scopeCtx.scope,
           ...(scopeCtx.scope === 'project' && effectiveProjectId ? { projectId: effectiveProjectId } : {}),

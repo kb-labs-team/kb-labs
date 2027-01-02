@@ -34,20 +34,17 @@ export function extractOverrides(flags: Record<string, unknown>): CliOverrides {
 export function formatOpsFailure(err: unknown) {
   if (err instanceof OpsError) {
     return {
-      exitCode: 1,
-      result: { ok: false, error: err.toEnvelope() },
+      ok: false as const,
+      error: err.toEnvelope(),
     };
   }
   const message = err instanceof Error ? err.message : String(err);
   return {
-    exitCode: 1,
-    result: {
-      ok: false,
-      error: {
-        code: 'OPS_INTERNAL_ERROR',
-        message,
-        hint: 'Check ops configuration, SSH connectivity, and platform logs.',
-      },
+    ok: false as const,
+    error: {
+      code: 'OPS_INTERNAL_ERROR',
+      message,
+      hint: 'Check ops configuration, SSH connectivity, and platform logs.',
     },
   };
 }
