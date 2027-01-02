@@ -1759,6 +1759,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           primaryKind,
           provides,
           enabled: existingEntry?.enabled ?? true,
+          package: prepared.id,
         });
         await addToMarketplaceLockAtPath(lockPath, canonicalId, entry, ctx.scope);
         await this.cacheManifest(scopeRoot, canonicalId, prepared.packageRoot, primaryKind, prepared.integrity, undefined, ctx.scope, lockPath);

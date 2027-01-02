@@ -94,14 +94,10 @@ describe('ops.diff CLI', () => {
     const ctx = makeCtx(exec);
     await collectCmd.execute(ctx, { flags: { mode: 'fast', json: true } });
 
-    const res = (await diffCmd.execute(ctx, { flags: { since: '24h', json: true } })) as {
-      exitCode: number;
-      result: { since: string; diffs: unknown[] };
-    };
+    const res = (await diffCmd.execute(ctx, { flags: { since: '24h', json: true } })) as { since: string; diffs: unknown[] };
 
-    expect(res.exitCode).toBe(0);
-    expect(res.result.since).toBe('24h');
-    expect(res.result.diffs).toEqual([]);
+    expect(res.since).toBe('24h');
+    expect(res.diffs).toEqual([]);
   });
 
   // audit: ops-diff-two-snapshots
@@ -119,8 +115,6 @@ describe('ops.diff CLI', () => {
       await collectCmd.execute(ctx, { flags: { mode: 'fast', json: true } });
 
       const res = (await diffCmd.execute(ctx, { flags: { since: '1h', host: 'prod', json: true } })) as {
-        exitCode: number;
-        result: {
           since: string;
           diffs: Array<{
             hostId: string;
@@ -131,13 +125,11 @@ describe('ops.diff CLI', () => {
             };
           }>;
         };
-      };
 
-      expect(res.exitCode).toBe(0);
-      expect(res.result.since).toBe('1h');
-      expect(res.result.diffs).toHaveLength(1);
-      expect(res.result.diffs[0]?.hostId).toBe('prod');
-      expect(res.result.diffs[0]?.containers.changed[0]).toMatchObject({
+      expect(res.since).toBe('1h');
+      expect(res.diffs).toHaveLength(1);
+      expect(res.diffs[0]?.hostId).toBe('prod');
+      expect(res.diffs[0]?.containers.changed[0]).toMatchObject({
         name: 'api',
         imageDigestChanged: true,
         restartDelta: 2,

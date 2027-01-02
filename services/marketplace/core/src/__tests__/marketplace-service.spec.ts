@@ -3583,4 +3583,29 @@ describe('MarketplaceService Registry signature policy', () => {
     expect(JSON.stringify(entry)).not.toContain('super-secret-value-must-not-leak');
     expect(JSON.stringify(entry)).not.toContain('gpt-4o-mini');
   });
+
+  // case: S-350.4
+  it('records package identity for local adapter installs whose manifest id differs from package name', async () => {
+    const localAdapterDir = await createAdapterDir(tmpDir, 'custom-adapter', '@vendor/custom-adapter', 'custom-adapter-id');
+    const service = new MarketplaceService({
+      platformRoot: tmpDir,
+      allowLocalPaths: true,
+      strategies: [{
+        kind: 'adapter',
+        detectKind: async () => 'adapter',
+        extractProvides: async () => ['adapter'],
+        resolveId: async () => 'custom-adapter-id',
+      }],
+      sources: [],
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async () => null,
+    });
+
+    await service.install({ scope: 'platform' }, [localAdapterDir]);
+    const lock = await readMarketplaceLock(tmpDir, new DiagnosticCollector());
+    expect(lock?.adapters?.['custom-adapter-id']).toMatchObject({
+      package: '@vendor/custom-adapter',
+      source: 'local',
+    });
+  });
 });

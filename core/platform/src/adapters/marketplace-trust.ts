@@ -490,7 +490,8 @@ export function getInstalledAdapterTrustBlockReason(
     return `Marketplace lockfile at ${lockPath} is malformed; blocking adapter ${id} before dynamic import.`;
   }
   const adapters = isRecord(parsed.adapters) ? parsed.adapters : undefined;
-  const entry = adapters?.[id];
+  const entry = adapters?.[id]
+    ?? (adapters ? Object.values(adapters).find((candidate) => isRecord(candidate) && candidate.package === id) : undefined);
   if (!isRecord(entry)) {
     return undefined;
   }

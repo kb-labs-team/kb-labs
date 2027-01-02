@@ -52,7 +52,9 @@ function resolveLockfileAdapterPackageRoot(name: string, platformRoot: string): 
     if (!isRecord(parsed)) {return undefined;}
     const adapters = isRecord(parsed.adapters) ? parsed.adapters : undefined;
     const installed = isRecord(parsed.installed) ? parsed.installed : undefined;
-    const entry = adapters?.[name] ?? installed?.[name];
+    const entry = adapters?.[name]
+      ?? (adapters ? Object.values(adapters).find((candidate) => isRecord(candidate) && candidate.package === name) : undefined)
+      ?? installed?.[name];
     if (!isRecord(entry) || entry.enabled === false) {return undefined;}
     const isLocalLink = entry.source === 'local' && typeof entry.link === 'string';
     const rel = isLocalLink

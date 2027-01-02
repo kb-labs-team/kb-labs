@@ -2170,6 +2170,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       if (!docs || apps.length === 0) {
         return reply.send({ ok: true, data: { apps } });
       }
+      await quotaEngine?.ensureCollections();
       const summaries = await computeAppQuotaSummaries(
         docs,
         effectiveInstallationId,
