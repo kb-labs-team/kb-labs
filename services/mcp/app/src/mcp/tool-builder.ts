@@ -5,6 +5,7 @@
  * Tier-1 + Tier-2 Plugin RBAC (`plugin:<id>:access` + `requiredPermissions`).
  */
 
+import { createHash } from 'node:crypto';
 import { generateCommandSchema } from '@kb-labs/cli-commands';
 import {
   permissionSetAllows,
@@ -80,6 +81,13 @@ export class McpToolCollisionError extends Error {
 }
 
 /**
+ * Hard character budget for emitted MCP tool names so external runners that
+ * prepend `mcp_<slot>_` or `mcp__<slot>__` with a compact `kb-<hash6>` slot
+ * remain strictly within the 64-character LLM tool-name API ceiling.
+ */
+export const MAX_MCP_TOOL_NAME_LENGTH = 48;
+
+/**
  * Make a plugin ID safe for use in MCP tool names.
  * Strips the leading `@` from scoped npm packages and replaces `/` with `-`.
  * Example: "@kb-labs/commit" → "kb-labs-commit", "my-plugin" → "my-plugin".
@@ -92,12 +100,49 @@ function sanitizePluginId(pluginId: string): string {
     .replace(/[^a-zA-Z0-9-]/g, '-'); // replace any other unsafe chars
 }
 
+function sanitizeCommandSegment(commandPath: string): string {
+  return commandPath
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
 /**
- * Build a collision-safe MCP tool name: `{pluginId}__{command_path}`.
- * The plugin segment is sanitized so npm scope chars (@, /) are removed.
+ * Build a collision-safe, budget-bounded MCP tool name (`^[a-zA-Z0-9_-]{1,48}$`).
+ * Preserves `{sanitizedPluginId}__{sanitizedCommandPath}` whenever it fits
+ * within `MAX_MCP_TOOL_NAME_LENGTH`; otherwise compacts deterministically:
+ *  1. Strip leading `kb-labs-` scope prefix.
+ *  2. Strip duplicate leading command segment matching the plugin's trailing segment.
+ *  3. Truncate to 41 chars (trimming trailing `_-`) + `_` + 6-hex SHA-256 of canonical name.
  */
 export function mcpToolName(pluginId: string, commandPath: string): string {
-  return `${sanitizePluginId(pluginId)}__${commandPath.trim().replace(/\s+/g, '_')}`;
+  const sanitizedPlugin = sanitizePluginId(pluginId);
+  const sanitizedCommand = sanitizeCommandSegment(commandPath);
+  const fullName = `${sanitizedPlugin}__${sanitizedCommand}`;
+  if (fullName.length <= MAX_MCP_TOOL_NAME_LENGTH) {
+    return fullName;
+  }
+
+  const shortPlugin = sanitizedPlugin.replace(/^kb-labs-/, '');
+  let candidate = `${shortPlugin}__${sanitizedCommand}`;
+  if (candidate.length <= MAX_MCP_TOOL_NAME_LENGTH) {
+    return candidate;
+  }
+
+  const lastSegment = shortPlugin.split('-').at(-1);
+  if (lastSegment && sanitizedCommand.startsWith(`${lastSegment}_`)) {
+    const dedupedCommand = sanitizedCommand.slice(lastSegment.length + 1);
+    if (dedupedCommand.length > 0) {
+      candidate = `${shortPlugin}__${dedupedCommand}`;
+      if (candidate.length <= MAX_MCP_TOOL_NAME_LENGTH) {
+        return candidate;
+      }
+    }
+  }
+
+  const hash6 = createHash('sha256').update(fullName, 'utf8').digest('hex').slice(0, 6);
+  const prefix = candidate.slice(0, MAX_MCP_TOOL_NAME_LENGTH - 7).replace(/[_-]+$/, '');
+  return `${prefix}_${hash6}`;
 }
 
 /**

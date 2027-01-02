@@ -233,4 +233,135 @@ rl.on('line', (line) => {
     expect(result.success).toBe(false);
     expect(result.error).toContain('boom from server');
   });
+
+  it('sanitizes dotted/>64-char MCP wire names, emits MCP metadata/args, replies -32601 to unknown server requests, and captures redacted stderr', async () => {
+    const dir = makeTempDir('kb-codex-mcp-');
+    const longMcpTool = 'kb_labs_steward__steward_commitment_reminder_update_extra';
+    const mcpPackA: ToolPack = {
+      id: 'mcp:kb-server',
+      source: 'mcp',
+      mcpServerId: 'kb-server',
+      namespace: 'mcp.kb-server',
+      version: '1.0.0',
+      priority: 30,
+      conflictPolicy: 'namespace-prefix',
+      tools: [{
+        mcpOperation: 'direct',
+        readOnly: true,
+        definition: {
+          type: 'function',
+          function: {
+            name: longMcpTool,
+            description: 'Long MCP tool A',
+            parameters: { type: 'object', properties: { query: { type: 'string' } } },
+          },
+        },
+        execute: async (input: Record<string, unknown>) => ({
+          success: true,
+          output: `mcp-ok:${String(input.query ?? '')}`,
+        }),
+      }],
+    };
+    const mcpPackB: ToolPack = {
+      id: 'mcp:kb-other',
+      source: 'mcp',
+      mcpServerId: 'kb-other',
+      namespace: 'mcp.kb-other',
+      version: '1.0.0',
+      priority: 30,
+      conflictPolicy: 'namespace-prefix',
+      tools: [{
+        mcpOperation: 'direct',
+        readOnly: true,
+        definition: {
+          type: 'function',
+          function: {
+            name: longMcpTool,
+            description: 'Long MCP tool B (forces mcp.kb-server.<tool>)',
+            parameters: { type: 'object', properties: {} },
+          },
+        },
+        execute: async () => ({ success: true, output: 'other' }),
+      }],
+    };
+    const server = makeFakeCodexServer(dir, `
+import { createInterface } from 'node:readline';
+const rl = createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+let mcpWireName = '';
+let unsupportedReply = null;
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.id === 1) {
+    send({ id: 1, result: { ok: true } });
+  } else if (msg.id === 2) {
+    const names = msg.params.dynamicTools.map((t) => t.name);
+    if (names.some((n) => !/^[a-zA-Z0-9_-]{1,64}$/.test(n))) {
+      process.stderr.write('invalid wire name in dynamicTools\\n');
+      process.exit(1);
+    }
+    mcpWireName = names.find((n) => n.startsWith('mcp_kb-server_')) || '';
+    send({ id: 2, result: { isolatedDynamicTools: true, thread: { id: 'thr-2' } } });
+  } else if (msg.id === 3) {
+    send({ id: 3, result: { turn: { id: 'trn-2' } } });
+    send({ id: 77, method: 'experimental/unknownPing', params: {} });
+  } else if (msg.id === 77) {
+    unsupportedReply = msg.error;
+    send({
+      id: 99,
+      method: 'item/tool/call',
+      params: { threadId: 'thr-2', turnId: 'trn-2', callId: 'call-mcp-1', tool: mcpWireName, arguments: { query: 'hello' } },
+    });
+  } else if (msg.id === 99) {
+    send({
+      method: 'item/completed',
+      params: { threadId: 'thr-2', turnId: 'trn-2', item: { type: 'agentMessage', phase: 'final_answer', text: 'ERR=' + String(unsupportedReply?.code) + ':' + msg.result.contentItems[0].text } },
+    });
+    send({ method: 'turn/completed', params: { threadId: 'thr-2', turn: { id: 'trn-2', status: 'completed' } } });
+  }
+});
+`);
+
+    const events: AgentEvent[] = [];
+    let attached: ChildProcess | null = null;
+    const ac = new AbortController();
+    const result = await runIsolatedTurn(
+      server,
+      makeConfig(dir, (e) => { events.push(e); }),
+      { packs: [makeCorePack(), mcpPackA, mcpPackB], confirm: async () => true },
+      'Call MCP',
+      ac.signal,
+      (child) => { attached = child; },
+      () => { ac.abort(); },
+      () => { attached?.kill('SIGKILL'); },
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.summary).toBe('ERR=-32601:mcp-ok:hello');
+    const toolStart = events.find((e) => e.type === 'tool:start');
+    expect((toolStart?.data as { input?: Record<string, unknown> })?.input).toEqual({ query: 'hello' });
+    expect((toolStart?.data as { metadata?: Record<string, unknown> })?.metadata).toEqual({
+      mcpServerId: 'kb-server',
+      mcpOperation: 'direct',
+    });
+
+    const fakeToken = ['kbl', 'pat', 'secretvalue1234567890'].join('_');
+    const stderrServer = makeFakeCodexServer(dir, `
+process.stderr.write('fatal auth error ' + ${JSON.stringify(fakeToken)} + '\\n');
+process.exit(1);
+`);
+    const stderrResult = await runIsolatedTurn(
+      stderrServer,
+      makeConfig(dir, () => {}),
+      { packs: [makeCorePack()], confirm: async () => true },
+      'Fail',
+      new AbortController().signal,
+      () => {},
+      () => {},
+      () => {},
+    );
+    expect(stderrResult.success).toBe(false);
+    expect(stderrResult.error).toContain('fatal auth error');
+    expect(stderrResult.error).not.toContain(fakeToken);
+  });
 });

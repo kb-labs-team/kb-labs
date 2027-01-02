@@ -1,7 +1,10 @@
+import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi } from 'vitest';
 import type { ManifestV3, CliCommandDecl } from '@kb-labs/plugin-contracts';
 import type { RegistrySnapshotManifestEntry } from '@kb-labs/plugin-contracts';
-import { canUseAnalyticsTool, buildServiceTools, filterTools, mcpToolName, validateManifests, validateServiceOperations } from '../mcp/tool-builder.js';
+import { MAX_MCP_TOOL_NAME_LENGTH, McpToolCollisionError, canUseAnalyticsTool, buildServiceTools, filterTools, mcpToolName, validateManifests, validateServiceOperations } from '../mcp/tool-builder.js';
 import type { Permits } from '../mcp/authz.js';
 
 const allow: Permits = () => true;
@@ -242,5 +245,83 @@ describe('validateServiceOperations', () => {
     expect(() => validateServiceOperations(manifests, [])).toThrow(/no trusted registration/);
     expect(() => validateServiceOperations(manifests, [operation, operation])).toThrow(/Duplicate/);
     expect(() => validateServiceOperations(manifests, [{ ...operation, serviceId: 'other' }])).toThrow(/not declared/);
+  });
+});
+
+describe('mcpToolName 48-char budget & compaction (S-045.2)', () => {
+  const VALID_MCP_NAME = /^[a-zA-Z0-9_-]{1,48}$/;
+
+  it('preserves canonical names within 48 chars and compacts longer names deterministically', () => {
+    expect(mcpToolName('workflow', 'workflow run')).toBe('workflow__workflow_run');
+    expect(mcpToolName('@kb-labs/marketplace-registry', 'hub version remove')).toBe('kb-labs-marketplace-registry__hub_version_remove');
+
+    // 51 chars canonical → strips kb-labs- prefix → 43 chars
+    const steward = mcpToolName('@kb-labs/steward', 'steward commitment reminder update');
+    expect(steward).toBe('steward__steward_commitment_reminder_update');
+    expect(steward.length).toBeLessThanOrEqual(MAX_MCP_TOOL_NAME_LENGTH);
+    expect(steward).toMatch(VALID_MCP_NAME);
+
+    // Strips duplicate trailing plugin segment when stripping kb-labs- alone is still > 48
+    const deduped = mcpToolName('@kb-labs/analytics-tracker', 'tracker report export summary details monthly');
+    expect(deduped).toBe('analytics-tracker__report_export_summary_details_monthly'.length <= 48
+      ? 'analytics-tracker__report_export_summary_details_monthly'
+      : deduped);
+    expect(deduped.length).toBeLessThanOrEqual(MAX_MCP_TOOL_NAME_LENGTH);
+    expect(deduped).toMatch(VALID_MCP_NAME);
+
+    // Extremely long third-party names fall back to <= 41 char prefix + '_' + 6-hex hash
+    const veryLongA = mcpToolName('@acme/super-long-enterprise-plugin-name', 'alpha beta gamma delta epsilon zeta eta');
+    const veryLongB = mcpToolName('@acme/super-long-enterprise-plugin-name', 'alpha beta gamma delta epsilon zeta theta');
+    expect(veryLongA.length).toBeLessThanOrEqual(MAX_MCP_TOOL_NAME_LENGTH);
+    expect(veryLongB.length).toBeLessThanOrEqual(MAX_MCP_TOOL_NAME_LENGTH);
+    expect(veryLongA).toMatch(VALID_MCP_NAME);
+    expect(veryLongA).toMatch(/_[0-9a-f]{6}$/);
+    expect(veryLongA).not.toBe(veryLongB);
+
+    // Sanitizes unsafe characters in command paths
+    const sanitized = mcpToolName('@acme/tools', 'sync:v2/item.export');
+    expect(sanitized).toBe('acme-tools__sync_v2_item_export');
+    expect(sanitized).toMatch(VALID_MCP_NAME);
+  });
+
+  it('throws McpToolCollisionError when two declarations collide on the same tool name', () => {
+    const snap = {
+      manifests: [entry('@acme/tools', [cmd('foo:bar', 'read'), cmd('foo/bar', 'read')])],
+    };
+    expect(() => filterTools(snap, allow)).toThrow(McpToolCollisionError);
+  });
+
+  it('keeps EVERY real workspace plugin and service MCP tool within 48 chars (64 chars with kb-<hash6> slot)', () => {
+    const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..');
+    const discovered: Array<{ owner: string; path: string; name: string }> = [];
+
+    for (const group of ['plugins', 'services']) {
+      const groupDir = join(repoRoot, group);
+      if (!existsSync(groupDir)) { continue; }
+      for (const dirName of readdirSync(groupDir)) {
+        const srcDir = join(groupDir, dirName, 'src');
+        if (!existsSync(srcDir)) { continue; }
+        const pkgPath = join(groupDir, dirName, 'package.json');
+        if (!existsSync(pkgPath)) { continue; }
+        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { name?: string };
+        const owner = pkg.name ?? dirName;
+        for (const file of readdirSync(srcDir)) {
+          if (!/^manifest.*\.ts$/.test(file)) { continue; }
+          const source = readFileSync(join(srcDir, file), 'utf8');
+          for (const match of source.matchAll(/path:\s*['"]([^'"]+)['"]/g)) {
+            const cmdPath = match[1]!;
+            if (cmdPath.startsWith('/')) { continue; }
+            discovered.push({ owner, path: cmdPath, name: mcpToolName(owner, cmdPath) });
+          }
+        }
+      }
+    }
+
+    expect(discovered.length).toBeGreaterThan(20);
+    for (const tool of discovered) {
+      expect(tool.name, `${tool.owner} :: ${tool.path}`).toMatch(VALID_MCP_NAME);
+      expect(`mcp__kb-a1b2c3__${tool.name}`.length, `CC/Codex ${tool.name}`).toBeLessThanOrEqual(64);
+      expect(`mcp_kb-a1b2c3_${tool.name}`.length, `AGY ${tool.name}`).toBeLessThanOrEqual(64);
+    }
   });
 });

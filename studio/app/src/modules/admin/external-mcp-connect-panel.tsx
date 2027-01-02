@@ -225,13 +225,13 @@ export function ExternalMcpConnectPanel({
 
   const activeSlotName = React.useMemo(() => {
     if (!projectId) {
-      return 'kb-labs';
+      return 'kb';
     }
     if (activeClientStatus?.slotName) {
       return activeClientStatus.slotName;
     }
-    return buildExternalMcpSlotName(projectId, connectProject?.name);
-  }, [activeClientStatus, projectId, connectProject?.name]);
+    return buildExternalMcpSlotName(projectId);
+  }, [activeClientStatus, projectId]);
 
   const activeEnvVarName = React.useMemo(() => {
     if (!projectId) {

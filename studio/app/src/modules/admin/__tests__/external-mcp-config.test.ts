@@ -17,9 +17,9 @@ describe('external-mcp-config (S-413.1 / S-413.2 / S-413.8)', () => {
       const expected = createHash('sha256').update(sample, 'utf8').digest('hex').slice(0, 8);
       expect(sha256Hex8(sample)).toBe(expected);
     }
-    const slot = buildExternalMcpSlotName('prj_demo', 'Very Long Project Name That Exceeds Twenty Four Chars');
-    expect(slot).toMatch(/^kb-labs-[a-z0-9-]+-[0-9a-f]{8}$/);
-    expect(slot.length).toBeLessThanOrEqual(48);
+    const slot = buildExternalMcpSlotName('prj_demo');
+    expect(slot).toMatch(/^kb-[0-9a-f]{6}$/);
+    expect(slot.length).toBe(9);
 
     expect(buildExternalMcpEnvVarName('prj_demo', 'shared')).toBe('KB_MCP_TOKEN');
     const isoEnv = buildExternalMcpEnvVarName('prj_demo', 'isolated');
@@ -57,7 +57,7 @@ describe('external-mcp-config (S-413.1 / S-413.2 / S-413.8)', () => {
     const agy = generateExternalMcpConfig('agy', url, { authRequired: true });
     expect(agy.configPathHint).toBe('~/.gemini/config/mcp_config.json');
     expect(agy.config).toContain('"serverUrl"');
-    expect(agy.command).toContain(`agy mcp add --type http --header 'Authorization: Bearer \${KB_MCP_TOKEN}' 'kb-labs' '${url}'`);
+    expect(agy.command).toContain(`agy mcp add --type http --header 'Authorization: Bearer \${KB_MCP_TOKEN}' 'kb' '${url}'`);
 
     const custom = generateExternalMcpConfig('codex', url, {
       authRequired: true,
@@ -66,6 +66,12 @@ describe('external-mcp-config (S-413.1 / S-413.2 / S-413.8)', () => {
     });
     expect(custom.config).toContain('[mcp_servers.kb-labs-demo-12345678]');
     expect(custom.config).toContain('bearer_token_env_var = "KB_MCP_TOKEN_DEMO_12345678"');
+
+    const quotedToml = generateExternalMcpConfig('codex', url, {
+      authRequired: true,
+      serverName: 'kb.dotted',
+    });
+    expect(quotedToml.config).toContain('[mcp_servers."kb.dotted"]');
 
     const cursor = generateExternalMcpConfig('cursor', url, { authRequired: true });
     expect(cursor.config).toContain('"type": "http"');

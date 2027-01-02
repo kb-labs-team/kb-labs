@@ -16,6 +16,7 @@ import { getBackendCapabilities } from './registry.js';
 import { getCliBackendEntry, type AgentBackendId, type AgentsBackendsConfig, type BackendModelOption } from './types.js';
 
 export const BACKEND_VERIFY_TIMEOUT_MS = 10_000;
+export const AGY_VERIFY_TIMEOUT_MS = 20_000;
 export const BACKEND_VERIFY_CACHE_TTL_MS = 30 * 60_000;
 
 export function buildVerifyCacheKey(
@@ -115,7 +116,8 @@ export async function verifyCliBackend(options: {
     };
   }
 
-  const timeoutMs = Math.min(Math.max(options.timeoutMs ?? BACKEND_VERIFY_TIMEOUT_MS, 250), BACKEND_VERIFY_TIMEOUT_MS);
+  const maxTimeout = backendId === 'agy' ? AGY_VERIFY_TIMEOUT_MS : BACKEND_VERIFY_TIMEOUT_MS;
+  const timeoutMs = Math.min(Math.max(options.timeoutMs ?? maxTimeout, 250), maxTimeout);
   const policyRevision = computeRunnerPolicyRevision(config, backendId);
   const dedupeKey = `${backendId}:${executable}:${policyRevision}`;
   const existing = inflightVerifications.get(dedupeKey);

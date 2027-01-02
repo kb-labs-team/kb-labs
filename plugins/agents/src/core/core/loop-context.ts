@@ -240,6 +240,11 @@ export class LoopContextImpl implements LoopContext {
   async executeTools(calls: ToolCallInput[]): Promise<ToolOutput[]> {
     // Only adjacent, explicitly read-only and concurrent-safe calls may overlap.
     // Every other call is a barrier for the groups on either side.
+    const canonicalCalls = calls.map(call => {
+      if (!this.toolLoading) { return call; }
+      const internal = this.toolLoading.fromWire(call.name);
+      return internal === call.name ? call : { ...call, name: internal };
+    });
     const outputs: ToolOutput[] = [];
     let index = 0;
     const canOverlap = (call: ToolCallInput): boolean => {
@@ -253,20 +258,20 @@ export class LoopContextImpl implements LoopContext {
       return this._executeSingleTool(call);
     };
 
-    while (index < calls.length) {
+    while (index < canonicalCalls.length) {
       const start = index++;
-      if (canOverlap(calls[start]!)) {
-        while (index < calls.length && canOverlap(calls[index]!)) { index++; }
+      if (canOverlap(canonicalCalls[start]!)) {
+        while (index < canonicalCalls.length && canOverlap(canonicalCalls[index]!)) { index++; }
       }
-      const results = await Promise.allSettled(calls.slice(start, index).map(execute));
+      const results = await Promise.allSettled(canonicalCalls.slice(start, index).map(execute));
       for (const result of results) {
         if (result.status === 'rejected') { throw result.reason; }
         outputs.push(result.value);
       }
     }
 
-    for (let i = 0; i < calls.length; i++) {
-      const call = calls[i]!;
+    for (let i = 0; i < canonicalCalls.length; i++) {
+      const call = canonicalCalls[i]!;
       const out = outputs[i]!;
 
       // Preserve the registered name even when the provider uses opaque IDs.
@@ -289,7 +294,8 @@ export class LoopContextImpl implements LoopContext {
   /** Execute a single tool call with middleware hooks. */
   private async _executeSingleTool(call: ToolCallInput): Promise<ToolOutput> {
     const restricted = this.toolLoading?.unavailableReason(call.name);
-    if (!restricted && this.toolLoading && !this.advertisedTools.has(call.name)) {
+    const wireName = this.toolLoading?.toWire(call.name) ?? call.name;
+    if (!restricted && this.toolLoading && !this.advertisedTools.has(wireName) && !this.advertisedTools.has(call.name)) {
       return { toolCallId: call.id, success: false, output: 'Tool is unavailable for this request. Use tool_search first.', error: 'Tool not advertised' };
     }
     const registered = this.executor.getToolManager().getTool(call.name);

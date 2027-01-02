@@ -101,7 +101,7 @@ export interface UsageLimitsProvider {
   refreshSnapshots?(context: LimitsContext, backendId: AgentBackendId): Promise<readonly UsageLimitSnapshot[]>;
 }
 
-export const LIMITS_PROBE_TIMEOUT_MS = 10_000;
+export const LIMITS_PROBE_TIMEOUT_MS = 20_000;
 export const LIMITS_CACHE_TTL_MS = 2 * 60_000;
 export const LIMITS_STALE_MAX_MS = 15 * 60_000;
 export const LIMITS_NEGATIVE_TTL_MS = 15_000;
@@ -291,10 +291,13 @@ export function computeEffectiveLimits(
       if (targetGroup && snap.modelGroup !== targetGroup) {
         return false;
       }
-      // If no specific model selected, consider all model groups for that runner? Prefer unknown rather than guessing a wrong group.
+      // If no specific model selected, prefer unknown rather than pooling distinct AGY model groups.
       if (!targetGroup && snapshots.some((s) => s.backendId === 'agy' && s.modelGroup)) {
-        return true;
+        return false;
       }
+    }
+    if (!targetBackend && snap.scope === 'runner') {
+      return false;
     }
     return true;
   });

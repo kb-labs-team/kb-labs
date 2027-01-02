@@ -157,7 +157,7 @@ function formatVendorValue(value: unknown): string {
   try { return JSON.stringify(value, null, 2); } catch { return String(value); }
 }
 
-function normalizeAgyToolCall(rawName: string, rawParams: unknown): {
+export function normalizeAgyToolCall(rawName: string, rawParams: unknown): {
   name: string;
   input: Record<string, unknown>;
   metadata?: ToolEventMetadata;
@@ -187,6 +187,16 @@ function normalizeAgyToolCall(rawName: string, rawParams: unknown): {
       };
     }
   }
+  const eagerMcpMatch = /^mcp_([a-zA-Z0-9][a-zA-Z0-9-]*)_([a-zA-Z0-9_-]+)$/.exec(rawName);
+  if (eagerMcpMatch) {
+    const server = eagerMcpMatch[1]!;
+    const tool = eagerMcpMatch[2]!;
+    return {
+      name: `mcp.${server}.${tool}`,
+      input: params,
+      metadata: { mcpServerId: server, mcpOperation: 'direct' },
+    };
+  }
   const input: Record<string, unknown> = { ...params };
   const pathVal = params.Path ?? params.TargetFile ?? params.DirectoryPath ?? params.SearchDirectory;
   if (typeof pathVal === 'string' && input.path === undefined) { input.path = pathVal; }
@@ -204,6 +214,7 @@ export class AgyCliRunner extends BaseCliAgentRunner {
   readonly agentId = 'agy-cli';
   readonly capabilities = AGY_BACKEND_CAPABILITIES;
   protected readonly defaultBinaryName = 'agy';
+  protected override readonly allowStreamedTextFallback = true;
 
   private activeTools = new Map<number, { id: string; name: string; metadata?: ToolEventMetadata; startedAt: number }>();
   private activeSubagents = new Map<string, { conversationId?: string; toolName?: string }>();

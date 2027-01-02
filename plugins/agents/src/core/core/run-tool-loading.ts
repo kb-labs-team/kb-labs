@@ -1,5 +1,6 @@
 import type { LLMTool } from '@kb-labs/sdk';
 import { ToolCatalog, TOOL_SEARCH_DEFINITION } from '../tools/tool-catalog.js';
+import { createWireToolRegistry, type WireToolRegistry } from '../tools/wire-tool-name.js';
 import type { ResolvedTool } from '../../contracts/tool-pack.js';
 import type { ToolManager } from '../tools/tool-manager.js';
 
@@ -7,6 +8,7 @@ import type { ToolManager } from '../tools/tool-manager.js';
 export class RunToolLoading {
   private readonly catalog: ToolCatalog;
   private readonly baseNames: ReadonlySet<string>;
+  private readonly wireRegistry: WireToolRegistry;
 
   private readonly restricted = new Map<string, string>();
 
@@ -24,6 +26,10 @@ export class RunToolLoading {
       eagerNames: execute ? [...eagerNames, 'fs_replace', 'fs_write'] : eagerNames,
     });
     this.baseNames = new Set(this.catalog.getVisibleTools().map(tool => tool.qualifiedName));
+    this.wireRegistry = createWireToolRegistry([
+      ...tools,
+      { qualifiedName: TOOL_SEARCH_DEFINITION.function.name },
+    ]);
     manager.register({
       id: 'tool-loading', namespace: 'tool-loading', version: '1.0.0', priority: 100,
       conflictPolicy: 'error',
@@ -66,16 +72,25 @@ export class RunToolLoading {
     return this.restricted.get(name);
   }
 
+  toWire(internalName: string): string {
+    return this.wireRegistry.toWire(internalName);
+  }
+
+  fromWire(wireName: string): string {
+    return this.wireRegistry.fromWire(wireName);
+  }
+
   getTools(): LLMTool[] {
     const tools = this.catalog.getVisibleTools().map(tool => ({
-      name: tool.qualifiedName,
+      name: this.wireRegistry.toWire(tool.qualifiedName),
       description: tool.definition.function.description,
       inputSchema: tool.definition.function.parameters,
     }));
     const search = TOOL_SEARCH_DEFINITION.function;
-    const base = tools.filter(tool => this.baseNames.has(tool.name));
-    const dynamic = tools.filter(tool => !this.baseNames.has(tool.name));
-    return [...base, { name: search.name, description: search.description, inputSchema: search.parameters }, ...dynamic];
+    const baseWireNames = new Set([...this.baseNames].map(name => this.wireRegistry.toWire(name)));
+    const base = tools.filter(tool => baseWireNames.has(tool.name));
+    const dynamic = tools.filter(tool => !baseWireNames.has(tool.name));
+    return [...base, { name: this.wireRegistry.toWire(search.name), description: search.description, inputSchema: search.parameters }, ...dynamic];
   }
 
   groups(): string[] {

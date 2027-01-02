@@ -91,6 +91,14 @@ describe('Usage Limits contract & AgyUsageLimitsProvider', () => {
     const claudeEffective = computeEffectiveLimits(snapshots, { backendId: 'agy', modelId: 'claude-opus-5-5-medium' });
     expect(claudeEffective.state).toBe('exhausted');
     expect(claudeEffective.retryAt).toBe('2027-01-03T00:00:00.000Z');
+
+    // When modelId is omitted for AGY, distinct model groups must NOT be pooled together.
+    const agyNoModel = computeEffectiveLimits(snapshots, { backendId: 'agy' });
+    expect(agyNoModel.state).toBe('unknown');
+
+    // When backendId is omitted, runner-scoped snapshots must not mark overall state exhausted.
+    const noBackend = computeEffectiveLimits(snapshots, {});
+    expect(noBackend.state).toBe('unknown');
   });
 
   it('never spawns on GET, deduplicates concurrent refresh, isolates scopes, and fails closed in secured mode', async () => {
