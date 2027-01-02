@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/studio-app/components/auth/owner-step-up-modal
  *
- * Owner reauthentication modal (`S-506.7`) supporting:
+ * Owner reauthentication modal (`S-507.7`) supporting:
  * - Password step-up via `POST /api/auth/reauthenticate`
  * - SSO-only step-up redirect preserving a non-secret draft in `sessionStorage`
  *   under `kb.auth.pendingDraft` with a 10-minute TTL (never storing `clientSecret`).

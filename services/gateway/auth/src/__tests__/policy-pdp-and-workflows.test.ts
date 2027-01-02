@@ -892,7 +892,7 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
     ).toBe(false);
   });
 
-  // case: S-506.11
+  // case: S-507.11
   it('immediately revokes idp-sync grants when provider instance is disabled and restores on re-enable', async () => {
     await idpGroupMappings.createMapping({
       mappingId: 'M-disable-test',
@@ -951,7 +951,7 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
     expect((await pdp.authorize(req)).allow).toBe(true);
   });
 
-  // case: S-506.9
+  // case: S-507.9
   it('fails closed with KB_AUTH_CONFIG_SYNC_FAILED if policy_revisions doc disappears in secured mode', async () => {
     const alice: AuthenticatedPrincipal = {
       kind: 'human',

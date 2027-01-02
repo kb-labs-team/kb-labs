@@ -828,7 +828,7 @@ async function safeGetOperationalState(
 
 /**
  * Execute a forced live operational probe (`{ forceRefresh: true }`) before
- * entering a DB write transaction (`S-506.8`). Any error, timeout, missing
+ * entering a DB write transaction (`S-507.8`). Any error, timeout, missing
  * `checkedAt`, or stale `checkedAt < probeStartedAt` is classified
  * `indeterminate` (never counted as proven-operational for anti-lockout).
  */

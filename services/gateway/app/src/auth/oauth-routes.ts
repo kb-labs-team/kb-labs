@@ -605,7 +605,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
         : null;
       const providerNamespaceId = instance?.providerNamespaceId ?? `${tenantId}:${id}`;
 
-      // Consume one-time HttpOnly `kb_invite_tx` cookie (zero `?inviteToken=` URL param, `S-506.13`).
+      // Consume one-time HttpOnly `kb_invite_tx` cookie (zero `?inviteToken=` URL param, `S-507.13`).
       let inviteTokenFromCookie: string | undefined;
       if (!isStepUpStart && !isLinkStart) {
         const cookies = getCookies(request);

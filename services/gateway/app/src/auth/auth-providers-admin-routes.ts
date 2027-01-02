@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/gateway-app/auth/auth-providers-admin-routes
  *
- * Clean Release 1 admin auth configuration routes (`S-506`):
+ * Clean Release 1 admin auth configuration routes (`S-507`):
  * - `GET    /api/v1/admin/auth/providers`       (`auth:providers:read`)
  * - `POST   /api/v1/admin/auth/providers`       (Owner + CSRF + step-up + expectedRevision)
  * - `PUT    /api/v1/admin/auth/providers/:id`   (Owner + CSRF + step-up + expectedRevision)

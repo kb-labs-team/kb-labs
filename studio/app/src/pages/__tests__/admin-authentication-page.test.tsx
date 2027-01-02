@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  *
- * Tests for AdminAuthenticationPage & OwnerStepUpModal draft persistence (`S-506`, `S-362.3`):
+ * Tests for AdminAuthenticationPage & OwnerStepUpModal draft persistence (`S-507`, `S-362.3`):
  * - Local solo mode renders honest explanation and makes ZERO `/api/v1/admin/auth/*` calls
  * - Org-admin gets read-only view (no Add OIDC provider button)
  * - Owner sees Add OIDC provider button, preset selector, and `Test connection` checklist

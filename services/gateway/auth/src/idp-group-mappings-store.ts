@@ -308,7 +308,7 @@ export class IdpGroupMappingsStore {
 
   /**
    * Disable every enabled mapping bound to `providerNamespaceId` (used when a
-   * UI-managed provider is deleted so stale grants never reactivate, `S-506.11`).
+   * UI-managed provider is deleted so stale grants never reactivate, `S-507.11`).
    */
   async disableMappingsForNamespace(
     tenantId: string,

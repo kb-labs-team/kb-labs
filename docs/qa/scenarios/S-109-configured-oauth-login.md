@@ -30,4 +30,4 @@ A secured deployment with an administrator-configured redirect identity provider
 
 ## References
 
-- [S-506](./S-506-admin-auth-ui-hardened-oidc-and-user-sso-ux.md)
+- [S-507](./S-507-admin-auth-ui-hardened-oidc-and-user-sso-ux.md)

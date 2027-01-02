@@ -2,7 +2,7 @@
  * @module @kb-labs/gateway-auth/auth-settings-store
  *
  * Tenant-level authentication provisioning & login UX policy store
- * (`auth_tenant_settings`, S-506.10).
+ * (`auth_tenant_settings`, S-507.10).
  */
 
 import type {

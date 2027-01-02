@@ -92,7 +92,7 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
     });
   });
 
-  // case: S-506.9
+  // case: S-507.9
   it('PolicyRevisionsStore fails closed when an initialized tenant is missing its revision doc', async () => {
     expect(await policyRevisions.getAuthoritativeRevision('tenant-missing')).toBeNull();
     await expect(policyRevisions.bumpRevision('tenant-missing')).rejects.toMatchObject({

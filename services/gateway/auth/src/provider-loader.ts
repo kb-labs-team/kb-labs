@@ -502,7 +502,7 @@ export interface BuildCandidateRegistryOptions
   extends Pick<LoadIdentityProvidersOptions, 'platformRoot' | 'packagePolicy'> {
   /**
    * When `true`, an empty `config` (`{}`) leaves the registry empty instead of
-   * silently falling back to `email-password` (`H1`, `S-506.8` SSO-only tenants).
+   * silently falling back to `email-password` (`H1`, `S-507.8` SSO-only tenants).
    */
   readonly allowEmpty?: boolean;
   /**
@@ -520,7 +520,7 @@ export interface BuildCandidateRegistryOptions
 }
 
 /**
- * Pure, side-effect-free candidate `ProviderRegistry` builder (`S-506.6`, `S-506.9`).
+ * Pure, side-effect-free candidate `ProviderRegistry` builder (`S-507.6`, `S-507.9`).
  * Validates schemas, `INV-15` package policy, and constructs adapters without
  * writing to `auth_provider_instances` or `policyRevisions`.
  */

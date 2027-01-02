@@ -305,7 +305,7 @@ export function LoginPage() {
     [providers],
   );
 
-  // Auto-redirect to the single operational SSO provider when configured (`S-506.6`).
+  // Auto-redirect to the single operational SSO provider when configured (`S-507.6`).
   React.useEffect(() => {
     if (
       autoRedirectTriggeredRef.current ||

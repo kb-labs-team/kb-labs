@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/gateway-auth/providers/oidc
  *
- * Hardened built-in generic OIDC redirect provider (ADR-0020 Step 5, S-506.2–S-506.5).
+ * Hardened built-in generic OIDC redirect provider (ADR-0020 Step 5, S-507.2–S-507.5).
  *
  * Security guarantees:
  * - Asymmetric alg allowlist (`RS256`, `RS384`, `RS512`, `ES256`, `ES384`, `PS256`);
@@ -383,7 +383,7 @@ export interface OidcConnectionTestResult {
 
 /**
  * Probe an OIDC provider configuration without saving it or mutating active state.
- * Never returns secrets or raw upstream response bodies (`S-506.5`).
+ * Never returns secrets or raw upstream response bodies (`S-507.5`).
  */
 export async function testOidcProviderConnection(
   rawConfig: unknown,

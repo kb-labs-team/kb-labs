@@ -6,7 +6,7 @@ import { createWorkflowDaemonRbacDeps } from '../rbac-deps.js';
 const TENANT = 'tenant-wf-rev';
 const PROJECT = 'proj-wf-rev';
 
-describe('Workflow Daemon RBAC provider revocation & strict revision fail-closed (S-506.9, S-506.11)', () => {
+describe('Workflow Daemon RBAC provider revocation & strict revision fail-closed (S-507.9, S-507.11)', () => {
   it('revokes idp-sync step authority immediately when provider is disabled and fails closed when policy revision disappears', async () => {
     const docs = createInMemoryDocumentDatabase();
     const rbac = createWorkflowDaemonRbacDeps(docs, undefined, {

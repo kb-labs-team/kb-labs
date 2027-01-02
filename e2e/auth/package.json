@@ -7,7 +7,7 @@
     "e2e:ui": "playwright test --ui",
     "e2e:headed": "playwright test --headed",
     "e2e:oauth": "playwright test -c playwright.oauth.config.ts",
-    "e2e:s506": "playwright test -c playwright.s506.config.ts"
+    "e2e:s507": "playwright test -c playwright.s507.config.ts"
   },
   "devDependencies": {
     "@kb-labs/adapters-sqlite": "workspace:*",

@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/studio-app/pages/account-identities-page
  *
- * Self-service sign-in methods page (`/account/identities`, `S-506.14`):
+ * Self-service sign-in methods page (`/account/identities`, `S-507.14`):
  * - Consumes `#linkProof=...` hash fragment on return from `/api/auth/oauth/:id/start?link=1`,
  *   clears the hash immediately via `history.replaceState`, and posts to
  *   `POST /auth/users/:id/identities`.
@@ -94,7 +94,7 @@ export function AccountIdentitiesPage() {
     return map;
   }, [allProviders]);
 
-  // Consume `#linkProof=...` once and immediately scrub it from browser history (`S-506.14`).
+  // Consume `#linkProof=...` once and immediately scrub it from browser history (`S-507.14`).
   React.useEffect(() => {
     if (!userId || proofHandledRef.current || typeof window === 'undefined') {
       return;

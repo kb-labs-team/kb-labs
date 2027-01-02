@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/studio-app/pages/admin-authentication-page
  *
- * Organization-global Authentication administration page (`/admin/authentication`, `S-506`):
+ * Organization-global Authentication administration page (`/admin/authentication`, `S-507`):
  * - Single hairline header with integrated URL-synced `UITabs` (`?tab=providers|provisioning|mappings`)
  * - In `local` solo mode: honest secured-mode explanation with zero `/api/v1/admin/auth/*` calls (`S-362.3`)
  * - Read-only view for `org-admin` (no provider/provisioning mutation CTAs)
@@ -145,7 +145,7 @@ export function AdminAuthenticationPage() {
   const passwordProvider = allProviders.find((p) => p.id === 'email-password');
   const externalProviders = allProviders.filter((p) => p.id !== 'email-password');
 
-  // Restore non-secret draft after SSO step-up redirect (`S-506.7`).
+  // Restore non-secret draft after SSO step-up redirect (`S-507.7`).
   React.useEffect(() => {
     if (isLocal || !data || pendingDraftCheckedRef.current) {
       return;

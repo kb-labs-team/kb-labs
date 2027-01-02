@@ -482,7 +482,7 @@ export function createAuthMiddleware(
     }
 
     // Reconcile replica-fresh runtime auth configuration BEFORE the first provider registry
-    // read, claimed-header stripping, and public-route early return (`S-506.9`).
+    // read, claimed-header stripping, and public-route early return (`S-507.9`).
     const isLivenessProbe = routePath === '/health' || routePath === '/ready';
     if (!isLivenessProbe && options.userAuth?.ensureAuthConfigFresh) {
       const hostHeader = typeof request.headers.host === 'string' ? request.headers.host : undefined;

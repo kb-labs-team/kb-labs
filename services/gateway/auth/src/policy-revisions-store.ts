@@ -46,7 +46,7 @@ export interface PolicyRevisionsStoreOptions {
 
 export interface BumpPolicyRevisionOptions {
   readonly tx?: IDocumentTransaction;
-  /** Optional optimistic-lock expected revision (`S-400.12`, `S-506.9`). */
+  /** Optional optimistic-lock expected revision (`S-400.12`, `S-507.9`). */
   readonly expectedRevision?: number;
   /** Error code emitted when `expectedRevision` conflicts with the stored revision. */
   readonly conflictCode?: 'KB_AUTH_PRIVILEGE_ESCALATION' | 'KB_AUTH_CONFIG_CONFLICT';
@@ -120,7 +120,7 @@ export class PolicyRevisionsStore {
 
   /**
    * Explicitly seed `policyRevision = 1` for a fresh or demonstrably pre-ADR-0063
-   * tenant (`S-506.9`, `S-400.16`). Never call silently on an initialized tenant.
+   * tenant (`S-507.9`, `S-400.16`). Never call silently on an initialized tenant.
    */
   async initializeForNewTenant(tenantId: string, tx?: IDocumentTransaction): Promise<number> {
     return this.ensureRevision(tenantId, tx);
@@ -158,7 +158,7 @@ export class PolicyRevisionsStore {
   /**
    * Atomically advance `policyRevision` for `tenantId`.
    * Fails closed (`KB_AUTH_CONFIG_SYNC_FAILED`) if no revision document exists
-   * (never silently reseeds an initialized tenant to `1`, `S-506.9`).
+   * (never silently reseeds an initialized tenant to `1`, `S-507.9`).
    * When `expectedRevision` is supplied, enforces compare-and-set optimistic locking.
    */
   async bumpRevision(

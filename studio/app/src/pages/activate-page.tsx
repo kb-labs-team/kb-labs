@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/studio-app/pages/activate-page
  *
- * Invite activation page (ADR-0020, evolved for `S-506.13`):
+ * Invite activation page (ADR-0020, evolved for `S-507.13`):
  *   - Injects `<meta name="referrer" content="no-referrer">`
  *   - Calls `POST /api/auth/invites/inspect` with `{ token }` on mount
  *   - Renders password form (`password`), SSO buttons (`sso-only`), or both (`any`)

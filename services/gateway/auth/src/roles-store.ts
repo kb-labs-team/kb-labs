@@ -386,7 +386,7 @@ export class RolesStore {
   /**
    * Idempotently add newly introduced built-in read permissions (such as
    * `auth:providers:read`) to previously persisted built-in `org-admin` role
-   * documents without touching custom roles (`S-506`, P1-09).
+   * documents without touching custom roles (`S-507`, P1-09).
    * Returns `true` when at least one role document was updated.
    */
   async syncBuiltInRolePermissions(

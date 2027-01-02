@@ -151,7 +151,7 @@ async function authenticateWsUpgrade(
   const userAuth = options?.userAuth;
   const hostHeader = typeof req.headers.host === 'string' ? req.headers.host : undefined;
 
-  // Reconcile replica-fresh runtime auth config BEFORE the first provider registry read (`S-506.9`).
+  // Reconcile replica-fresh runtime auth config BEFORE the first provider registry read (`S-507.9`).
   if (userAuth?.ensureAuthConfigFresh) {
     const resolvedTenant = userAuth.tenantResolver.resolve(hostHeader);
     const tenantId = resolvedTenant ?? userAuth.bootstrapTenantId ?? 'default';

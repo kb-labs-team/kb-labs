@@ -2,8 +2,8 @@
  * @module @kb-labs/studio-app/components/auth/oidc-provider-drawer
  *
  * Slide-over drawer for:
- * 1. Creating, editing, testing, and deleting UI-managed OIDC identity providers (`S-506.4`, `S-506.5`).
- * 2. Inspecting declarative config-managed OIDC providers and custom `IAuthAdapter` packages (`S-398`, `S-506.6`).
+ * 1. Creating, editing, testing, and deleting UI-managed OIDC identity providers (`S-507.4`, `S-507.5`).
+ * 2. Inspecting declarative config-managed OIDC providers and custom `IAuthAdapter` packages (`S-398`, `S-507.6`).
  */
 
 import * as React from 'react';

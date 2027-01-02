@@ -259,7 +259,7 @@ export interface InviteEligibilityContext {
 /**
  * Shared invite mode & provider eligibility check used at BOTH inspection
  * (`POST /auth/invites/inspect`, `start-sso`) AND transactional consumption
- * (`AccountResolver`, `UserAuthService.activate`, `S-506.13`).
+ * (`AccountResolver`, `UserAuthService.activate`, `S-507.13`).
  */
 export function assertInviteEligibleForMode(
   invite: Pick<InviteRecord, 'inviteId' | 'authMode' | 'allowedProviderNamespaces'>,

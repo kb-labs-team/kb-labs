@@ -245,7 +245,7 @@ export function useProjectAccessQuery<T extends { members?: unknown[] }>(
   });
 }
 
-// ── Authentication Admin & Self-Service Identities (`S-506`) ────────────────
+// ── Authentication Admin & Self-Service Identities (`S-507`) ────────────────
 
 export function useAdminAuthProvidersQuery(enabled = true) {
   return useQuery({

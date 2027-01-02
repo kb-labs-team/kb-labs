@@ -55,7 +55,7 @@ function makeDiscoveryFetch(issuer: string, healthyRef: { ok: boolean; staleChec
   }) as unknown as typeof globalThis.fetch;
 }
 
-describe('AuthConfigurationService & RuntimeAuthConfigManager (S-506)', () => {
+describe('AuthConfigurationService & RuntimeAuthConfigManager (S-507)', () => {
   let docs: IDocumentDatabase;
   let policyRevisions: PolicyRevisionsStore;
   let providerConfigs: AuthProviderConfigsStore;

@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  *
- * Tests for ActivatePage (ADR-0020 + `S-506.13`):
+ * Tests for ActivatePage (ADR-0020 + `S-507.13`):
  * - Calls `POST /api/auth/invites/inspect` on mount
  * - `meta referrer="no-referrer"` present in document
  * - `password` mode: password + confirm form -> `POST /api/auth/activate` -> `window.location.replace('/')`

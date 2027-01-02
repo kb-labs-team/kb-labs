@@ -39,7 +39,7 @@ interface TenantScopedDoc extends BaseDocument {
 
 /**
  * 3-state tenant classification run inside a single transaction BEFORE
- * `ensureBuiltInRoles` writes any role rows (`S-506.9`, v7 P1-1).
+ * `ensureBuiltInRoles` writes any role rows (`S-507.9`, v7 P1-1).
  */
 export async function classifyTenantRevisionState(
   tx: IDocumentTransaction,
@@ -122,7 +122,7 @@ export interface RbacStartupMigrationOptions {
   /**
    * When true for a tenant, skip Owner promotion and sticky ambiguity persistence
    * because first-install bootstrap (password or passwordless `ownerIdentity`) did
-   * not complete cleanly (`S-506`, `S-222.5`, `S-222.8`).
+   * not complete cleanly (`S-507`, `S-222.5`, `S-222.8`).
    */
   readonly skipOwnerPromotionTenants?: ReadonlySet<string>;
   readonly now?: () => number;
@@ -189,7 +189,7 @@ export async function runRbacStartupMigration(
       opts.docs,
       ensureSchemas,
       async (tx): Promise<TenantRbacMigrationResult> => {
-        // 1. Strict 3-state tenant classification BEFORE writing roles (`S-506.9`, v7 P1-1)
+        // 1. Strict 3-state tenant classification BEFORE writing roles (`S-507.9`, v7 P1-1)
         const tenantState = await classifyTenantRevisionState(tx, tenantId, opts.policyRevisions);
         if (tenantState === 'initialized-missing-revision') {
           throw new GatewayAuthError(
@@ -367,7 +367,7 @@ export async function runRbacStartupMigration(
           };
         }
 
-        // 4c. Bootstrap completion gate (`S-506`, `S-222.5`, `S-222.8`):
+        // 4c. Bootstrap completion gate (`S-507`, `S-222.5`, `S-222.8`):
         //     Do NOT persist sticky `owner-ambiguous` when password OR passwordless
         //     first-install bootstrap failed on this startup.
         if (opts.skipOwnerPromotionTenants?.has(tenantId)) {

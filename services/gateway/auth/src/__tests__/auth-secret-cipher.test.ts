@@ -24,7 +24,7 @@ afterEach(() => {
   }
 });
 
-describe('auth-secret-cipher (S-506.4)', () => {
+describe('auth-secret-cipher (S-507.4)', () => {
   it('round-trips AES-256-GCM secrets with unique random IVs per write', () => {
     const primaryKey = randomBytes(32).toString('hex');
     const cipher = createAuthSecretCipher({ primaryKey });

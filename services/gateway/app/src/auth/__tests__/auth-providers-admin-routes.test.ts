@@ -1,5 +1,5 @@
 /**
- * Milestone 3 route & boundary tests (`S-506`):
+ * Milestone 3 route & boundary tests (`S-507`):
  * - `GET/POST/PUT/DELETE /api/v1/admin/auth/providers` + `POST /test` + `GET/PUT /provisioning`
  * - Legacy bulk `PUT /api/v1/admin/auth/providers` removed (404)
  * - `POST /auth/invites/inspect` + `POST /auth/invites/start-sso` + ignored `?inviteToken=`
@@ -464,7 +464,7 @@ async function buildStack(opts?: {
   };
 }
 
-describe('Milestone 3 auth admin routes & contracts (S-506)', () => {
+describe('Milestone 3 auth admin routes & contracts (S-507)', () => {
   it('enforces RBAC, step-up, full OIDC CRUD, optimistic locking, immutable issuer, and removes legacy bulk PUT', async () => {
     const stack = await buildStack();
     const memberAuth = await stack.issueSession(stack.member.userId);

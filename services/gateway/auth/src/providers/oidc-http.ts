@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/gateway-auth/providers/oidc-http
  *
- * Hardened outbound HTTP transport for built-in OIDC (`S-506.5`):
+ * Hardened outbound HTTP transport for built-in OIDC (`S-507.5`):
  * - Two-layer SSRF guard:
  *   1. Pre-fetch literal-IP & metadata-hostname validation (`net.isIP`), closing
  *      the Node 24 bypass where `dns.lookup()` is skipped for literal IPs.

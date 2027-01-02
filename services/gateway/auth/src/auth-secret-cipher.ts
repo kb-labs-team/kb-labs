@@ -2,7 +2,7 @@
  * @module @kb-labs/gateway-auth/auth-secret-cipher
  *
  * AES-256-GCM envelope encryption for UI-managed auth provider secrets
- * (S-506.4), with HKDF-SHA256 fallback from `GATEWAY_INTERNAL_SECRET`,
+ * (S-507.4), with HKDF-SHA256 fallback from `GATEWAY_INTERNAL_SECRET`,
  * keyring rotation via `GATEWAY_AUTH_SECRET_KEY_PREVIOUS`, and UI `env:`
  * variable allowlist/denylist validation.
  */
@@ -251,7 +251,7 @@ export function createAuthSecretCipher(options: AuthSecretCipherOptions = {}): A
 /**
  * Validate an environment variable name supplied through Studio UI for
  * `clientSecretEnv`. Enforces strict naming, denylist precedence, and
- * allowlisted prefix matching (`S-506.4`).
+ * allowlisted prefix matching (`S-507.4`).
  */
 export function validateUiSecretEnvVar(
   envName: string,

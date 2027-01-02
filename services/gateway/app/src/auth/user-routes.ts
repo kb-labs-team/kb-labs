@@ -892,7 +892,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   });
 
   if (!localMode) {
-  // ── GET /auth/providers (`S-398.1`, `S-506.1`, `S-506.15`) ──────────────────
+  // ── GET /auth/providers (`S-398.1`, `S-507.1`, `S-507.15`) ──────────────────
   app.get('/auth/providers', {
     schema: { tags: ['Auth'], summary: 'List public zero-secret descriptors of registered identity providers' },
     config: { authScope: 'public' },
@@ -928,7 +928,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     });
   });
 
-  // ── POST /auth/invites/inspect & POST /auth/invites/start-sso (`S-506.13`) ──
+  // ── POST /auth/invites/inspect & POST /auth/invites/start-sso (`S-507.13`) ──
   app.post<{ Body: { token?: string } }>('/auth/invites/inspect', {
     schema: { tags: ['Auth'], summary: 'Inspect an invite token without exposing it in query parameters' },
     config: { authScope: 'public' },

@@ -2,7 +2,7 @@
  * @module @kb-labs/gateway-auth/auth-provider-configs-store
  *
  * Persistent UI-managed auth provider configuration store
- * (`auth_provider_configs`, S-506.2, S-506.4, S-506.6).
+ * (`auth_provider_configs`, S-507.2, S-507.4, S-507.6).
  */
 
 import type {

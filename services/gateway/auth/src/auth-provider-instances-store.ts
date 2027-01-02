@@ -339,7 +339,7 @@ export class AuthProviderInstancesStore {
 
   /**
    * Update an existing provider instance's `status` (`active` / `disabled`)
-   * without altering its immutable namespace coordinates (`S-506.6`, `S-506.8`).
+   * without altering its immutable namespace coordinates (`S-507.6`, `S-507.8`).
    */
   async setStatus(
     tenantId: string,

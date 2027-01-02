@@ -84,8 +84,8 @@ export interface EvaluateUserSignInMethodsResult {
 }
 
 /**
- * Strict post-link sign-in method predicate used for anti-lockout (`S-506.8`,
- * `S-506.14`). Unlike `isBootstrapAdminUsable`, external providers count ONLY
+ * Strict post-link sign-in method predicate used for anti-lockout (`S-507.8`,
+ * `S-507.14`). Unlike `isBootstrapAdminUsable`, external providers count ONLY
  * when the user holds a `providerNamespaceId`-matched `user_identities` row
  * bound to a live-`operational` enabled provider.
  */

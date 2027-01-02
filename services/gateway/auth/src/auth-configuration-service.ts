@@ -3,7 +3,7 @@
  *
  * Single transactional configuration authority (`AuthConfigurationService`) and
  * monotonic replica-fresh runtime cache (`RuntimeAuthConfigManager`) for
- * Release Auth Experience (`S-506`).
+ * Release Auth Experience (`S-507`).
  *
  * Lifecycle guarantees (SQLite `BEGIN IMMEDIATE`-safe):
  * 1. Consistent read snapshot (`configs`, `instances`, `settings`, `snapshotRevision`).
@@ -546,7 +546,7 @@ function computeConfigDigest(
 /**
  * Pure effective-state resolution combining declarative `kb.config.jsonc`
  * providers, DB `auth_provider_configs`, and immutable `auth_provider_instances`
- * (`S-506.6`, Plan v7 §5.1).
+ * (`S-507.6`, Plan v7 §5.1).
  */
 export function resolveEffectiveAuthState(
   input: ResolveEffectiveAuthStateInput,
@@ -1953,7 +1953,7 @@ export class AuthConfigurationService {
     const displayName = input.displayName?.trim() || existingConfig.displayName;
     const mergedConfigInput = input.config ?? existingConfig.config;
 
-    // Enforce immutable `issuer` before persisting (`ADR-0063 §1.2`, `S-399.8`, `S-506.7`)
+    // Enforce immutable `issuer` before persisting (`ADR-0063 §1.2`, `S-399.8`, `S-507.7`)
     const existingIssuer =
       typeof existingConfig.config.issuer === 'string'
         ? canonicalizeIssuerOrDirectoryId(existingConfig.config.issuer)
@@ -2562,7 +2562,7 @@ export class AuthConfigurationService {
 
   /**
    * Transactionally unlink an external identity while verifying the target user
-   * retains at least one live-`operational` sign-in method (`S-506.14`).
+   * retains at least one live-`operational` sign-in method (`S-507.14`).
    */
   async unlinkUserIdentity(input: UnlinkUserIdentityInput): Promise<{
     deleted: boolean;

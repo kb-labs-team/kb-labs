@@ -124,7 +124,7 @@ export interface AuthCredentialFieldSchema {
   readonly autoComplete?: string;
 }
 
-/** Public zero-secret provider metadata returned by `GET /auth/providers` (`S-398.1`, `S-506`). */
+/** Public zero-secret provider metadata returned by `GET /auth/providers` (`S-398.1`, `S-507`). */
 export interface ProviderPublicDescriptor {
   readonly id: string;
   readonly kind: 'password' | 'credentials' | 'redirect' | 'request';

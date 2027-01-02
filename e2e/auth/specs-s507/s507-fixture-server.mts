@@ -69,11 +69,11 @@ const WORKTREE = resolve(THIS_DIR, '../../..');
 const STUDIO_DIST = join(WORKTREE, 'studio/app/dist');
 
 const TENANT_ID = 'default';
-const JWT: JwtConfig = { secret: 'e2e-s506-jwt-secret-at-least-32-chars!!!' };
+const JWT: JwtConfig = { secret: 'e2e-s507-jwt-secret-at-least-32-chars!!!' };
 const VAULT_KEY = Buffer.alloc(32, 0x42).toString('base64');
-const INTERNAL_SECRET = 'e2e-s506-internal-secret-at-least-32!!!!';
+const INTERNAL_SECRET = 'e2e-s507-internal-secret-at-least-32!!!!';
 const IDP_CLIENT_ID = 'kb-studio';
-const IDP_CLIENT_SECRET = 'e2e-s506-idp-secret';
+const IDP_CLIENT_SECRET = 'e2e-s507-idp-secret';
 
 async function getFreePort(): Promise<number> {
   return new Promise<number>((resolvePort, reject) => {
@@ -100,7 +100,7 @@ function generateCaAndLeafCert(dir: string): {
   const extFile = join(dir, 'idp.ext');
   execFileSync(
     'openssl',
-    ['req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-days', '2', '-nodes', '-keyout', caKey, '-out', caCert, '-subj', '/CN=KB-Labs-S506-E2E-CA'],
+    ['req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-days', '2', '-nodes', '-keyout', caKey, '-out', caCert, '-subj', '/CN=KB-Labs-S507-E2E-CA'],
     { stdio: 'ignore' },
   );
   execFileSync(
@@ -192,7 +192,7 @@ async function prepareCliWorkspace(baseDir: string, gwUrl: string): Promise<stri
     }
     const entry = discovery.createMarketplaceEntry({
       version: '2.124.0',
-      integrity: 'sha512-e2es506=',
+      integrity: 'sha512-e2es507=',
       primaryKind: 'adapter',
       provides: ['adapter'],
       source: 'platform',
@@ -340,7 +340,7 @@ async function createReplica(
   const projectRuntimeManager = new ProjectRuntimeManager({
     launcher: {
       launch: async () => {
-        throw new Error('Project runtime launching is unused in S-506 auth E2E');
+        throw new Error('Project runtime launching is unused in S-507 auth E2E');
       },
       probe: async () => false,
     },
@@ -445,7 +445,7 @@ async function createReplica(
 
 async function main() {
   process.env.GATEWAY_INTERNAL_SECRET = INTERNAL_SECRET;
-  const workDir = mkdtempSync(join(tmpdir(), 'kb-s506-e2e-'));
+  const workDir = mkdtempSync(join(tmpdir(), 'kb-s507-e2e-'));
   const sqliteDbPath = join(workDir, 'kb.sqlite');
   const kbHomeDir = join(workDir, 'kb-home');
   const sampleProjDir = join(workDir, 'core-project');

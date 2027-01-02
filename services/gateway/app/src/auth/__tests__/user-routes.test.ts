@@ -1393,7 +1393,7 @@ describe('POST /auth/invites (admin only)', () => {
     expect(created?.groupId).toBe('tenant-admin');
   });
 
-  // case: S-506.13
+  // case: S-507.13
   it('rejects POST /auth/invites without explicit authMode with 400 KB_RUNTIME_INPUT_INVALID', async () => {
     const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, {
       email: 'admin@test.com',

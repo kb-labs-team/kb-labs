@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  *
- * Tests for AccountIdentitiesPage (`S-506.14`):
+ * Tests for AccountIdentitiesPage (`S-507.14`):
  * - Consumes `#linkProof=...` hash fragment and clears it via `history.replaceState`
  * - Shows `email_collision` warning banner
  * - Disables unlink button when identity is the user's last sign-in method

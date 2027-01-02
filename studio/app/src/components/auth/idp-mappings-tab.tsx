@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/studio-app/components/auth/idp-mappings-tab
  *
- * IdP group-to-role mappings CRUD tab (`S-506.10`):
+ * IdP group-to-role mappings CRUD tab (`S-507.10`):
  * - Desktop: aligned hairline table resolving human role titles and compact orphaned namespaces
  * - Mobile (<= 767px): single L1 inset hairline list with zero horizontal overflow
  */

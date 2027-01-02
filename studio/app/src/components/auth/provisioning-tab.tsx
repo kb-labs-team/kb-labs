@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/studio-app/components/auth/provisioning-tab
  *
- * Provisioning settings tab (`S-506.6`): 2-column settings layout for
+ * Provisioning settings tab (`S-507.6`): 2-column settings layout for
  * invite-only vs JIT, allowed domains, required groups, default org role,
  * and guarded `autoRedirectSso`.
  */

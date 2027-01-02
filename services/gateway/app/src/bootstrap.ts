@@ -512,7 +512,7 @@ export async function startGateway(
 
     // Register declarative external provider instances idempotently (quarantining conflicts)
     // and mark removed or disabled declarative instances as `disabled` so `idp-sync` grants
-    // are immediately revoked across Gateway and Workflow Daemon PDPs (`M3`, `S-506.11`).
+    // are immediately revoked across Gateway and Workflow Daemon PDPs (`M3`, `S-507.11`).
     if (access.authEnabled) {
       const declMap = config.auth?.providers ?? {};
       const hasDeclMap = Object.keys(declMap).length > 0;

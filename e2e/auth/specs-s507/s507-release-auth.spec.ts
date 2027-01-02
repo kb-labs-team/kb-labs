@@ -18,7 +18,7 @@ interface FixtureReady {
 
 const WORKTREE = resolve(process.cwd(), '../..');
 const TSX_BIN = join(WORKTREE, 'services/gateway/app/node_modules/.bin/tsx');
-const FIXTURE_SCRIPT = join(WORKTREE, 'e2e/auth/specs-s506/s506-fixture-server.mts');
+const FIXTURE_SCRIPT = join(WORKTREE, 'e2e/auth/specs-s507/s507-fixture-server.mts');
 const CLI_BIN = join(WORKTREE, 'cli/bin/dist/bin.js');
 
 let fixtureProc: ChildProcess;
@@ -35,7 +35,7 @@ async function startFixture(): Promise<FixtureReady> {
     let stderr = '';
     const timer = setTimeout(() => {
       proc.kill('SIGTERM');
-      rejectReady(new Error(`S-506 fixture timed out. stderr:\n${stderr}`));
+      rejectReady(new Error(`S-507 fixture timed out. stderr:\n${stderr}`));
     }, 30_000);
 
     proc.stdout.on('data', (chunk: Buffer) => {
@@ -51,7 +51,7 @@ async function startFixture(): Promise<FixtureReady> {
     });
     proc.on('exit', (code) => {
       clearTimeout(timer);
-      rejectReady(new Error(`S-506 fixture exited early (code=${code}). stderr:\n${stderr}`));
+      rejectReady(new Error(`S-507 fixture exited early (code=${code}). stderr:\n${stderr}`));
     });
   });
 }
@@ -140,7 +140,7 @@ async function runCliCommand(
   args: string[],
   stdinText?: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
-  const homeDir = mkdtempSync(join(tmpdir(), 'kb-s506-cli-home-'));
+  const homeDir = mkdtempSync(join(tmpdir(), 'kb-s507-cli-home-'));
   try {
     return await new Promise((resolveCmd, rejectCmd) => {
       const child = spawn(process.execPath, [CLI_BIN, ...args], {
@@ -180,7 +180,7 @@ async function runCliCommand(
   }
 }
 
-test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)', () => {
+test.describe('Release Auth Experience (S-507 zero-mock full-path over SQLite)', () => {
   test.describe.configure({ mode: 'serial' });
 
   test.beforeAll(async () => {
@@ -197,7 +197,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     }
   });
 
-  test('Owner configures hardened HTTPS OIDC through real Studio Drawer UI, survives SQLite Gateway restart, completes browser OIDC login, and org-admin stays read-only @S-506.1 @S-506.2 @S-506.3 @S-506.7 @S-506.10 @S-506.11', async ({
+  test('Owner configures hardened HTTPS OIDC through real Studio Drawer UI, survives SQLite Gateway restart, completes browser OIDC login, and org-admin stays read-only @S-507.1 @S-507.2 @S-507.3 @S-507.7 @S-507.10 @S-507.11', async ({
     page,
     browser,
   }) => {
@@ -206,14 +206,14 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     await expect(page.getByText('Email & Password')).toBeVisible();
     await expect(page.getByText('Config Managed SSO')).toBeVisible();
 
-    // 1. Step-up verification through real OwnerStepUpModal UI (`S-506.2`)
+    // 1. Step-up verification through real OwnerStepUpModal UI (`S-507.2`)
     await page.getByRole('button', { name: /verify session/i }).click();
     await expect(page.getByText('Verify owner session')).toBeVisible();
     await page.locator('input[type="password"]').last().fill('OwnerPass123!');
     await page.getByRole('dialog').getByRole('button', { name: /verify session/i }).click();
     await expect(page.getByText(/Verified · \d+m/)).toBeVisible();
 
-    // 2. Open Add OIDC provider drawer, pick Keycloak preset, test connection, and save via UI (`S-506.2`, `S-506.3`)
+    // 2. Open Add OIDC provider drawer, pick Keycloak preset, test connection, and save via UI (`S-507.2`, `S-507.3`)
     await page.getByRole('button', { name: /add oidc provider/i }).first().click();
     await page.getByText('Keycloak', { exact: true }).click();
     await page.locator('#oidc-provider-id').fill('kc-corp');
@@ -237,7 +237,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     await page.getByRole('button', { name: /save & activate/i }).click();
     await expect(page.getByText('Keycloak Corporate SSO')).toBeVisible();
 
-    // 3. Real Gateway restart over on-disk SQLite (`S-506.2`)
+    // 3. Real Gateway restart over on-disk SQLite (`S-507.2`)
     const restartRes = await fetch(`${fx.controlUrl}/restart-gw1`, { method: 'POST' });
     expect(restartRes.status).toBe(200);
 
@@ -245,27 +245,27 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     await expect(page.getByText('Keycloak Corporate SSO')).toBeVisible();
     await expect(page.getByText('Operational', { exact: true })).toBeVisible();
 
-    // 4. Edit drawer renders Issuer URL read-only (`S-506.7`)
+    // 4. Edit drawer renders Issuer URL read-only (`S-507.7`)
     const kcRow = page.locator('tr', { hasText: 'Keycloak Corporate SSO' });
     await kcRow.getByRole('button', { name: /edit/i }).click();
     await expect(page.locator('#oidc-issuer')).toBeDisabled();
     await page.getByRole('button', { name: /cancel/i }).click();
 
-    // 5. Enable JIT provisioning for acme.test through real Provisioning tab UI (`S-506.10`)
+    // 5. Enable JIT provisioning for acme.test through real Provisioning tab UI (`S-507.10`)
     await page.getByRole('tab', { name: /provisioning/i }).click();
     await page.getByText('Just-in-time (JIT)', { exact: true }).click();
     await page.locator('input[placeholder*="company.com"], input[placeholder*="acme"]').first().fill('acme.test');
     await page.getByRole('button', { name: /save provisioning/i }).click();
     await expect(page.getByText(/Provisioning settings saved/i)).toBeVisible();
 
-    // 6. Create IdP group mapping for nested `realm_access.roles` (`platform-eng`) through UI (`S-506.11`)
+    // 6. Create IdP group mapping for nested `realm_access.roles` (`platform-eng`) through UI (`S-507.11`)
     await page.getByRole('tab', { name: /group mappings/i }).click();
     await page.getByRole('button', { name: /add mapping/i }).click();
     await page.locator('input[placeholder="engineering"]').fill('platform-eng');
     await page.getByRole('dialog').getByRole('button', { name: /^save$/i }).click();
     await expect(page.getByText('platform-eng')).toBeVisible();
 
-    // 7. Real browser OIDC login redirect -> HTTPS IdP login form -> callback -> Studio (`S-506.3`)
+    // 7. Real browser OIDC login redirect -> HTTPS IdP login form -> callback -> Studio (`S-507.3`)
     const ssoCtx = await browser.newContext({ ignoreHTTPSErrors: true });
     const ssoPage = await ssoCtx.newPage();
     await ssoPage.goto(`${fx.gw1Url}/login`, { waitUntil: 'domcontentloaded' });
@@ -282,7 +282,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     expect(meJson.data?.email ?? meJson.data?.user?.email ?? meJson.email).toBe('alice@acme.test');
     await ssoCtx.close();
 
-    // 8. Secondary org-admin sees read-only providers & provisioning (`S-506.1`)
+    // 8. Secondary org-admin sees read-only providers & provisioning (`S-507.1`)
     const adminCtx = await browser.newContext();
     const adminPage = await adminCtx.newPage();
     await uiLogin(adminPage, fx.gw1Url, 'orgadmin@acme.test', 'AdminPass123!');
@@ -294,7 +294,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     await adminCtx.close();
   });
 
-  test('Enforces secret allowlist, SSRF guard, config-managed 409, immutable issuer 403, anti-lockout, replica sync, and HTTP/WS 503 fail-closed @S-506.4 @S-506.5 @S-506.6 @S-506.7 @S-506.8 @S-506.9', async ({
+  test('Enforces secret allowlist, SSRF guard, config-managed 409, immutable issuer 403, anti-lockout, replica sync, and HTTP/WS 503 fail-closed @S-507.4 @S-507.5 @S-507.6 @S-507.7 @S-507.8 @S-507.9', async ({
     request,
   }) => {
     const hdrs = await apiOwnerHeaders(request, fx.gw1Url);
@@ -305,7 +305,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     expect(listText).not.toContain(fx.idpClientSecret);
     const rev: number = JSON.parse(listText).data.configRevision;
 
-    // Disallowed env: prefix and UI caCertFile rejected 400 (`S-506.4`)
+    // Disallowed env: prefix and UI caCertFile rejected 400 (`S-507.4`)
     const badEnv = await request.post(`${fx.gw1Url}/api/v1/admin/auth/providers`, {
       headers: hdrs,
       data: {
@@ -330,7 +330,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     });
     expect(badCaFile.status()).toBe(400);
 
-    // SSRF metadata IPv4 & IPv4-mapped IPv6 rejected (`S-506.5`)
+    // SSRF metadata IPv4 & IPv4-mapped IPv6 rejected (`S-507.5`)
     for (const badIssuer of [
       'https://169.254.169.254/latest',
       'https://[::ffff:169.254.169.254]/latest',
@@ -349,7 +349,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
       }
     }
 
-    // Config-managed provider returns 409 KB_AUTH_CONFIG_MANAGED & legacy bulk PUT is 404 (`S-506.6`)
+    // Config-managed provider returns 409 KB_AUTH_CONFIG_MANAGED & legacy bulk PUT is 404 (`S-507.6`)
     const cfgMut = await request.put(`${fx.gw1Url}/api/v1/admin/auth/providers/config-sso`, {
       headers: hdrs,
       data: { expectedRevision: rev, enabled: true },
@@ -363,7 +363,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     });
     expect(bulkPut.status()).toBe(404);
 
-    // Immutable issuer returns 403 KB_AUTH_IDENTITY_CONFLICT (`S-506.7`)
+    // Immutable issuer returns 403 KB_AUTH_IDENTITY_CONFLICT (`S-507.7`)
     const issuerMut = await request.put(`${fx.gw1Url}/api/v1/admin/auth/providers/kc-corp`, {
       headers: hdrs,
       data: {
@@ -374,7 +374,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     expect(issuerMut.status()).toBe(403);
     expect((await issuerMut.json()).error.code).toBe('KB_AUTH_IDENTITY_CONFLICT');
 
-    // Anti-lockout returns 409 KB_AUTH_OWNER_LOCKOUT_PREVENTED (`S-506.8`)
+    // Anti-lockout returns 409 KB_AUTH_OWNER_LOCKOUT_PREVENTED (`S-507.8`)
     const lockout = await request.put(`${fx.gw1Url}/api/v1/admin/auth/providers/email-password`, {
       headers: hdrs,
       data: { expectedRevision: rev, enabled: false },
@@ -382,7 +382,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     expect(lockout.status()).toBe(409);
     expect((await lockout.json()).error.code).toBe('KB_AUTH_OWNER_LOCKOUT_PREVENTED');
 
-    // Stale expectedRevision returns 409 KB_AUTH_CONFIG_CONFLICT (`S-506.9`)
+    // Stale expectedRevision returns 409 KB_AUTH_CONFIG_CONFLICT (`S-507.9`)
     const stale = await request.put(`${fx.gw1Url}/api/v1/admin/auth/providers/email-password`, {
       headers: hdrs,
       data: { expectedRevision: Math.max(1, rev - 1), enabled: false },
@@ -390,12 +390,12 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     expect(stale.status()).toBe(409);
     expect((await stale.json()).error.code).toBe('KB_AUTH_CONFIG_CONFLICT');
 
-    // Replica gw2 immediately sees `kc-corp` (`S-506.9`)
+    // Replica gw2 immediately sees `kc-corp` (`S-507.9`)
     const gw2Pub = await (await request.get(`${fx.gw2Url}/auth/providers`)).json();
     const gw2List = gw2Pub.data?.providers ?? gw2Pub.providers ?? [];
     expect(gw2List.some((p: { id: string }) => p.id === 'kc-corp')).toBe(true);
 
-    // Missing authoritative revision fails closed with 503 on BOTH HTTP and WebSocket (`S-506.9`)
+    // Missing authoritative revision fails closed with 503 on BOTH HTTP and WebSocket (`S-507.9`)
     await fetch(`${fx.controlUrl}/break-revision`, { method: 'POST' });
     try {
       const brokenHttp = await request.get(`${fx.gw1Url}/auth/providers`);
@@ -409,12 +409,12 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     }
   });
 
-  test('Safe OAuth errors, cookie-bound SSO invites without Referer leak, real UI identity link/unlink & step-up draft safety, and real CLI kb auth login @S-506.12 @S-506.13 @S-506.14 @S-506.15', async ({
+  test('Safe OAuth errors, cookie-bound SSO invites without Referer leak, real UI identity link/unlink & step-up draft safety, and real CLI kb auth login @S-507.12 @S-507.13 @S-507.14 @S-507.15', async ({
     page,
     browser,
     request,
   }) => {
-    // 1. Safe localized OAuth error on /login (`S-506.12`)
+    // 1. Safe localized OAuth error on /login (`S-507.12`)
     await page.goto(`${fx.gw1Url}/login?error=oauth&reason=uninvited`, {
       waitUntil: 'domcontentloaded',
     });
@@ -422,7 +422,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
       page.getByText('An invitation is required to join this workspace. Contact your administrator.'),
     ).toBeVisible();
 
-    // 2. Explicit authMode mandatory + cookie-bound SSO invite with zero Referer leak (`S-506.13`)
+    // 2. Explicit authMode mandatory + cookie-bound SSO invite with zero Referer leak (`S-507.13`)
     const ownerHdrs = await apiOwnerHeaders(request, fx.gw1Url);
     const omittedMode = await request.post(`${fx.gw1Url}/auth/invites`, {
       headers: ownerHdrs,
@@ -461,7 +461,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     expect(apiReferers.every((r) => r === '')).toBe(true);
     await anonCtx.close();
 
-    // 3. /account/identities shows email_collision warning, links Keycloak Corporate SSO via real IdP redirect, and unlinks (`S-506.14`)
+    // 3. /account/identities shows email_collision warning, links Keycloak Corporate SSO via real IdP redirect, and unlinks (`S-507.14`)
     const userCtx = await browser.newContext({ ignoreHTTPSErrors: true });
     const userPage = await userCtx.newPage();
     await uiLogin(userPage, fx.gw1Url, 'original@acme.test', 'ExtPass123!');
@@ -480,13 +480,13 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
     });
     await expect(userPage.getByText('kc-corp')).toBeVisible();
 
-    // Unlink secondary kc-corp identity via UI confirmation modal (`S-506.14`)
+    // Unlink secondary kc-corp identity via UI confirmation modal (`S-507.14`)
     await userPage.getByRole('button', { name: /^unlink$/i }).first().click();
     await userPage.getByRole('dialog').getByRole('button', { name: /unlink/i }).click();
     await expect(userPage.getByText(/External sign-in method removed/i)).toBeVisible();
     await userCtx.close();
 
-    // 4. Step-up draft persistence strips secrets and restores non-secret fields (`S-506.14`)
+    // 4. Step-up draft persistence strips secrets and restores non-secret fields (`S-507.14`)
     await uiLogin(page, fx.gw1Url, 'owner@acme.test', 'OwnerPass123!');
     await page.goto(`${fx.gw1Url}/admin/authentication`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /add oidc provider/i }).first().click();
@@ -512,7 +512,7 @@ test.describe('Release Auth Experience (S-506 zero-mock full-path over SQLite)',
       .click();
     await expect(page.locator('#oidc-display-name')).toHaveValue('Draft Corporate');
 
-    // 5. Real built CLI `kb auth login` binary execution (`S-506.15`)
+    // 5. Real built CLI `kb auth login` binary execution (`S-507.15`)
     const nonTtyBare = await runCliCommand(['auth', 'login', '--gateway-url', fx.gw1Url]);
     expect(nonTtyBare.code).not.toBe(0);
     expect(nonTtyBare.stdout + nonTtyBare.stderr).toMatch(/explicit auth flag|--sso|--email/i);

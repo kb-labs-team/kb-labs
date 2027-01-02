@@ -1,5 +1,5 @@
 /**
- * Zero-mock full-path Release Auth Experience suite (`S-506.1`–`S-506.15`).
+ * Zero-mock full-path Release Auth Experience suite (`S-507.1`–`S-507.15`).
  *
  * Spins up:
  * - A real OpenSSL-generated Root CA + SAN leaf TLS certificate
@@ -79,9 +79,9 @@ interface IdpHandle {
 }
 
 const TENANT_ID = 'default';
-const JWT: JwtConfig = { secret: 's506-fullpath-jwt-secret-at-least-32-chars!!' };
+const JWT: JwtConfig = { secret: 's507-fullpath-jwt-secret-at-least-32-chars!!' };
 const VAULT_KEY = Buffer.alloc(32, 0x5a).toString('base64');
-const INTERNAL_SECRET = 's506-internal-secret-at-least-32-chars!!';
+const INTERNAL_SECRET = 's507-internal-secret-at-least-32-chars!!';
 
 let certDir: string;
 let caCertPem: string;
@@ -103,7 +103,7 @@ function generateCaAndLeafCert(dir: string): {
 
   execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-days', '2', '-nodes',
-    '-keyout', caKey, '-out', caCert, '-subj', '/CN=KB-Labs-S506-Test-CA',
+    '-keyout', caKey, '-out', caCert, '-subj', '/CN=KB-Labs-S507-Test-CA',
   ], { stdio: 'ignore' });
 
   execFileSync('openssl', [
@@ -248,7 +248,7 @@ async function startGatewayNode(shared: {
     sessions,
   });
 
-  // Independent Workflow Daemon PDP sharing the same authoritative stores (`S-506.11`).
+  // Independent Workflow Daemon PDP sharing the same authoritative stores (`S-507.11`).
   const workflowPdp = createPolicyPDP({
     users,
     roles,
@@ -553,7 +553,7 @@ async function startGatewayNode(shared: {
 const activeNodes: GatewayNode[] = [];
 
 beforeAll(async () => {
-  certDir = mkdtempSync(join(tmpdir(), 'kb-s506-ca-'));
+  certDir = mkdtempSync(join(tmpdir(), 'kb-s507-ca-'));
   const certs = generateCaAndLeafCert(certDir);
   caCertPem = certs.caCertPem;
 
@@ -643,11 +643,11 @@ afterAll(async () => {
   }
 });
 
-describe('S-506 zero-mock full-path Release Auth Experience', () => {
-  // case: S-506.1
-  // case: S-506.2
-  // case: S-506.3
-  // case: S-506.11
+describe('S-507 zero-mock full-path Release Auth Experience', () => {
+  // case: S-507.1
+  // case: S-507.2
+  // case: S-507.3
+  // case: S-507.11
   it('connects real HTTPS OIDC with custom Root CA, survives Gateway restart, syncs UserInfo nested groups, and revokes across Gateway + Workflow PDPs', async () => {
     const db = await createSharedDb();
     const gw1 = await startGatewayNode(db);
@@ -784,7 +784,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     expect(gwAllow.allow).toBe(true);
     expect(wfAllow.allow).toBe(true);
 
-    // Close Gateway and restart a brand-new Gateway instance on the same DB (`S-506.2`)
+    // Close Gateway and restart a brand-new Gateway instance on the same DB (`S-507.2`)
     await gw1.close();
     activeNodes.pop();
 
@@ -794,7 +794,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     expect(loginAfterRestart.callbackStatus).toBe(302);
     expect(loginAfterRestart.location).not.toContain('error=oauth');
 
-    // Disable provider -> immediate revocation in BOTH Gateway and Workflow PDPs (`S-506.11`)
+    // Disable provider -> immediate revocation in BOTH Gateway and Workflow PDPs (`S-507.11`)
     const owner2 = await gw2.loginAs('owner@acme.test', 'OwnerPass123!');
     await fetch(`${gw2.url}/auth/reauthenticate`, {
       method: 'POST',
@@ -822,10 +822,10 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     expect(mappingsAfter.every((m) => !m.enabled)).toBe(true);
   });
 
-  // case: S-506.4
-  // case: S-506.5
-  // case: S-506.6
-  // case: S-506.7
+  // case: S-507.4
+  // case: S-507.5
+  // case: S-507.6
+  // case: S-507.7
   it('enforces secret allowlist, two-layer SSRF guard, config-managed 409, and immutable issuer 403', async () => {
     const db = await createSharedDb();
     process.env.KB_AUTH_OIDC_TEST_SECRET = 'super-secret-idp-value';
@@ -855,7 +855,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
       await (await fetch(`${gw.url}/api/v1/admin/auth/providers`, { headers: owner.headers })).json(),
     ).configRevision;
 
-    // Disallowed env var prefix rejected 400 (`S-506.4`)
+    // Disallowed env var prefix rejected 400 (`S-507.4`)
     const badEnv = await fetch(`${gw.url}/api/v1/admin/auth/providers`, {
       method: 'POST',
       headers: owner.headers,
@@ -869,7 +869,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     });
     expect(badEnv.status).toBe(400);
 
-    // UI-supplied caCertFile rejected 400 (`S-506.4`)
+    // UI-supplied caCertFile rejected 400 (`S-507.4`)
     const badCaFile = await fetch(`${gw.url}/api/v1/admin/auth/providers`, {
       method: 'POST',
       headers: owner.headers,
@@ -883,7 +883,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     });
     expect(badCaFile.status).toBe(400);
 
-    // Allowlisted env var succeeds (`S-506.4`)
+    // Allowlisted env var succeeds (`S-507.4`)
     const goodEnv = await fetch(`${gw.url}/api/v1/admin/auth/providers`, {
       method: 'POST',
       headers: owner.headers,
@@ -898,7 +898,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     expect(goodEnv.status).toBe(201);
     const envRev = unwrap<{ configRevision: number }>(await goodEnv.json()).configRevision;
 
-    // Config-managed mutation rejected 409 KB_AUTH_CONFIG_MANAGED (`S-506.6`)
+    // Config-managed mutation rejected 409 KB_AUTH_CONFIG_MANAGED (`S-507.6`)
     const cfgMut = await fetch(`${gw.url}/api/v1/admin/auth/providers/cfg-oidc`, {
       method: 'PUT',
       headers: owner.headers,
@@ -907,7 +907,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     expect(cfgMut.status).toBe(409);
     expect((await cfgMut.json() as { error: { code: string } }).error.code).toBe('KB_AUTH_CONFIG_MANAGED');
 
-    // DB-owned issuer change rejected 403 KB_AUTH_IDENTITY_CONFLICT (`S-506.7`)
+    // DB-owned issuer change rejected 403 KB_AUTH_IDENTITY_CONFLICT (`S-507.7`)
     const issuerMut = await fetch(`${gw.url}/api/v1/admin/auth/providers/env-oidc`, {
       method: 'PUT',
       headers: owner.headers,
@@ -916,7 +916,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     expect(issuerMut.status).toBe(403);
     expect((await issuerMut.json() as { error: { code: string } }).error.code).toBe('KB_AUTH_IDENTITY_CONFLICT');
 
-    // Two-layer SSRF guard blocks metadata IPv4/IPv6/mapped-IPv6 (`S-506.5`)
+    // Two-layer SSRF guard blocks metadata IPv4/IPv6/mapped-IPv6 (`S-507.5`)
     const hardened = createHardenedOidcFetch();
     try {
       for (const blocked of [
@@ -935,13 +935,13 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     delete process.env.KB_AUTH_OIDC_TEST_SECRET;
   });
 
-  // case: S-506.8
-  // case: S-506.9
-  // case: S-506.10
-  // case: S-506.12
-  // case: S-506.13
-  // case: S-506.14
-  // case: S-506.15
+  // case: S-507.8
+  // case: S-507.9
+  // case: S-507.10
+  // case: S-507.12
+  // case: S-507.13
+  // case: S-507.14
+  // case: S-507.15
   it('enforces replica sync, anti-lockout race, email_collision warning, cookie-bound SSO invites, and CLI descriptor contract', async () => {
     const db = await createSharedDb();
     const gw1 = await startGatewayNode(db);
@@ -958,7 +958,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
       await (await fetch(`${gw1.url}/api/v1/admin/auth/providers`, { headers: owner.headers })).json(),
     ).configRevision;
 
-    // Create public PKCE `none` OIDC provider on gw1 (`S-506.3`)
+    // Create public PKCE `none` OIDC provider on gw1 (`S-507.3`)
     const createRes = await fetch(`${gw1.url}/api/v1/admin/auth/providers`, {
       method: 'POST',
       headers: owner.headers,
@@ -982,15 +982,15 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
       await createRes.json(),
     );
 
-    // Replica gw2 sees `pkce-sso` immediately on its very next request (`S-506.9`)
+    // Replica gw2 sees `pkce-sso` immediately on its very next request (`S-507.9`)
     const gw2ProvidersRes = await fetch(`${gw2.url}/auth/providers`);
     expect(gw2ProvidersRes.status).toBe(200);
     const gw2Providers = unwrap<{ providers: Array<{ id: string; operationalState: string }> }>(
       await gw2ProvidersRes.json(),
     );
-    expect(gw2Providers.providers.some((p) => p.id === 'pkce-sso')).toBe(true); // S-506.15 descriptor contract
+    expect(gw2Providers.providers.some((p) => p.id === 'pkce-sso')).toBe(true); // S-507.15 descriptor contract
 
-    // Returning `ext-100` email_collision succeeds + surfaces `accountWarnings` (`S-506.12`)
+    // Returning `ext-100` email_collision succeeds + surfaces `accountWarnings` (`S-507.12`)
     await gw1.users.create({ userId: 'u-taken', tenantId: TENANT_ID, email: 'taken@acme.test', status: 'active' });
     const u1 = await gw1.users.create({ userId: 'u-ext100', tenantId: TENANT_ID, email: 'original@acme.test', status: 'active' });
     await gw1.userIdentities.create({
@@ -1015,7 +1015,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     expect(strangerLogin.callbackStatus).toBe(302);
     expect(strangerLogin.location).toContain('/login?error=oauth');
 
-    // Explicit `authMode` mandatory (`400` when omitted, `S-506.13`)
+    // Explicit `authMode` mandatory (`400` when omitted, `S-507.13`)
     const omittedMode = await fetch(`${gw1.url}/auth/invites`, {
       method: 'POST',
       headers: owner.headers,
@@ -1023,7 +1023,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     });
     expect(omittedMode.status).toBe(400);
 
-    // Cookie-bound SSO invite (`POST /auth/invites/inspect` + `start-sso`, `S-506.13`)
+    // Cookie-bound SSO invite (`POST /auth/invites/inspect` + `start-sso`, `S-507.13`)
     const ssoInviteRes = await fetch(`${gw1.url}/auth/invites`, {
       method: 'POST',
       headers: owner.headers,
@@ -1062,7 +1062,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     const inviteCookies = parseCookies(okStartSso.headers.getSetCookie());
     expect(inviteCookies[INVITE_TX_COOKIE_NAME]).toBeTruthy();
 
-    // Anti-lockout: disabling email-password while owner has no linked identity fails 409 (`S-506.8`)
+    // Anti-lockout: disabling email-password while owner has no linked identity fails 409 (`S-507.8`)
     const beforeLockout = unwrap<{ configRevision: number }>(
       await (await fetch(`${gw1.url}/api/v1/admin/auth/providers`, { headers: owner.headers })).json(),
     );
@@ -1074,7 +1074,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     expect(lockoutRes.status).toBe(409);
     expect((await lockoutRes.json() as { error: { code: string } }).error.code).toBe('KB_AUTH_OWNER_LOCKOUT_PREVENTED');
 
-    // Last-method unlink guard (`S-506.14`): u1 has no password, only ext-100
+    // Last-method unlink guard (`S-507.14`): u1 has no password, only ext-100
     const u1Identities = await gw1.userIdentities.listByUser(TENANT_ID, u1.userId);
     expect(u1Identities.length).toBe(1);
     const unlinkAttempt = await gw1.authConfigService.unlinkUserIdentity({
@@ -1086,7 +1086,7 @@ describe('S-506 zero-mock full-path Release Auth Experience', () => {
     expect(unlinkAttempt).toBeInstanceOf(GatewayAuthError);
     expect((unlinkAttempt as GatewayAuthError).code).toBe('KB_AUTH_LAST_METHOD_LOCKOUT');
 
-    // Standalone WS upgrade fails closed with 503 when sync fails (`S-506.9`)
+    // Standalone WS upgrade fails closed with 503 when sync fails (`S-507.9`)
     const wsServer = createHttpServer();
     attachGatewayWs(wsServer, new InMemoryCache(), JWT, new NoOpLogger(), undefined, [], undefined, {
       authEnabled: true,

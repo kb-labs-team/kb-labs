@@ -400,7 +400,7 @@ export const authAdminClient = {
   },
 };
 
-// ── Public Invite Endpoints (`S-506.13`) ──────────────────────────────────────
+// ── Public Invite Endpoints (`S-507.13`) ──────────────────────────────────────
 
 export async function inspectInviteToken(
   token: string,
