@@ -64,6 +64,7 @@ export {
   DEMO_SESSION_COOKIE,
   MAX_BODY_BYTES,
   createDemoGatewayServer,
+  resolveClientIp,
   type DemoGatewayServerHandle,
   type DemoGatewayServerOptions,
 } from './server.js';

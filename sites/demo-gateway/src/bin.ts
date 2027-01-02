@@ -16,11 +16,13 @@ const port = parsePositiveInt(process.env.PORT, 3005);
 const maxSessions = parsePositiveInt(process.env.DEMO_MAX_SESSIONS, 1000);
 const sessionTtlMs = parsePositiveInt(process.env.DEMO_SESSION_TTL_MS, 30 * 60_000);
 const analyticsOrigin = process.env.DEMO_ANALYTICS_ORIGIN?.trim() || '/api/events';
+const trustProxy = process.env.DEMO_TRUST_PROXY?.trim() || 'loopback';
 
 const handle = createDemoGatewayServer({
   maxSessions,
   sessionTtlMs,
   analyticsOrigin,
+  trustProxy,
 });
 
 let shuttingDown = false;

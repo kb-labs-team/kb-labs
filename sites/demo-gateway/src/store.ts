@@ -402,11 +402,112 @@ export interface DemoSnapshot {
 }
 
 const VALID_PROJECT_ID_RE = /^[A-Za-z0-9._-]+$/;
-const MAX_LOGS = 200;
-const MAX_AUDIT = 200;
+const MAX_LOGS = 100;
+const MAX_AUDIT = 100;
+const MAX_PATS = 25;
+const MAX_APPS = 25;
+const MAX_RUNS = 15;
+const MAX_ACTIVITIES = 30;
+const MAX_NAME_LENGTH = 80;
+const MAX_PROJECT_ID_LENGTH = 64;
+const MAX_ALLOWED_PROJECT_IDS = 16;
+const MAX_ALLOWED_PERMISSIONS = 25;
+const MAX_PERMISSION_LENGTH = 128;
+const MAX_APP_PERMISSIONS_KEYS = 32;
+const MAX_APP_PERMISSIONS_DEPTH = 3;
+const MAX_APP_PERMISSIONS_BYTES = 2048;
+const MAX_MESSAGE_LENGTH = 512;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function isValidProjectId(value: string): boolean {
-  return value.length > 0 && value.length <= 120 && value !== '.' && value !== '..' && VALID_PROJECT_ID_RE.test(value);
+  return (
+    value.length > 0 &&
+    value.length <= MAX_PROJECT_ID_LENGTH &&
+    value !== '.' &&
+    value !== '..' &&
+    VALID_PROJECT_ID_RE.test(value)
+  );
+}
+
+function validateAndClonePermissions(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new DemoStoreError('KB_RUNTIME_INPUT_INVALID', 'permissions must be an object.', {
+      details: { field: 'permissions' },
+    });
+  }
+
+  let totalKeys = 0;
+
+  const cloneValue = (value: unknown, depth: number): unknown => {
+    if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+      return value;
+    }
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) {
+        throw new DemoStoreError(
+          'KB_RUNTIME_INPUT_INVALID',
+          'permissions contains a non-finite number.',
+          { details: { field: 'permissions' } },
+        );
+      }
+      return value;
+    }
+    if (depth >= MAX_APP_PERMISSIONS_DEPTH) {
+      throw new DemoStoreError(
+        'KB_RUNTIME_INPUT_INVALID',
+        `permissions nesting depth must be at most ${MAX_APP_PERMISSIONS_DEPTH}.`,
+        { details: { field: 'permissions' } },
+      );
+    }
+    if (Array.isArray(value)) {
+      if (value.length > MAX_APP_PERMISSIONS_KEYS) {
+        throw new DemoStoreError(
+          'KB_RUNTIME_INPUT_INVALID',
+          `permissions arrays must contain at most ${MAX_APP_PERMISSIONS_KEYS} items.`,
+          { details: { field: 'permissions' } },
+        );
+      }
+      return value.map((item) => cloneValue(item, depth + 1));
+    }
+    if (typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [key, entryValue] of Object.entries(value as Record<string, unknown>)) {
+        if (FORBIDDEN_KEYS.has(key)) {
+          throw new DemoStoreError(
+            'KB_RUNTIME_INPUT_INVALID',
+            `permissions contains forbidden key "${key}".`,
+            { details: { field: 'permissions' } },
+          );
+        }
+        totalKeys += 1;
+        if (totalKeys > MAX_APP_PERMISSIONS_KEYS) {
+          throw new DemoStoreError(
+            'KB_RUNTIME_INPUT_INVALID',
+            `permissions must contain at most ${MAX_APP_PERMISSIONS_KEYS} keys.`,
+            { details: { field: 'permissions' } },
+          );
+        }
+        out[key] = cloneValue(entryValue, depth + 1);
+      }
+      return out;
+    }
+    throw new DemoStoreError(
+      'KB_RUNTIME_INPUT_INVALID',
+      'permissions contains an unsupported value type.',
+      { details: { field: 'permissions' } },
+    );
+  };
+
+  const cloned = cloneValue(raw, 0) as Record<string, unknown>;
+  const byteLength = Buffer.byteLength(JSON.stringify(cloned), 'utf8');
+  if (byteLength > MAX_APP_PERMISSIONS_BYTES) {
+    throw new DemoStoreError(
+      'KB_RUNTIME_INPUT_INVALID',
+      `permissions must be at most ${MAX_APP_PERMISSIONS_BYTES} UTF-8 bytes.`,
+      { details: { field: 'permissions' } },
+    );
+  }
+  return cloned;
 }
 
 function hashToken(rawToken: string): string {
@@ -506,7 +607,7 @@ export class DemoScenarioStore {
       ts: new Date().toISOString(),
       level,
       service,
-      message,
+      message: message.slice(0, MAX_MESSAGE_LENGTH),
       ...(meta ? { meta } : {}),
     });
     if (this.logs.length > MAX_LOGS) {
@@ -519,6 +620,7 @@ export class DemoScenarioStore {
       id: randomId('aud'),
       ts: new Date().toISOString(),
       ...entry,
+      reason: entry.reason.slice(0, MAX_MESSAGE_LENGTH),
     };
     this.auditLog.unshift(full);
     if (this.auditLog.length > MAX_AUDIT) {
@@ -891,10 +993,10 @@ export class DemoScenarioStore {
     allowedPermissions?: string[] | null;
   }): { token: string; tokenRecord: DemoPatRecord } {
     const name = typeof input.name === 'string' ? input.name.trim() : '';
-    if (!name || name.length > 80) {
+    if (!name || name.length > MAX_NAME_LENGTH) {
       throw new DemoStoreError(
         'KB_RUNTIME_INPUT_INVALID',
-        'name is required and must be at most 80 characters.',
+        `name is required and must be at most ${MAX_NAME_LENGTH} characters.`,
         { details: { field: 'name' } },
       );
     }
@@ -912,11 +1014,12 @@ export class DemoScenarioStore {
     if (input.allowedProjectIds !== undefined && input.allowedProjectIds !== null) {
       if (
         !Array.isArray(input.allowedProjectIds) ||
+        input.allowedProjectIds.length > MAX_ALLOWED_PROJECT_IDS ||
         input.allowedProjectIds.some((pid) => typeof pid !== 'string' || !isValidProjectId(pid.trim()))
       ) {
         throw new DemoStoreError(
           'KB_RUNTIME_INPUT_INVALID',
-          'allowedProjectIds must be an array of valid project IDs.',
+          `allowedProjectIds must be an array of at most ${MAX_ALLOWED_PROJECT_IDS} valid project IDs (up to ${MAX_PROJECT_ID_LENGTH} characters each).`,
           { details: { field: 'allowedProjectIds' } },
         );
       }
@@ -927,11 +1030,16 @@ export class DemoScenarioStore {
     if (input.allowedPermissions !== undefined && input.allowedPermissions !== null) {
       if (
         !Array.isArray(input.allowedPermissions) ||
-        input.allowedPermissions.some((perm) => typeof perm !== 'string' || !perm.trim() || perm.includes('*'))
+        input.allowedPermissions.length > MAX_ALLOWED_PERMISSIONS ||
+        input.allowedPermissions.some((perm) => {
+          if (typeof perm !== 'string') return true;
+          const trimmed = perm.trim();
+          return !trimmed || trimmed.length > MAX_PERMISSION_LENGTH || trimmed.includes('*');
+        })
       ) {
         throw new DemoStoreError(
           'KB_RUNTIME_INPUT_INVALID',
-          'allowedPermissions must be an array of explicit non-wildcard permission IDs.',
+          `allowedPermissions must be an array of at most ${MAX_ALLOWED_PERMISSIONS} explicit non-wildcard permission IDs (up to ${MAX_PERMISSION_LENGTH} characters each).`,
           {
             hint: 'Remove wildcard "*" entries and list explicit permissions such as "@kb-labs/mind" or "@kb-labs/review".',
             details: { field: 'allowedPermissions' },
@@ -962,8 +1070,8 @@ export class DemoScenarioStore {
       record,
       tokenHash: hashToken(rawSecret),
     });
-    if (this.pats.length > 50) {
-      this.pats.length = 50;
+    if (this.pats.length > MAX_PATS) {
+      this.pats.length = MAX_PATS;
     }
 
     this.pushAudit({
@@ -1020,13 +1128,22 @@ export class DemoScenarioStore {
         auditEntry: DemoAuditEntry;
       } {
     const permission = typeof input.permission === 'string' ? input.permission.trim() : '';
-    if (!permission) {
-      throw new DemoStoreError('KB_RUNTIME_INPUT_INVALID', 'permission is required.', {
-        details: { field: 'permission' },
-      });
+    if (!permission || permission.length > MAX_PERMISSION_LENGTH) {
+      throw new DemoStoreError(
+        'KB_RUNTIME_INPUT_INVALID',
+        `permission is required and must be at most ${MAX_PERMISSION_LENGTH} characters.`,
+        { details: { field: 'permission' } },
+      );
     }
-    const action = (input.action?.trim() || `${permission}.invoke`).slice(0, 80);
+    const action = (input.action?.trim() || `${permission}.invoke`).slice(0, MAX_NAME_LENGTH);
     const projectId = input.projectId?.trim() || DEMO_PROJECT_ID;
+    if (projectId.length > MAX_PROJECT_ID_LENGTH) {
+      throw new DemoStoreError(
+        'KB_RUNTIME_INPUT_INVALID',
+        `projectId must be at most ${MAX_PROJECT_ID_LENGTH} characters.`,
+        { details: { field: 'projectId' } },
+      );
+    }
 
     let entry: InternalPatEntry | undefined;
     if (input.tokenId) {
@@ -1122,10 +1239,10 @@ export class DemoScenarioStore {
     permissions?: unknown;
   }): { app: DemoPlatformAppRecord; token: string } {
     const name = typeof input.name === 'string' ? input.name.trim() : '';
-    if (!name || name.length > 120) {
+    if (!name || name.length > MAX_NAME_LENGTH) {
       throw new DemoStoreError(
         'KB_RUNTIME_INPUT_INVALID',
-        'name must be a non-empty string up to 120 characters.',
+        `name must be a non-empty string up to ${MAX_NAME_LENGTH} characters.`,
         { details: { field: 'name' } },
       );
     }
@@ -1139,11 +1256,7 @@ export class DemoScenarioStore {
       );
     }
 
-    if (!input.permissions || typeof input.permissions !== 'object' || Array.isArray(input.permissions)) {
-      throw new DemoStoreError('KB_RUNTIME_INPUT_INVALID', 'permissions must be an object.', {
-        details: { field: 'permissions' },
-      });
-    }
+    const permissions = validateAndClonePermissions(input.permissions);
 
     const rawToken = `kbl_app_demo_${randomBytes(12).toString('hex')}`;
     const prefix = 'kbl_app_demo_';
@@ -1155,7 +1268,7 @@ export class DemoScenarioStore {
       projectId,
       prefix,
       maskedToken: maskToken(prefix, rawToken),
-      permissions: { ...(input.permissions as Record<string, unknown>) },
+      permissions,
       createdBy: DEMO_USER_ID,
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(now + 90 * 24 * 60 * 60 * 1000).toISOString(),
@@ -1166,8 +1279,8 @@ export class DemoScenarioStore {
       record,
       tokenHash: hashToken(rawToken),
     });
-    if (this.apps.length > 50) {
-      this.apps.length = 50;
+    if (this.apps.length > MAX_APPS) {
+      this.apps.length = MAX_APPS;
     }
 
     this.pushAudit({
@@ -1415,7 +1528,21 @@ export class DemoScenarioStore {
     const runId = randomId('run_demo');
     const jobId = 'job_release_dry_run';
     const targetBranch = input?.targetBranch?.trim() || 'main';
+    if (targetBranch.length > MAX_NAME_LENGTH) {
+      throw new DemoStoreError(
+        'KB_RUNTIME_INPUT_INVALID',
+        `targetBranch must be at most ${MAX_NAME_LENGTH} characters.`,
+        { details: { field: 'targetBranch' } },
+      );
+    }
     const version = input?.version?.trim() || '0.4.0';
+    if (version.length > MAX_NAME_LENGTH) {
+      throw new DemoStoreError(
+        'KB_RUNTIME_INPUT_INVALID',
+        `version must be at most ${MAX_NAME_LENGTH} characters.`,
+        { details: { field: 'version' } },
+      );
+    }
     const startedAt = new Date().toISOString();
 
     const diffPreview = [
@@ -1499,7 +1626,7 @@ export class DemoScenarioStore {
 
     this.workflowRuns.set(runId, run);
     this.workflowEvents.set(runId, []);
-    while (this.workflowRuns.size > 25) {
+    while (this.workflowRuns.size > MAX_RUNS) {
       const oldestRunId = this.workflowRuns.keys().next().value;
       if (!oldestRunId) break;
       this.workflowRuns.delete(oldestRunId);
@@ -1520,8 +1647,8 @@ export class DemoScenarioStore {
       resolvedAt: null,
     };
     this.activities.unshift(interaction);
-    if (this.activities.length > 50) {
-      this.activities.length = 50;
+    if (this.activities.length > MAX_ACTIVITIES) {
+      this.activities.length = MAX_ACTIVITIES;
     }
 
     this.emitWorkflowEvent(runId, { type: 'run.started', payload: { status: 'running', targetBranch, version } });
@@ -1747,21 +1874,7 @@ export class DemoSessionManager {
     }
   }
 
-  getOrCreate(existingSid?: string): { sessionId: string; store: DemoScenarioStore; isNew: boolean } {
-    const nowMs = this.now();
-    this.pruneExpired(nowMs);
-
-    if (existingSid && VALID_SID_RE.test(existingSid)) {
-      const found = this.sessions.get(existingSid);
-      if (found) {
-        // Refresh LRU position
-        this.sessions.delete(existingSid);
-        found.lastAccessedAt = nowMs;
-        this.sessions.set(existingSid, found);
-        return { sessionId: existingSid, store: found.store, isNew: false };
-      }
-    }
-
+  private createSession(nowMs: number): { sessionId: string; store: DemoScenarioStore; isNew: true } {
     // Evict least-recently-used entry if at capacity
     while (this.sessions.size >= this.maxSessions) {
       const oldestKey = this.sessions.keys().next().value;
@@ -1775,6 +1888,33 @@ export class DemoSessionManager {
     const store = new DemoScenarioStore();
     this.sessions.set(sessionId, { store, lastAccessedAt: nowMs });
     return { sessionId, store, isNew: true };
+  }
+
+  getExisting(existingSid?: string): { sessionId: string; store: DemoScenarioStore; isNew: false } | null {
+    const nowMs = this.now();
+    this.pruneExpired(nowMs);
+    if (!existingSid || !VALID_SID_RE.test(existingSid)) {
+      return null;
+    }
+    const found = this.sessions.get(existingSid);
+    if (!found) {
+      return null;
+    }
+    // Refresh LRU position
+    this.sessions.delete(existingSid);
+    found.lastAccessedAt = nowMs;
+    this.sessions.set(existingSid, found);
+    return { sessionId: existingSid, store: found.store, isNew: false };
+  }
+
+  createNew(): { sessionId: string; store: DemoScenarioStore; isNew: true } {
+    const nowMs = this.now();
+    this.pruneExpired(nowMs);
+    return this.createSession(nowMs);
+  }
+
+  getOrCreate(existingSid?: string): { sessionId: string; store: DemoScenarioStore; isNew: boolean } {
+    return this.getExisting(existingSid) ?? this.createSession(this.now());
   }
 
   has(sessionId: string): boolean {
