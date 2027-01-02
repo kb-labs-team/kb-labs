@@ -439,7 +439,7 @@ jobs:
       - name: Install topology-check dependency
         run: pnpm install --filter @kb-labs/monorepo --frozen-lockfile --ignore-scripts
       - name: Install pinned Helm
-        uses: azure/setup-helm@v4.3.0
+        uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
         with:
           version: v3.17.3
       - name: Verify chart render and topology contract

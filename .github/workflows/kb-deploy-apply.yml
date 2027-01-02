@@ -34,8 +34,12 @@ on:
         required: true
         type: string
       kb-deploy-version:
-        description: kb-deploy release to install; default = latest.
-        default: latest
+        description: Pinned kb-deploy release tag to install (never mutable latest).
+        default: v2.124.0-binaries
+        type: string
+      kb-deploy-sha256:
+        description: Optional lowercase hex SHA-256 override for kb-deploy-linux-amd64.
+        default: ''
         type: string
     secrets:
       DEPLOY_KEY:
@@ -48,9 +52,14 @@ on:
         description: Pinned SSH known_hosts entries fallback.
         required: false
 
+permissions:
+  contents: read
+
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       has-changes: ${{ steps.plan.outputs.has-changes }}
       has-drift:   ${{ steps.plan.outputs.has-drift }}
@@ -62,16 +71,34 @@ jobs:
       - name: Install kb-deploy
         env:
           VERSION: ${{ inputs.kb-deploy-version }}
+          SHA256_INPUT: ${{ inputs.kb-deploy-sha256 }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^(latest|v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]] || { echo "::error::Invalid kb-deploy-version: $VERSION"; exit 1; }
-          if [ "$VERSION" = "latest" ]; then
-            VERSION=$(curl -fsSL https://api.github.com/repos/kb-labs-team/kb-labs/releases/latest | jq -r .tag_name)
-          fi
+          [[ "$VERSION" != "latest" ]] || { echo "::error::kb-deploy-version must be a pinned release tag, not 'latest'"; exit 1; }
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid kb-deploy-version: $VERSION"; exit 1; }
           OS=linux ARCH=amd64
-          URL="https://github.com/kb-labs-team/kb-labs/releases/download/${VERSION}/kb-deploy-${OS}-${ARCH}"
-          curl -fsSL "$URL" -o /usr/local/bin/kb-deploy
-          chmod +x /usr/local/bin/kb-deploy
+          ASSET="kb-deploy-${OS}-${ARCH}"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          URL="https://github.com/kb-labs-team/kb-labs/releases/download/${VERSION}/${ASSET}"
+          curl -fsSL "$URL" -o "${TMP_DIR}/${ASSET}"
+          if [[ -n "$SHA256_INPUT" ]]; then
+            [[ "$SHA256_INPUT" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Invalid kb-deploy-sha256: $SHA256_INPUT"; exit 1; }
+            EXPECTED_SHA256="$SHA256_INPUT"
+          elif [[ "$VERSION" == "v2.124.0-binaries" ]]; then
+            EXPECTED_SHA256="99a59be360f754378ef5c14ff65d5f1f6f6768daed7621f71f407b8fdf54c3bd"
+          else
+            CHECKSUMS_URL="https://github.com/kb-labs-team/kb-labs/releases/download/${VERSION}/checksums.txt"
+            curl -fsSL "$CHECKSUMS_URL" -o "${TMP_DIR}/checksums.txt"
+            EXPECTED_SHA256="$(awk -v asset="$ASSET" '
+              { sub(/\r$/, "") }
+              NF == 2 && ($2 == asset || $2 == "*" asset) { count++; hash = $1 }
+              END { if (count == 1) print hash }
+            ' "${TMP_DIR}/checksums.txt")"
+            [[ "$EXPECTED_SHA256" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Missing, duplicate, or invalid SHA-256 for ${ASSET} in ${CHECKSUMS_URL}"; exit 1; }
+          fi
+          echo "${EXPECTED_SHA256}  ${TMP_DIR}/${ASSET}" | sha256sum -c -
+          sudo install -m 0755 "${TMP_DIR}/${ASSET}" /usr/local/bin/kb-deploy
           kb-deploy --version
 
       - name: Write SSH key and pinned known_hosts
@@ -104,7 +131,7 @@ jobs:
         run: |
           set -euo pipefail
           export SSH_KNOWN_HOSTS_FILE="$HOME/.ssh/known_hosts"
-          [[ "$MANIFEST" =~ ^[A-Za-z0-9._/-]+\.ya?ml$ && "$MANIFEST" != *..* ]] || { echo "::error::Invalid manifest path: $MANIFEST"; exit 1; }
+          [[ "$MANIFEST" =~ ^[A-Za-z0-9._/-]+\.ya?ml$ && "$MANIFEST" != *..* && "$MANIFEST" != -* && "$MANIFEST" != /* ]] || { echo "::error::Invalid manifest path: $MANIFEST"; exit 1; }
           test -s "$DEPLOY_SSH_KEY"
           set +e
           kb-deploy plan --config "$MANIFEST" --json > plan.json
@@ -138,6 +165,8 @@ jobs:
     # Require an explicit push (not PR) and actual changes.
     if: needs.plan.outputs.has-changes == 'true' && needs.plan.outputs.has-drift != 'true' && github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     environment: ${{ inputs.environment }}   # GitHub environment gate (review/approval)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -145,16 +174,35 @@ jobs:
       - name: Install kb-deploy
         env:
           VERSION: ${{ inputs.kb-deploy-version }}
+          SHA256_INPUT: ${{ inputs.kb-deploy-sha256 }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^(latest|v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]] || { echo "::error::Invalid kb-deploy-version: $VERSION"; exit 1; }
-          if [ "$VERSION" = "latest" ]; then
-            VERSION=$(curl -fsSL https://api.github.com/repos/kb-labs-team/kb-labs/releases/latest | jq -r .tag_name)
-          fi
+          [[ "$VERSION" != "latest" ]] || { echo "::error::kb-deploy-version must be a pinned release tag, not 'latest'"; exit 1; }
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid kb-deploy-version: $VERSION"; exit 1; }
           OS=linux ARCH=amd64
-          URL="https://github.com/kb-labs-team/kb-labs/releases/download/${VERSION}/kb-deploy-${OS}-${ARCH}"
-          curl -fsSL "$URL" -o /usr/local/bin/kb-deploy
-          chmod +x /usr/local/bin/kb-deploy
+          ASSET="kb-deploy-${OS}-${ARCH}"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          URL="https://github.com/kb-labs-team/kb-labs/releases/download/${VERSION}/${ASSET}"
+          curl -fsSL "$URL" -o "${TMP_DIR}/${ASSET}"
+          if [[ -n "$SHA256_INPUT" ]]; then
+            [[ "$SHA256_INPUT" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Invalid kb-deploy-sha256: $SHA256_INPUT"; exit 1; }
+            EXPECTED_SHA256="$SHA256_INPUT"
+          elif [[ "$VERSION" == "v2.124.0-binaries" ]]; then
+            EXPECTED_SHA256="99a59be360f754378ef5c14ff65d5f1f6f6768daed7621f71f407b8fdf54c3bd"
+          else
+            CHECKSUMS_URL="https://github.com/kb-labs-team/kb-labs/releases/download/${VERSION}/checksums.txt"
+            curl -fsSL "$CHECKSUMS_URL" -o "${TMP_DIR}/checksums.txt"
+            EXPECTED_SHA256="$(awk -v asset="$ASSET" '
+              { sub(/\r$/, "") }
+              NF == 2 && ($2 == asset || $2 == "*" asset) { count++; hash = $1 }
+              END { if (count == 1) print hash }
+            ' "${TMP_DIR}/checksums.txt")"
+            [[ "$EXPECTED_SHA256" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Missing, duplicate, or invalid SHA-256 for ${ASSET} in ${CHECKSUMS_URL}"; exit 1; }
+          fi
+          echo "${EXPECTED_SHA256}  ${TMP_DIR}/${ASSET}" | sha256sum -c -
+          sudo install -m 0755 "${TMP_DIR}/${ASSET}" /usr/local/bin/kb-deploy
+          kb-deploy --version
 
       - name: Write SSH key and pinned known_hosts
         env:
@@ -183,7 +231,7 @@ jobs:
         run: |
           set -euo pipefail
           export SSH_KNOWN_HOSTS_FILE="$HOME/.ssh/known_hosts"
-          [[ "$MANIFEST" =~ ^[A-Za-z0-9._/-]+\.ya?ml$ && "$MANIFEST" != *..* ]] || { echo "::error::Invalid manifest path: $MANIFEST"; exit 1; }
+          [[ "$MANIFEST" =~ ^[A-Za-z0-9._/-]+\.ya?ml$ && "$MANIFEST" != *..* && "$MANIFEST" != -* && "$MANIFEST" != /* ]] || { echo "::error::Invalid manifest path: $MANIFEST"; exit 1; }
           test -s "$DEPLOY_SSH_KEY"
           kb-deploy apply --config "$MANIFEST" --yes
 
@@ -193,14 +241,14 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -euo pipefail
-          LOCK=$(dirname "$MANIFEST")/deploy.lock.json
+          LOCK=$(dirname -- "$MANIFEST")/deploy.lock.json
           if [ ! -f "$LOCK" ]; then
             echo "No lock file generated, skipping commit."
             exit 0
           fi
           git config user.name  "kb-deploy[bot]"
           git config user.email "kb-deploy[bot]@users.noreply.github.com"
-          git add "$LOCK"
+          git add -- "$LOCK"
           if git diff --cached --quiet; then
             echo "Lock unchanged; nothing to commit."
             exit 0
