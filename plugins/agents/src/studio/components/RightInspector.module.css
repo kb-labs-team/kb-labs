@@ -171,7 +171,121 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning-text) 24%, transparent);
 }
 
+.attentionDot[data-lifecycle='reconnecting'] {
+  background: var(--warning-text);
+}
+
+.attentionDot[data-lifecycle='error'] {
+  background: var(--error-text);
+}
+
+.attentionDot[data-lifecycle='ended'] {
+  background: var(--text-tertiary);
+}
+
 .surfaceBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.surfaceToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  background: var(--bg-secondary);
+  flex-shrink: 0;
+}
+
+.surfaceToolbarMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.surfaceToolbarTitle {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.surfaceLifecycleBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.surfaceLifecycleDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--success-text);
+}
+
+.surfaceLifecycleDot[data-lifecycle='reconnecting'] {
+  background: var(--warning-text);
+}
+
+.surfaceLifecycleDot[data-lifecycle='error'] {
+  background: var(--error-text);
+}
+
+.surfaceLifecycleDot[data-lifecycle='ended'] {
+  background: var(--text-tertiary);
+}
+
+.surfaceAttentionBadge {
+  font-size: 11px;
+  color: var(--warning-text);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.surfaceToolbarActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.surfaceFullViewLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.surfaceFullViewLink:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.surfaceFullViewLink:focus-visible {
+  outline: 2px solid var(--border-control, var(--text-primary));
+  outline-offset: 1px;
+}
+
+.surfaceSlotWrap {
   flex: 1;
   min-height: 0;
   display: flex;

@@ -982,7 +982,21 @@
     "chatList.searchError": "Не удалось выполнить поиск",
     "chatList.matchTitle": "Заголовок",
     "chatList.matchTask": "Задача",
-    "chatList.matchMessage": "Сообщение"
+    "chatList.matchMessage": "Сообщение",
+
+    "surface.lifecycle.active": "Активно",
+    "surface.lifecycle.reconnecting": "Переподключение…",
+    "surface.lifecycle.ended": "Завершено",
+    "surface.lifecycle.error": "Ошибка",
+    "surface.reload": "Перезагрузить",
+    "surface.reloadAria": "Перезагрузить панель",
+    "surface.openFullView": "Открыть полностью",
+    "surface.openFullViewAria": "Открыть полностью",
+    "surface.closeAria": "Закрыть панель",
+
+    "statusBar.aria": "Статус активного чата",
+    "statusBar.openSurfaceAria": "Открыть {title} ({status})",
+    "page.msg.contextLimitReached": "К одному сообщению можно прикрепить не более {max} ссылок на контекст."
   },
   "errors": {}
 }

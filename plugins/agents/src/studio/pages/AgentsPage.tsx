@@ -8,6 +8,8 @@ import {
   UISegmented, UISwitch, UITag, UITypographyText, UIIcon, UITooltip, useUITheme,
   type StudioSurfaceAttention,
   type StudioSurfaceDescriptor,
+  type StudioSurfaceLifecycleState,
+  type StudioSurfacePinnedContext,
 } from '@kb-labs/sdk/studio';
 import type { WebSocketStatus } from '@kb-labs/sdk/studio';
 import { initialQueue, updateQueue, updateCorrection, type CorrectionState } from '../control-state';
@@ -47,6 +49,7 @@ import { useAgentHotkeys } from '../hooks/useAgentHotkeys';
 import { useWorkspaceTabs, type AgentTabSnapshot, type CoreInspectorTabId } from '../hooks/useWorkspaceTabs';
 import { WorkspaceFileOpenerProvider } from '../components/WorkspaceMarkdown';
 import type { FileLineRange } from '../workspace-link';
+import { ChatStatusBar } from '../components/ChatStatusBar';
 import { ComposerDock, extractSwarmDockWave } from '../components/ComposerDock';
 import { OnboardingCard } from '../components/OnboardingCard';
 import { PlanApprovalCard } from '../components/PlanApprovalCard';
@@ -344,35 +347,174 @@ function AgentsPage() {
   const [branchOpen, setBranchOpen] = useState(false);
   const [selectedInspectorRunId, setSelectedInspectorRunId] = useState<string | null>(null);
   const [swarmRosterOpen, setSwarmRosterOpen] = useState(false);
-  const workspaceTabs = useWorkspaceTabs(currentSessionId);
-  const [surfaceAttention, setSurfaceAttention] = useState<Record<string, StudioSurfaceAttention>>({});
   const attentionScopeKey = `${projectId ?? ''}::${currentSessionId ?? ''}`;
   const attentionScopeRef = useRef(attentionScopeKey);
+  attentionScopeRef.current = attentionScopeKey;
+  const workspaceTabs = useWorkspaceTabs(currentSessionId ? attentionScopeKey : null);
+  const [surfaceAttentionByScope, setSurfaceAttentionByScope] = useState<Record<string, Record<string, StudioSurfaceAttention>>>({});
+  const [surfaceLifecycleByScope, setSurfaceLifecycleByScope] = useState<Record<string, Record<string, StudioSurfaceLifecycleState>>>({});
+  const surfaceAttention = useMemo(
+    () => surfaceAttentionByScope[attentionScopeKey] ?? {},
+    [surfaceAttentionByScope, attentionScopeKey],
+  );
+  const surfaceLifecycle = useMemo(
+    () => surfaceLifecycleByScope[attentionScopeKey] ?? {},
+    [surfaceLifecycleByScope, attentionScopeKey],
+  );
   useEffect(() => {
-    attentionScopeRef.current = attentionScopeKey;
-    setSurfaceAttention({});
     setSwarmRosterOpen(false);
   }, [attentionScopeKey]);
   const handleSurfaceAttentionChange = useCallback((instanceId: string, state: StudioSurfaceAttention) => {
     if (attentionScopeRef.current !== attentionScopeKey) { return; }
-    setSurfaceAttention((prev) => {
-      const current = prev[instanceId] ?? 'idle';
+    if (state !== 'idle' && state !== 'needs_input' && state !== 'needs_approval') { return; }
+    setSurfaceAttentionByScope((prev) => {
+      const scoped = prev[attentionScopeKey] ?? {};
+      const current = scoped[instanceId] ?? 'idle';
       if (current === state) { return prev; }
+      const nextScoped = { ...scoped };
       if (state === 'idle') {
+        delete nextScoped[instanceId];
+      } else {
+        nextScoped[instanceId] = state;
+      }
+      if (Object.keys(nextScoped).length === 0) {
+        if (!(attentionScopeKey in prev)) { return prev; }
         const next = { ...prev };
-        delete next[instanceId];
+        delete next[attentionScopeKey];
         return next;
       }
-      return { ...prev, [instanceId]: state };
+      return { ...prev, [attentionScopeKey]: nextScoped };
     });
   }, [attentionScopeKey]);
+  const handleSurfaceLifecycleChange = useCallback((instanceId: string, state: StudioSurfaceLifecycleState) => {
+    if (attentionScopeRef.current !== attentionScopeKey) { return; }
+    if (state !== 'active' && state !== 'reconnecting' && state !== 'ended' && state !== 'error') { return; }
+    setSurfaceLifecycleByScope((prev) => {
+      const scoped = prev[attentionScopeKey] ?? {};
+      const current = scoped[instanceId] ?? 'active';
+      if (current === state) { return prev; }
+      const nextScoped = { ...scoped };
+      if (state === 'active') {
+        delete nextScoped[instanceId];
+      } else {
+        nextScoped[instanceId] = state;
+      }
+      if (Object.keys(nextScoped).length === 0) {
+        if (!(attentionScopeKey in prev)) { return prev; }
+        const next = { ...prev };
+        delete next[attentionScopeKey];
+        return next;
+      }
+      return { ...prev, [attentionScopeKey]: nextScoped };
+    });
+  }, [attentionScopeKey]);
+  const contextRefsRef = useRef<AgentContextRef[]>([]);
+  const limitWarningQueuedRef = useRef(false);
+  const handlePinSurfaceContext = useCallback((descriptor: StudioSurfaceDescriptor, item: StudioSurfacePinnedContext) => {
+    if (attentionScopeRef.current !== attentionScopeKey) { return; }
+    if (!item || typeof item !== 'object') { return; }
+    const isBidi = (code: number) => (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+    const isCtrlOrBidi = (code: number) => code < 0x20 || code === 0x7f || isBidi(code);
+    const hasForbiddenUrl = (s: string) => Array.from(s).some((ch) => {
+      const code = ch.charCodeAt(0);
+      return isCtrlOrBidi(code) || code === 0x5c;
+    });
+    const clean = (raw: unknown, max: number) => {
+      if (typeof raw !== 'string') { return undefined; }
+      const stripped = Array.from(raw).map((ch) => (isCtrlOrBidi(ch.charCodeAt(0)) ? ' ' : ch)).join('');
+      return stripped.replace(/\s{2,}/g, ' ').trim().slice(0, max);
+    };
+    const value = clean(item.id, 256);
+    if (!value) { return; }
+    let safeSourceUrl: string | undefined;
+    if (typeof item.sourceUrl === 'string' && item.sourceUrl.trim() && item.sourceUrl.length <= 2048) {
+      const trimmed = item.sourceUrl.trim();
+      if (!hasForbiddenUrl(trimmed)) {
+        if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+          const pathOnly = trimmed.split(/[?#]/, 1)[0] ?? '';
+          try {
+            const decoded = decodeURIComponent(pathOnly);
+            if (!hasForbiddenUrl(decoded) && !decoded.startsWith('//') && !decoded.split('/').some((seg) => seg === '..')) {
+              safeSourceUrl = pathOnly.slice(0, 256);
+            }
+          } catch {
+            safeSourceUrl = undefined;
+          }
+        } else {
+          try {
+            const parsed = new URL(trimmed);
+            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+              const decodedPath = decodeURIComponent(parsed.pathname);
+              if (!hasForbiddenUrl(decodedPath) && !decodedPath.split('/').some((seg) => seg === '..')) {
+                safeSourceUrl = `${parsed.origin}${parsed.pathname}`.slice(0, 256);
+              }
+            }
+          } catch {
+            safeSourceUrl = undefined;
+          }
+        }
+      }
+    }
+    const nextRef: AgentContextRef = {
+      kind: 'element',
+      value,
+      label: clean(item.label, 120) ?? value,
+      ...(clean(item.selector, 512) ? { selector: clean(item.selector, 512) } : {}),
+      ...(safeSourceUrl ? { sourceUrl: safeSourceUrl } : {}),
+      ...(clean(item.bounds, 80) ? { bounds: clean(item.bounds, 80) } : {}),
+      ...(typeof item.excerpt === 'string' && item.excerpt.trim()
+        ? {
+          excerpt: Array.from(item.excerpt.slice(0, 8192).replace(/\r\n?/g, '\n'))
+            .filter((ch) => {
+              const code = ch.charCodeAt(0);
+              return !((code < 0x20 && code !== 0x0a) || code === 0x7f || isBidi(code));
+            })
+            .join('')
+            .trim()
+            .slice(0, 2048),
+        }
+        : {}),
+      surfaceOwnerId: clean(descriptor.ownerId, 120),
+      surfaceInstanceId: clean(descriptor.instanceId, 120),
+    };
+    const currentRefs = contextRefsRef.current;
+    const existingIdx = currentRefs.findIndex((r) =>
+      r.kind === 'element'
+      && r.surfaceInstanceId === nextRef.surfaceInstanceId
+      && r.value === nextRef.value,
+    );
+    if (existingIdx >= 0) {
+      const refreshed = currentRefs.slice();
+      refreshed[existingIdx] = nextRef;
+      contextRefsRef.current = refreshed;
+      setContextRefs(refreshed);
+      focusComposer();
+      return;
+    }
+    if (currentRefs.length >= 10) {
+      if (!limitWarningQueuedRef.current) {
+        limitWarningQueuedRef.current = true;
+        queueMicrotask(() => {
+          limitWarningQueuedRef.current = false;
+          messageApi.warning(t('page.msg.contextLimitReached', { max: 10 }, 'You can attach up to 10 context references per message.'));
+        });
+      }
+      return;
+    }
+    const updated = [...currentRefs, nextRef];
+    contextRefsRef.current = updated;
+    setContextRefs(updated);
+    focusComposer();
+  }, [attentionScopeKey, messageApi, t]);
   const handleInsertDraft = useCallback((text: string) => {
+    if (attentionScopeRef.current !== attentionScopeKey) { return; }
     setTask((prev) => (prev.trim() ? `${prev}\n${text}` : text));
     focusComposer();
-  }, []);
+  }, [attentionScopeKey]);
   const handleOpenSurface = useCallback((descriptor: StudioSurfaceDescriptor) => {
+    if (attentionScopeRef.current !== attentionScopeKey) { return; }
     workspaceTabs.openSurfaceTab(descriptor);
-  }, [workspaceTabs]);
+  }, [attentionScopeKey, workspaceTabs]);
   const handleOpenFile = useCallback((filePath: string, highlightLines?: FileLineRange) => {
     workspaceTabs.openFileTab(filePath, highlightLines);
   }, [workspaceTabs]);
@@ -484,13 +626,26 @@ function AgentsPage() {
   }, [settingsView, searchParams, setSearchParams]);
   const [attachments, setAttachments] = useState<DraftAttachment[]>(() => readDraft(draftKey(projectId, currentSessionId)).attachments);
   const [contextRefs, setContextRefs] = useState<AgentContextRef[]>(() => readDraft(draftKey(projectId, currentSessionId)).contextRefs ?? []);
+  contextRefsRef.current = contextRefs;
+  const lastLoadedScopeRef = useRef(attentionScopeKey);
+  useLayoutEffect(() => {
+    if (lastLoadedScopeRef.current === attentionScopeKey) { return; }
+    lastLoadedScopeRef.current = attentionScopeKey;
+    const draft = readDraft(draftKey(projectId, currentSessionId));
+    setTask(draft.text);
+    setAttachments(draft.attachments);
+    const nextRefs = draft.contextRefs ?? [];
+    contextRefsRef.current = nextRefs;
+    setContextRefs(nextRefs);
+  }, [attentionScopeKey, projectId, currentSessionId]);
   const [debouncedMentionQuery, setDebouncedMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
   const [planModalOpen, setPlanModalOpen] = useState(false);
   useEffect(() => {
+    if (lastLoadedScopeRef.current !== attentionScopeKey) { return; }
     writeDraft(draftKey(projectId, currentSessionId), { text: task, attachments, contextRefs });
-  }, [projectId, currentSessionId, task, attachments, contextRefs]);
+  }, [attentionScopeKey, projectId, currentSessionId, task, attachments, contextRefs]);
   const [queue, setQueue] = useState(() => initialQueue(currentSessionId));
   const [correction, setCorrection] = useState<CorrectionState>();
   const submittingControl = useRef(false);
@@ -1764,6 +1919,9 @@ function AgentsPage() {
             canEditTurns={runStatus !== 'running' && runStatus !== 'stopping' && !selectedIsAutomation}
             onInsertDraft={handleInsertDraft}
             onOpenSurface={handleOpenSurface}
+            onPinSurfaceContext={handlePinSurfaceContext}
+            onSurfaceAttentionChange={handleSurfaceAttentionChange}
+            onSurfaceLifecycleChange={handleSurfaceLifecycleChange}
             onInspectRun={handleInspectRun}
             sessionId={currentSessionId}
             projectId={projectId}
@@ -1808,6 +1966,7 @@ function AgentsPage() {
           ))}
         </section>
       )}
+      {!currentSessionId && (
       <div role="status" className={styles.statusBar}>
         {runStatus === 'interrupted' && <UITypographyText type="secondary">{t('page.runInterrupted', undefined, 'Run interrupted')}</UITypographyText>}
         {runStatus === 'stopping' && <UITypographyText type="secondary">{t('page.runStopping', undefined, 'Stopping after current work settles')}</UITypographyText>}
@@ -1816,6 +1975,7 @@ function AgentsPage() {
           {correction.status === 'applied' ? t('page.correctionApplied', undefined, 'Correction applied') : correction.status === 'routed' ? t('page.correctionRouted', undefined, 'Correction routed') : t('page.correctionRejected', undefined, 'Correction was not applied')}
         </UITypographyText>}
       </div>
+      )}
       <McpProposals sessionId={currentSessionId} />
       {currentSessionId && sessionPlanQuery.data?.plan && sessionPlanQuery.data.revision
         && (sessionPlanQuery.data.plan.status === 'draft'
@@ -2086,23 +2246,39 @@ function AgentsPage() {
             )}
             {(attachments.length > 0 || contextRefs.length > 0) && (
               <div aria-label={t('page.draftAttachmentsAria', undefined, 'Draft attachments')} className={styles.attachmentsRow}>
-                {contextRefs.map((ref) => (
+                {contextRefs.map((ref) => {
+                  const tooltip = ref.kind === 'element'
+                    ? [ref.selector, ref.sourceUrl, ref.bounds].filter(Boolean).join(' · ') || ref.value
+                    : ref.value;
+                  return (
                   <UITag
-                    key={`${ref.kind}:${ref.value}`}
+                    key={`${ref.kind}:${ref.surfaceInstanceId ?? ''}:${ref.value}`}
                     closable
+                    title={tooltip}
                     icon={
                       <UIIcon
-                        name={ref.kind === 'folder' ? 'FolderOutlined' : ref.kind === 'git' ? 'BranchesOutlined' : 'FileOutlined'}
+                        name={ref.kind === 'element'
+                          ? 'monitor'
+                          : ref.kind === 'folder'
+                            ? 'FolderOutlined'
+                            : ref.kind === 'git'
+                              ? 'BranchesOutlined'
+                              : 'FileOutlined'}
                         size="xs"
                       />
                     }
                     onClose={() => {
-                      setContextRefs((prev) => prev.filter((item) => !(item.kind === ref.kind && item.value === ref.value)));
+                      setContextRefs((prev) => prev.filter((item) => !(
+                        item.kind === ref.kind
+                        && item.value === ref.value
+                        && (item.surfaceInstanceId ?? '') === (ref.surfaceInstanceId ?? '')
+                      )));
                     }}
                   >
                     @{ref.label ?? (ref.kind === 'git' ? `git:${ref.value}` : ref.value)}
                   </UITag>
-                ))}
+                  );
+                })}
                 {attachments.map(file => (
                   <div key={file.id} className={styles.attachmentItem}>
                     {file.kind === 'image' && file.previewUrl && <img src={file.previewUrl} alt="" className={styles.attachmentThumb} />}
@@ -2405,6 +2581,60 @@ function AgentsPage() {
           </div>
           )}
           </UIDropzone>
+          {currentSessionId && (() => {
+            const usesExternalMcp = Boolean(
+              activeRunnerCaps
+              && activeRunnerCaps.id !== 'native'
+              && activeRunnerCaps.supportsMcpInjection === false,
+            );
+            const activeStatusText = runStatus === 'interrupted'
+              ? t('page.runInterrupted', undefined, 'Run interrupted')
+              : runStatus === 'stopping'
+                ? t('page.runStopping', undefined, 'Stopping after current work settles')
+                : runStatus === 'stopped'
+                  ? t('page.runStopped', undefined, 'Run stopped')
+                  : correction
+                    ? (correction.status === 'applied'
+                      ? t('page.correctionApplied', undefined, 'Correction applied')
+                      : correction.status === 'routed'
+                        ? t('page.correctionRouted', undefined, 'Correction routed')
+                        : t('page.correctionRejected', undefined, 'Correction was not applied'))
+                    : null;
+            const branchLabel = selectedChat?.workspace?.mode === 'worktree'
+              ? (selectedChat.workspace.branch || t('workspace.isolatedWorktree', undefined, 'Worktree'))
+              : (workspaceContext?.git.branch ?? null);
+            const runnerSummary = [
+              activeRunnerCaps?.id === 'native' ? 'Native' : (activeRunnerCaps?.label ?? backendId),
+              backendId !== 'native' && externalModel ? externalModel : null,
+            ].filter(Boolean).join(' · ');
+            const contextChipText = workspaceContext
+              ? (usesExternalMcp
+                ? t('page.contextChipExternalMcp', {
+                  instructions: workspaceContext.instructionsCount,
+                  skills: workspaceContext.enabledSkillsCount,
+                }, `${workspaceContext.instructionsCount} AGENTS.md · ${workspaceContext.enabledSkillsCount} skills · MCP: CLI`)
+                : t('page.contextChip', {
+                  instructions: workspaceContext.instructionsCount,
+                  skills: workspaceContext.enabledSkillsCount,
+                  mcp: workspaceContext.mcpServers.filter(s => s.enabled).length,
+                }, `${workspaceContext.instructionsCount} AGENTS.md · ${workspaceContext.enabledSkillsCount} skills · ${workspaceContext.mcpServers.filter(s => s.enabled).length} MCP`))
+              : null;
+            return (
+              <ChatStatusBar
+                branchLabel={branchLabel}
+                isWorktree={selectedChat?.workspace?.mode === 'worktree'}
+                runnerSummary={runnerSummary}
+                surfaces={sessionSurfaces}
+                surfaceAttention={surfaceAttention}
+                surfaceLifecycle={surfaceLifecycle}
+                contextChipText={contextChipText}
+                statusMessage={activeStatusText}
+                onOpenChanges={() => workspaceTabs.openCoreTab('changes')}
+                onOpenSurface={handleOpenSurface}
+                onOpenSettings={() => openSettings(usesExternalMcp ? 'runners' : 'skills')}
+              />
+            );
+          })()}
           {!currentSessionId && <div className={styles.newChatFooter}>
             <div className={styles.newChatControls}>
               <WorkspaceChoice
@@ -2521,6 +2751,7 @@ function AgentsPage() {
       </main>
       {!settingsView && currentSessionId && workspaceTabs.isOpen && (
         <RightInspector
+          key={attentionScopeKey}
           sessionId={currentSessionId}
           activeTab={workspaceTabs.activeCoreTab}
           onSelectTab={(tab) => {
@@ -2554,7 +2785,10 @@ function AgentsPage() {
           modelSettings={modelSettings}
           onPlanRunStarted={(runId) => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })}
           surfaceAttention={surfaceAttention}
+          surfaceLifecycle={surfaceLifecycle}
           onSurfaceAttentionChange={handleSurfaceAttentionChange}
+          onSurfaceLifecycleChange={handleSurfaceLifecycleChange}
+          onPinSurfaceContext={handlePinSurfaceContext}
           onOpenFile={handleOpenFile}
           fileRefreshNonce={fileRefreshNonce}
           onInsertDraft={handleInsertDraft}

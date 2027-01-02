@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import {
   UIButton,
   UIDrawer,
@@ -21,6 +22,8 @@ import {
   useUITheme,
   type StudioSurfaceAttention,
   type StudioSurfaceDescriptor,
+  type StudioSurfaceLifecycleState,
+  type StudioSurfacePinnedContext,
 } from '@kb-labs/sdk/studio';
 import type { DiffLineTarget } from '@kb-labs/sdk/studio-code';
 import type { InspectorTab } from '../hooks/useAgentInspector';
@@ -47,6 +50,7 @@ import type {
 import type { ToolAccess } from './WorkspaceControls';
 import { ContextBreakdown, ContextTimeline, type ContextSnapshot, type ContextSource } from './ContextBreakdown';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
+import { isSafeStudioRelativePath } from '../../mcp/client/surface-guard.js';
 import { formatDockDuration } from './ComposerDock';
 import { LimitsSummary } from './LimitsSummary';
 import type { AgentLimitsResponse } from '../hooks/useAgentLimits';
@@ -84,9 +88,12 @@ interface RightInspectorProps {
   surfaces?: StudioSurfaceDescriptor[];
   activeSurfaceId?: string | null;
   surfaceAttention?: Record<string, StudioSurfaceAttention>;
+  surfaceLifecycle?: Record<string, StudioSurfaceLifecycleState>;
   onSelectSurface?: (instanceId: string) => void;
   onCloseSurface?: (instanceId: string) => void;
   onSurfaceAttentionChange?: (instanceId: string, state: StudioSurfaceAttention) => void;
+  onSurfaceLifecycleChange?: (instanceId: string, state: StudioSurfaceLifecycleState) => void;
+  onPinSurfaceContext?: (descriptor: StudioSurfaceDescriptor, item: StudioSurfacePinnedContext) => void;
   onOpenFile?: (path: string, highlightLines?: FileLineRange) => void;
   fileRefreshNonce?: number;
   onInsertDraft?: (text: string) => void;
@@ -403,9 +410,12 @@ export function RightInspector({
   surfaces = [],
   activeSurfaceId = null,
   surfaceAttention = {},
+  surfaceLifecycle = {},
   onSelectSurface,
   onCloseSurface,
   onSurfaceAttentionChange,
+  onSurfaceLifecycleChange,
+  onPinSurfaceContext,
   onOpenFile: onOpenFileProp,
   fileRefreshNonce = 0,
   onInsertDraft,
@@ -414,6 +424,9 @@ export function RightInspector({
   const { token } = useUITheme();
   const [messageApi, holder] = useUIMessage();
   const isDesktop = useIsDesktopInspector();
+  const inRouter = useInRouterContext();
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
   const contextFileOpener = useWorkspaceFileOpener();
   const onOpenFile = onOpenFileProp ?? contextFileOpener ?? undefined;
 
@@ -437,6 +450,7 @@ export function RightInspector({
   const [approvedRevision, setApprovedRevision] = useState<string | null>(null);
   const [cacheOpen, setCacheOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
+  const [surfaceReloadNonce, setSurfaceReloadNonce] = useState<Record<string, number>>({});
 
   const coreLabels: Record<CoreInspectorTabId, string> = {
     changes: t('inspector.tabChanges', undefined, 'Changes'),
@@ -611,6 +625,7 @@ export function RightInspector({
     setReviewComments([]);
     setDraftReview(null);
     setDraftReviewNote('');
+    setSurfaceReloadNonce({});
   }, [sessionId]);
 
   useEffect(() => {
@@ -660,6 +675,23 @@ export function RightInspector({
       onSurfaceAttentionChange(activeSurfaceKey, state);
     },
     [activeSurfaceKey, onSurfaceAttentionChange],
+  );
+
+  const handleActiveLifecycleChange = React.useCallback(
+    (state: StudioSurfaceLifecycleState) => {
+      if (!activeSurfaceKey || !onSurfaceLifecycleChange) { return; }
+      if (state !== 'active' && state !== 'reconnecting' && state !== 'ended' && state !== 'error') { return; }
+      onSurfaceLifecycleChange(activeSurfaceKey, state);
+    },
+    [activeSurfaceKey, onSurfaceLifecycleChange],
+  );
+
+  const handleActivePinContext = React.useCallback(
+    (item: StudioSurfacePinnedContext) => {
+      if (!activeSurface || !onPinSurfaceContext) { return; }
+      onPinSurfaceContext(activeSurface, item);
+    },
+    [activeSurface, onPinSurfaceContext],
   );
 
   // Merge availableAgents fallback when `/runs` returns empty so swarm turns are never shown as "No runs recorded".
@@ -763,6 +795,8 @@ export function RightInspector({
       return;
     }
     if (tab.kind !== 'surface') { return; }
+    onSurfaceAttentionChange?.(tab.instanceId, 'idle');
+    onSurfaceLifecycleChange?.(tab.instanceId, 'active');
     if (browserTabMode) {
       onCloseTabId?.(tab.id);
       return;
@@ -999,12 +1033,14 @@ export function RightInspector({
         };
       case 'surface': {
         const attention = surfaceAttention[tab.instanceId] ?? 'idle';
+        const lifecycle = surfaceLifecycle[tab.instanceId] ?? 'active';
         return {
           title: tab.descriptor.fallback?.title || tab.descriptor.surfaceId,
           icon: 'AppstoreOutlined' as const,
           color: 'secondary' as const,
           spin: false,
           attention: attention === 'idle' ? undefined : attention,
+          lifecycle: lifecycle === 'active' ? undefined : lifecycle,
         };
       }
     }
@@ -1276,14 +1312,25 @@ export function RightInspector({
           >
             <UIIcon name={meta.icon} size="xs" color="secondary" />
             <span className={styles.dynamicTabTitle}>{meta.title}</span>
-            {meta.attention && (
+            {meta.attention ? (
               <span
                 className={styles.attentionDot}
                 data-attention={meta.attention}
                 role="status"
                 aria-label={attentionLabel}
               />
-            )}
+            ) : 'lifecycle' in meta && meta.lifecycle ? (
+              <span
+                className={styles.attentionDot}
+                data-lifecycle={meta.lifecycle}
+                role="status"
+                aria-label={meta.lifecycle === 'error'
+                  ? t('surface.lifecycle.error', undefined, 'Error')
+                  : meta.lifecycle === 'reconnecting'
+                    ? t('surface.lifecycle.reconnecting', undefined, 'Reconnecting…')
+                    : t('surface.lifecycle.ended', undefined, 'Ended')}
+              />
+            ) : null}
             {closeable && (
               <button
                 type="button"
@@ -1380,14 +1427,109 @@ export function RightInspector({
     </div>
   ) : null;
 
-  const panelBodyContent = showingSurface ? (
+  const activeLifecycle: StudioSurfaceLifecycleState = activeSurface
+    ? (surfaceLifecycle[activeSurface.instanceId] ?? 'active')
+    : 'active';
+  const activeAttention: StudioSurfaceAttention = activeSurface
+    ? (surfaceAttention[activeSurface.instanceId] ?? 'idle')
+    : 'idle';
+  const activeReloadNonce = activeSurface ? (surfaceReloadNonce[activeSurface.instanceId] ?? 0) : 0;
+  const activeSafeDestination = activeSurface?.fallback?.destination && isSafeStudioRelativePath(activeSurface.fallback.destination)
+    ? activeSurface.fallback.destination
+    : null;
+  const lifecycleLabel = activeLifecycle === 'error'
+    ? t('surface.lifecycle.error', undefined, 'Error')
+    : activeLifecycle === 'reconnecting'
+      ? t('surface.lifecycle.reconnecting', undefined, 'Reconnecting…')
+      : activeLifecycle === 'ended'
+        ? t('surface.lifecycle.ended', undefined, 'Ended')
+        : t('surface.lifecycle.active', undefined, 'Active');
+
+  const panelBodyContent = showingSurface && activeSurface ? (
     <div className={styles.surfaceBody}>
-      <UISurfaceSlot
-        key={activeSurface.instanceId}
-        descriptor={activeSurface}
-        placement="inspector"
-        bridge={{ insertDraft: onInsertDraft, onAttentionChange: handleActiveAttentionChange }}
-      />
+      <div className={styles.surfaceToolbar} data-testid="surface-lifecycle-toolbar">
+        <div className={styles.surfaceToolbarMeta}>
+          <span className={styles.surfaceToolbarTitle} title={activeSurface.fallback?.title || activeSurface.surfaceId}>
+            {activeSurface.fallback?.title || activeSurface.surfaceId}
+          </span>
+          <span className={styles.surfaceLifecycleBadge} data-lifecycle={activeLifecycle}>
+            <span className={styles.surfaceLifecycleDot} data-lifecycle={activeLifecycle} aria-hidden="true" />
+            {lifecycleLabel}
+          </span>
+          {activeAttention !== 'idle' && (
+            <span className={styles.surfaceAttentionBadge} data-attention={activeAttention}>
+              {activeAttention === 'needs_approval'
+                ? t('inspector.attentionApproval', undefined, 'Approval needed')
+                : t('inspector.attentionInput', undefined, 'Input needed')}
+            </span>
+          )}
+        </div>
+        <div className={styles.surfaceToolbarActions}>
+          <UIButton
+            size="small"
+            variant="text"
+            aria-label={t('surface.reloadAria', undefined, 'Reload surface')}
+            title={t('surface.reload', undefined, 'Reload')}
+            icon={<UIIcon name="ReloadOutlined" size="xs" />}
+            onClick={() => {
+              const id = activeSurface.instanceId;
+              onSurfaceAttentionChange?.(id, 'idle');
+              onSurfaceLifecycleChange?.(id, 'active');
+              setSurfaceReloadNonce((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
+            }}
+          />
+          {activeSafeDestination && (inRouter ? (
+            <Link
+              to={activeSafeDestination}
+              className={styles.surfaceFullViewLink}
+              aria-label={t('surface.openFullViewAria', undefined, 'Open full view')}
+              title={t('surface.openFullView', undefined, 'Open full view')}
+            >
+              <UIIcon name="LinkOutlined" size="xs" />
+            </Link>
+          ) : (
+            <a
+              href={activeSafeDestination}
+              className={styles.surfaceFullViewLink}
+              aria-label={t('surface.openFullViewAria', undefined, 'Open full view')}
+              title={t('surface.openFullView', undefined, 'Open full view')}
+            >
+              <UIIcon name="LinkOutlined" size="xs" />
+            </a>
+          ))}
+          <UIButton
+            size="small"
+            variant="text"
+            aria-label={t('surface.closeAria', undefined, 'Close surface')}
+            title={t('common.close', undefined, 'Close')}
+            icon={<UIIcon name="CloseOutlined" size="xs" />}
+            onClick={() => {
+              if (activeTabObj?.kind === 'surface') {
+                handleTabClose(activeTabObj);
+              }
+            }}
+          />
+        </div>
+      </div>
+      <div className={styles.surfaceSlotWrap}>
+        <UISurfaceSlot
+          key={`${activeSurface.instanceId}:${activeReloadNonce}`}
+          descriptor={activeSurface}
+          placement="inspector"
+          bridge={{
+            insertDraft: onInsertDraft,
+            pinContext: onPinSurfaceContext ? handleActivePinContext : undefined,
+            onAttentionChange: handleActiveAttentionChange,
+            onLifecycleChange: onSurfaceLifecycleChange ? handleActiveLifecycleChange : undefined,
+            requestClose: () => {
+              if (sessionIdRef.current !== sessionId) { return; }
+              if (activeTabObj?.kind === 'surface') {
+                handleTabClose(activeTabObj);
+              }
+            },
+          }}
+        />
+      </div>
     </div>
   ) : activeFileTab ? fileTabContent : (
     <div className={styles.body}>

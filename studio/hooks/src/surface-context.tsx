@@ -4,14 +4,34 @@ import type { StudioSurfaceDescriptor, StudioSurfacePlacement } from '@kb-labs/p
 /** Ephemeral, non-authoritative attention hint reported by a mounted surface (`ADR-0075 §4`, `S-495.9`). */
 export type StudioSurfaceAttention = 'idle' | 'needs_input' | 'needs_approval';
 
-/** Draft-only host bridge plus ephemeral attention hint exposed to mounted plugin surfaces (`ADR-0075 §4`, `S-495.8`, `S-495.9`). */
+/** Ephemeral lifecycle state reported by a mounted surface (`S-510.2`). */
+export type StudioSurfaceLifecycleState = 'active' | 'reconnecting' | 'ended' | 'error';
+
+/** Structured, host-sanitized context item pinned from a mounted surface (`S-510.1`). */
+export interface StudioSurfacePinnedContext {
+  id: string;
+  label: string;
+  kind?: 'element' | 'selection' | 'region';
+  selector?: string;
+  sourceUrl?: string;
+  excerpt?: string;
+  bounds?: string;
+}
+
+/** Draft-only host bridge plus ephemeral attention/lifecycle hints exposed to mounted plugin surfaces (`ADR-0075 §4`, `S-495.8`, `S-495.9`, `S-510`). */
 export interface StudioSurfaceHostBridge {
   /** Propose or append draft text into the host composer. Never auto-sends or executes tools. */
   insertDraft?: (text: string) => void;
+  /** Pin a structured context chip (e.g. a DOM element from Agent Desk) into the composer without auto-sending. */
+  pinContext?: (item: StudioSurfacePinnedContext) => void;
   /** Optional hint asking the host to open a surface inside its inspector widget tabs. */
   openInspector?: (descriptor?: StudioSurfaceDescriptor) => void;
   /** Optional ephemeral semantic attention state. Host owns localized copy, priority, and cleanup. */
   onAttentionChange?: (state: StudioSurfaceAttention) => void;
+  /** Optional ephemeral lifecycle state for honest surface toolbar/launcher indicators. */
+  onLifecycleChange?: (state: StudioSurfaceLifecycleState) => void;
+  /** Optional hint asking the host to close this surface tab. */
+  requestClose?: () => void;
 }
 
 export interface StudioSurfaceContextValue {

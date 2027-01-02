@@ -66,7 +66,10 @@ import {
   UIButton,
   UIShimmerText,
   UISurfaceSlot,
+  type StudioSurfaceAttention,
   type StudioSurfaceDescriptor,
+  type StudioSurfaceLifecycleState,
+  type StudioSurfacePinnedContext,
 } from '@kb-labs/sdk/studio';
 import { WorkspaceMarkdown, useWorkspaceFileOpener } from './WorkspaceMarkdown';
 import { extractWorkspaceFileReferences } from '../workspace-link';
@@ -112,6 +115,9 @@ interface ConversationViewProps {
   canEditTurns?: boolean;
   onInsertDraft?: (text: string) => void;
   onOpenSurface?: (descriptor: StudioSurfaceDescriptor) => void;
+  onPinSurfaceContext?: (descriptor: StudioSurfaceDescriptor, item: StudioSurfacePinnedContext) => void;
+  onSurfaceAttentionChange?: (instanceId: string, state: StudioSurfaceAttention) => void;
+  onSurfaceLifecycleChange?: (instanceId: string, state: StudioSurfaceLifecycleState) => void;
   onInspectRun?: (runId: string) => void;
   sessionId?: string | null;
   projectId?: string | null;
@@ -135,6 +141,9 @@ export function ConversationView({
   canEditTurns,
   onInsertDraft,
   onOpenSurface,
+  onPinSurfaceContext,
+  onSurfaceAttentionChange,
+  onSurfaceLifecycleChange,
   onInspectRun,
 }: ConversationViewProps) {
   const { token } = useUITheme();
@@ -181,6 +190,9 @@ export function ConversationView({
           canEditTurns={canEditTurns}
           onInsertDraft={onInsertDraft}
           onOpenSurface={onOpenSurface}
+          onPinSurfaceContext={onPinSurfaceContext}
+          onSurfaceAttentionChange={onSurfaceAttentionChange}
+          onSurfaceLifecycleChange={onSurfaceLifecycleChange}
           onInspectRun={onInspectRun}
         />
       ))}
@@ -205,6 +217,9 @@ const TurnView = React.memo(function TurnView({
   canEditTurns,
   onInsertDraft,
   onOpenSurface,
+  onPinSurfaceContext,
+  onSurfaceAttentionChange,
+  onSurfaceLifecycleChange,
   onInspectRun,
 }: {
   turn: Turn;
@@ -221,6 +236,9 @@ const TurnView = React.memo(function TurnView({
   canEditTurns?: boolean;
   onInsertDraft?: (text: string) => void;
   onOpenSurface?: (descriptor: StudioSurfaceDescriptor) => void;
+  onPinSurfaceContext?: (descriptor: StudioSurfaceDescriptor, item: StudioSurfacePinnedContext) => void;
+  onSurfaceAttentionChange?: (instanceId: string, state: StudioSurfaceAttention) => void;
+  onSurfaceLifecycleChange?: (instanceId: string, state: StudioSurfaceLifecycleState) => void;
   onInspectRun?: (runId: string) => void;
 }) {
   const isUser = turn.type === 'user';
@@ -361,19 +379,31 @@ const TurnView = React.memo(function TurnView({
           <div className={styles.userBubbleGroup}>
             {(userContextRefs.length > 0 || userAttachments.length > 0) && (
               <div className={styles.userMetaRow}>
-                {userContextRefs.map((ref) => (
-                  <UITag
-                    key={`${ref.kind}:${ref.value}`}
-                    icon={
-                      <UIIcon
-                        name={ref.kind === 'folder' ? 'FolderOutlined' : ref.kind === 'git' ? 'BranchesOutlined' : 'FileOutlined'}
-                        size="xs"
-                      />
-                    }
-                  >
-                    @{ref.label ?? (ref.kind === 'git' ? `git:${ref.value}` : ref.value)}
-                  </UITag>
-                ))}
+                {userContextRefs.map((ref) => {
+                  const tooltip = ref.kind === 'element'
+                    ? [ref.selector, ref.sourceUrl, ref.bounds].filter(Boolean).join(' · ') || ref.value
+                    : ref.value;
+                  return (
+                    <UITag
+                      key={`${ref.kind}:${ref.surfaceInstanceId ?? ''}:${ref.value}`}
+                      title={tooltip}
+                      icon={
+                        <UIIcon
+                          name={ref.kind === 'element'
+                            ? 'monitor'
+                            : ref.kind === 'folder'
+                              ? 'FolderOutlined'
+                              : ref.kind === 'git'
+                                ? 'BranchesOutlined'
+                                : 'FileOutlined'}
+                          size="xs"
+                        />
+                      }
+                    >
+                      @{ref.label ?? (ref.kind === 'git' ? `git:${ref.value}` : ref.value)}
+                    </UITag>
+                  );
+                })}
                 {userAttachments.map((att) => (
                   <button
                     key={att.id}
@@ -474,6 +504,15 @@ const TurnView = React.memo(function TurnView({
                   bridge={{
                     insertDraft: onInsertDraft,
                     openInspector: onOpenSurface ? (desc) => onOpenSurface(desc ?? surface) : undefined,
+                    pinContext: onPinSurfaceContext
+                      ? (item) => onPinSurfaceContext(surface, item)
+                      : undefined,
+                    onAttentionChange: onSurfaceAttentionChange
+                      ? (state) => onSurfaceAttentionChange(surface.instanceId, state)
+                      : undefined,
+                    onLifecycleChange: onSurfaceLifecycleChange
+                      ? (state) => onSurfaceLifecycleChange(surface.instanceId, state)
+                      : undefined,
                   }}
                 />
               ))}

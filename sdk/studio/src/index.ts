@@ -78,6 +78,8 @@ export type {
   StudioHostNotification,
   StudioHostPlatform,
   StudioSurfaceAttention,
+  StudioSurfaceLifecycleState,
+  StudioSurfacePinnedContext,
   StudioSurfaceHostBridge,
   StudioSurfaceContextValue,
   StudioSurfaceSlotProps,

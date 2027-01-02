@@ -982,7 +982,21 @@
     "chatList.searchError": "Search failed",
     "chatList.matchTitle": "Title",
     "chatList.matchTask": "Task",
-    "chatList.matchMessage": "Message"
+    "chatList.matchMessage": "Message",
+
+    "surface.lifecycle.active": "Active",
+    "surface.lifecycle.reconnecting": "Reconnecting…",
+    "surface.lifecycle.ended": "Ended",
+    "surface.lifecycle.error": "Error",
+    "surface.reload": "Reload",
+    "surface.reloadAria": "Reload surface",
+    "surface.openFullView": "Open full view",
+    "surface.openFullViewAria": "Open full view",
+    "surface.closeAria": "Close surface",
+
+    "statusBar.aria": "Active chat status",
+    "statusBar.openSurfaceAria": "Open {title} ({status})",
+    "page.msg.contextLimitReached": "You can attach up to {max} context references per message."
   },
   "errors": {}
 }

@@ -111,4 +111,50 @@ describe('surface-context', () => {
       fallback,
     });
   });
+
+  // case: S-510.1
+  // case: S-510.2
+  it('forwards pinContext, onLifecycleChange, and requestClose callbacks through UISurfaceSlot and useStudioSurface', () => {
+    const pinContext = vi.fn();
+    const onLifecycleChange = vi.fn();
+    const requestClose = vi.fn();
+    const bridge: StudioSurfaceHostBridge = {
+      pinContext,
+      onLifecycleChange,
+      requestClose,
+    };
+    const pinned = {
+      id: 'el-1',
+      label: 'Primary button',
+      kind: 'element' as const,
+      selector: 'button[data-testid="save"]',
+      sourceUrl: 'http://localhost:3040/p/agent',
+      bounds: '120×36',
+    };
+
+    function LifecycleProbe() {
+      const ctx = useStudioSurface();
+      ctx.bridge.pinContext?.(pinned);
+      ctx.bridge.onLifecycleChange?.('reconnecting');
+      ctx.bridge.requestClose?.();
+      return <div data-testid="probe">{ctx.descriptor.instanceId}</div>;
+    }
+
+    render(
+      <StudioSurfaceHostProvider
+        renderSurface={({ descriptor, bridge: slotBridge }) => (
+          <StudioSurfaceProvider value={{ descriptor, bridge: slotBridge ?? {} }}>
+            <LifecycleProbe />
+          </StudioSurfaceProvider>
+        )}
+      >
+        <UISurfaceSlot descriptor={sampleDescriptor} placement="inspector" bridge={bridge} />
+      </StudioSurfaceHostProvider>,
+    );
+
+    expect(screen.getByTestId('probe').textContent).toBe('inst-1');
+    expect(pinContext).toHaveBeenCalledWith(pinned);
+    expect(onLifecycleChange).toHaveBeenCalledWith('reconnecting');
+    expect(requestClose).toHaveBeenCalledTimes(1);
+  });
 });

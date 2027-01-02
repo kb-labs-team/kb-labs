@@ -18,9 +18,15 @@ export interface TurnAttachmentRef {
 }
 
 export interface AgentContextRef {
-  kind: 'file' | 'folder' | 'git';
+  kind: 'file' | 'folder' | 'git' | 'element';
   value: string;
   label?: string;
+  selector?: string;
+  sourceUrl?: string;
+  excerpt?: string;
+  bounds?: string;
+  surfaceOwnerId?: string;
+  surfaceInstanceId?: string;
 }
 
 /**
