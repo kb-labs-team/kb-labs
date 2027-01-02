@@ -185,9 +185,11 @@ test('chat actions open and close without displacing the transcript @S-364.12', 
   await page.setViewportSize({ width: 1280, height: 800 });
   const { first } = await chats(page);
   await page.getByPlaceholder('Message the agent...').fill('Keep this draft');
-  const toggle = page.getByRole('button', { name: 'Toggle inspector' });
+  const toggle = page.getByRole('button', { name: /^(Toggle|Close) inspector$/ });
+  await expect(toggle).toHaveAttribute('aria-label', 'Toggle inspector');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-label', 'Close inspector');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
   await expect(inspector).toBeVisible();
@@ -203,6 +205,7 @@ test('chat actions open and close without displacing the transcript @S-364.12', 
   await expect(inspector.getByText('No runs recorded in this session yet.')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(inspector).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-label', 'Toggle inspector');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByPlaceholder('Message the agent...')).toHaveValue('Keep this draft');
   await expect(page.getByRole('heading', { name: first.name })).toBeVisible();
@@ -241,7 +244,9 @@ test('file drops attach to the draft without navigation or sending @S-364.13', a
   await add.focus();
   await page.keyboard.press('Enter');
   const attach = page.getByRole('menuitem', { name: 'Attach files' });
+  await expect(attach).toBeVisible();
   await attach.focus();
+  await expect(attach).toBeFocused();
   const chooserPromise = page.waitForEvent('filechooser');
   await page.keyboard.press('Enter');
   const chooser = await chooserPromise;
