@@ -64,6 +64,7 @@ import {
   createTenantResolver,
   createUserAuthService,
   type JwtConfig,
+  type ProviderConfigEntry,
   type ProvidersConfig,
 } from '@kb-labs/gateway-auth';
 import { createServer } from '../server.js';
@@ -270,6 +271,7 @@ async function startGatewayNode(shared: {
     tenantId,
     bcryptCost: 4,
     callbackBaseUrl,
+    logger: new NoOpLogger(),
   });
 
   const runtimeManager = new RuntimeAuthConfigManager({
@@ -322,8 +324,7 @@ async function startGatewayNode(shared: {
     idpGroupMappings,
     policyRevisions,
     invites,
-    provisioning: getProvisioning(),
-    getProvisioning,
+    getProvisioning: async (tid) => runtimeManager.getProvisioning(tid),
     audit: securityAudit,
     pdp,
   });
@@ -342,7 +343,6 @@ async function startGatewayNode(shared: {
     accessTtlSec: 900,
     refreshTtlSec: 3600,
     bcryptCost: 4,
-    accountResolver,
   });
 
   if (opts.seedOwner !== false) {
@@ -421,11 +421,10 @@ async function startGatewayNode(shared: {
       pdp,
       tenantResolver: createTenantResolver({ pattern: '{tenant}.kblabs.ru' }),
       bootstrapTenantId: TENANT_ID,
-      cookieOpts: { cookieSecure: false },
+      cookieSecure: false,
       accessTtlSec: 900,
       refreshTtlSec: 3600,
       inviteTtlMs: 3_600_000,
-      jwtConfig: JWT,
       docs,
       kv,
       authTransactions,
@@ -839,7 +838,7 @@ describe('S-507 zero-mock full-path Release Auth Experience', () => {
           clientId: 'kb-studio',
           clientSecret: 'super-secret-idp-value',
           caCertPem,
-        } as unknown as ProvidersConfig[string],
+        } as unknown as ProviderConfigEntry,
       },
     });
     activeNodes.push(gw);
@@ -997,9 +996,9 @@ describe('S-507 zero-mock full-path Release Auth Experience', () => {
       tenantId: TENANT_ID,
       userId: u1.userId,
       providerNamespaceId: created.provider.providerNamespaceId,
+      providerId: 'pkce-sso',
       externalId: 'ext-100',
       externalEmail: 'original@acme.test',
-      emailVerified: true,
     });
     const ext100Login = await gw1.completeOidcLogin('pkce-sso', 'ext100@acme.test');
     expect(ext100Login.callbackStatus).toBe(302);

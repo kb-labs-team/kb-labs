@@ -205,6 +205,7 @@ async function buildStack(opts?: {
     bcryptCost: 4,
     callbackBaseUrl: CALLBACK_BASE_URL,
     fetch: localOidcFetch,
+    logger: new NoOpLogger(),
   });
 
   const pdp = createPolicyPDP({
@@ -276,8 +277,8 @@ async function buildStack(opts?: {
     idpGroupMappings,
     policyRevisions,
     invites,
-    provisioning: getProvisioning(),
-    getProvisioning,
+    pdp,
+    getProvisioning: async (tid) => runtimeManager.getProvisioning(tid),
     audit: securityAudit,
   });
 
@@ -295,7 +296,6 @@ async function buildStack(opts?: {
     accessTtlSec: 900,
     refreshTtlSec: 3600,
     bcryptCost: 4,
-    accountResolver,
   });
 
   const tenantResolver = createTenantResolver({ pattern: '{tenant}.kblabs.ru' });
@@ -412,7 +412,6 @@ async function buildStack(opts?: {
     rateLimiter,
     authConfigurationService,
     getProvisioning,
-    getAutoRedirectSso: () => runtimeManager.getSettings(TENANT_ID).autoRedirectSso,
   });
 
   await app.ready();
@@ -827,9 +826,9 @@ describe('Milestone 3 auth admin routes & contracts (S-507)', () => {
       tenantId: TENANT_ID,
       userId: stack.owner.userId,
       providerNamespaceId: 'ns-ext-1',
+      providerId: 'ext-1',
       externalId: 'sub-1',
       externalEmail: stack.owner.email,
-      emailVerified: true,
       conflictStatus: 'email_collision',
     });
 

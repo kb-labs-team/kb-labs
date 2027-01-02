@@ -338,6 +338,7 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
       invites.createInvite({
         email: 'hacker@corp.test',
         tenantId: TENANT,
+        authMode: 'password',
         orgRoleIds: ['system:owner'],
         createdBy: 'admin-1',
         ttlMs: 60_000,

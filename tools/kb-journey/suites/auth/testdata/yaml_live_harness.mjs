@@ -1585,6 +1585,7 @@ async function main() {
   };
 
   // Seed roles, plugin catalog, personas, provider instances, IdP mappings
+  await liveUserAuth.policyRevisions.initializeForNewTenant(TENANT_ID);
   await liveUserAuth.roles.ensureBuiltInRoles(TENANT_ID);
   await liveUserAuth.rbacPluginCatalog.syncInstalledPlugins(
     TENANT_ID,

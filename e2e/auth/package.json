@@ -15,7 +15,6 @@
     "@kb-labs/core-discovery": "workspace:*",
     "@kb-labs/core-platform": "workspace:*",
     "@kb-labs/core-project-registry": "workspace:*",
-    "@kb-labs/e2e-oidc-idp": "workspace:*",
     "@kb-labs/e2e-shared": "workspace:*",
     "@kb-labs/gateway-app": "workspace:*",
     "@kb-labs/gateway-auth": "workspace:*",

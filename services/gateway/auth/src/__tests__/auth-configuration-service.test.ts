@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { IdentityProviderDeps } from '@kb-labs/core-contracts';
-import type { IDocumentDatabase } from '@kb-labs/core-platform/adapters';
+import type { BaseDocument, IDocumentDatabase } from '@kb-labs/core-platform/adapters';
 import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import {
@@ -471,7 +474,9 @@ describe('AuthConfigurationService & RuntimeAuthConfigManager (S-507)', () => {
     expect(refreshedAfterRbacBump.registry).toBe(regBeforeBump);
 
     // Deleting authoritative revision doc fails closed with 503 KB_AUTH_CONFIG_SYNC_FAILED
-    await docs.deleteMany('policy_revisions', { tenantId: { $eq: TENANT } });
+    await docs.deleteMany<BaseDocument & { tenantId: string }>('policy_revisions', {
+      tenantId: { $eq: TENANT },
+    });
     await expect(stackB.runtimeManager.ensureFresh(TENANT)).rejects.toMatchObject({
       code: 'KB_AUTH_CONFIG_SYNC_FAILED',
       httpStatus: 503,
@@ -587,28 +592,39 @@ describe('AuthConfigurationService & RuntimeAuthConfigManager (S-507)', () => {
   });
 
   it('preserves stored caCertPem across updateProvider & testDraftOidcProvider when omitted, reports caCertConfigured without leaking raw PEM, and clears only when explicitly empty', async () => {
-    const rawOpenssl = execFileSync(
-      'openssl',
-      [
-        'req',
-        '-x509',
-        '-newkey',
-        'rsa:2048',
-        '-nodes',
-        '-keyout',
-        '/dev/stdout',
-        '-days',
-        '3650',
-        '-subj',
-        '/CN=Test-Internal-Root-CA',
-      ],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
-    );
-    const certMatch = rawOpenssl.match(
-      /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/,
-    );
-    expect(certMatch).not.toBeNull();
-    const validCaPem = certMatch![0]!;
+    const caDir = mkdtempSync(join(tmpdir(), 'kb-ca-test-'));
+    let validCaPem: string;
+    try {
+      const caKeyPath = join(caDir, 'ca.key');
+      const caCertPath = join(caDir, 'ca.pem');
+      execFileSync(
+        'openssl',
+        [
+          'req',
+          '-x509',
+          '-newkey',
+          'rsa:2048',
+          '-nodes',
+          '-keyout',
+          caKeyPath,
+          '-out',
+          caCertPath,
+          '-days',
+          '3650',
+          '-subj',
+          '/CN=Test-Internal-Root-CA',
+        ],
+        { stdio: ['ignore', 'ignore', 'ignore'] },
+      );
+      const rawCert = readFileSync(caCertPath, 'utf8');
+      const certMatch = rawCert.match(
+        /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/,
+      );
+      expect(certMatch).not.toBeNull();
+      validCaPem = certMatch![0]!;
+    } finally {
+      rmSync(caDir, { recursive: true, force: true });
+    }
 
     const { runtimeManager, service } = buildStack();
     const snap0 = await runtimeManager.initializeForStartup(TENANT);

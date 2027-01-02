@@ -37,6 +37,28 @@ interface TenantScopedDoc extends BaseDocument {
   tenantId: string;
 }
 
+function isMissingCollectionError(error: unknown): boolean {
+  return error instanceof Error && /no such table/i.test(error.message);
+}
+
+async function hasTenantDoc(
+  tx: IDocumentTransaction,
+  collection: string,
+  tenantId: string,
+): Promise<boolean> {
+  try {
+    return (
+      (await tx.find<TenantScopedDoc>(collection, { tenantId: { $eq: tenantId } }, { limit: 1 }))
+        .length > 0
+    );
+  } catch (error) {
+    if (isMissingCollectionError(error)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 /**
  * 3-state tenant classification run inside a single transaction BEFORE
  * `ensureBuiltInRoles` writes any role rows (`S-507.9`, v7 P1-1).
@@ -50,21 +72,16 @@ export async function classifyTenantRevisionState(
   if (rev !== null) {
     return 'initialized';
   }
-  const hasRoles =
-    (await tx.find<TenantScopedDoc>('roles', { tenantId: { $eq: tenantId } }, { limit: 1 })).length > 0;
-  const hasInstances =
-    (await tx.find<TenantScopedDoc>('auth_provider_instances', { tenantId: { $eq: tenantId } }, { limit: 1 })).length > 0;
-  const hasConfigs =
-    (await tx.find<TenantScopedDoc>('auth_provider_configs', { tenantId: { $eq: tenantId } }, { limit: 1 })).length > 0;
+  const hasRoles = await hasTenantDoc(tx, 'roles', tenantId);
+  const hasInstances = await hasTenantDoc(tx, 'auth_provider_instances', tenantId);
+  const hasConfigs = await hasTenantDoc(tx, 'auth_provider_configs', tenantId);
 
   if (hasRoles || hasInstances || hasConfigs) {
     return 'initialized-missing-revision';
   }
 
-  const hasUsers =
-    (await tx.find<TenantScopedDoc>('users', { tenantId: { $eq: tenantId } }, { limit: 1 })).length > 0;
-  const hasMemberships =
-    (await tx.find<TenantScopedDoc>('memberships', { tenantId: { $eq: tenantId } }, { limit: 1 })).length > 0;
+  const hasUsers = await hasTenantDoc(tx, 'users', tenantId);
+  const hasMemberships = await hasTenantDoc(tx, 'memberships', tenantId);
 
   return hasUsers || hasMemberships ? 'pre-adr' : 'fresh';
 }
@@ -154,13 +171,19 @@ export async function runRbacStartupMigration(
   const nowFn = opts.now ?? Date.now;
   const ensureSchemas: Array<() => Promise<void>> = [
     () => opts.users.ensureSchema(),
+    () => opts.memberships.ensureSchema(),
     () => opts.roles.ensureSchema(),
     () => opts.roleBindings.ensureSchema(),
     () => opts.policyRevisions.ensureSchema(),
     () => ensureRbacMigrationStateSchema(opts.docs),
+    () => opts.docs.ensureCollection('auth_provider_configs', { indexes: [{ path: 'tenantId' }] }),
   ];
   if (opts.authProviderInstances) {
     ensureSchemas.push(() => opts.authProviderInstances!.ensureSchema());
+  } else {
+    ensureSchemas.push(() =>
+      opts.docs.ensureCollection('auth_provider_instances', { indexes: [{ path: 'tenantId' }] }),
+    );
   }
   if (opts.userIdentities) {
     ensureSchemas.push(() => opts.userIdentities!.ensureSchema());

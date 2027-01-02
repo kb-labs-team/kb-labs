@@ -1099,7 +1099,9 @@ export function createPolicyPDP(opts: PolicyPDPOptions): UnifiedPolicyDecisionPo
         `Authoritative policy revision regressed for tenant "${tenantId}" (observed=${prev}, current=${rev}).`,
       );
     }
-    observedRevisions.set(tenantId, rev);
+    if (!tx) {
+      observedRevisions.set(tenantId, rev);
+    }
     return rev;
   };
 

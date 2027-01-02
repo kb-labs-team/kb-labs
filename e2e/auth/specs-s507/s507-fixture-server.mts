@@ -14,7 +14,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PlatformAuditStore, loadAdapterManifest } from '@kb-labs/core-platform';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
@@ -26,7 +26,6 @@ import {
 import { createProjectRegistry } from '@kb-labs/core-project-registry';
 import * as discovery from '@kb-labs/core-discovery';
 import { createProjectsRoutes, ProjectRuntimeManager } from '@kb-labs/host-app';
-import { createIdpServer } from '@kb-labs/e2e-oidc-idp';
 import {
   AccountResolver,
   ApiTokensStore,
@@ -262,6 +261,7 @@ async function createReplica(
     tenantId,
     bcryptCost: 4,
     callbackBaseUrl: publicUrl,
+    logger: new NoOpLogger(),
   });
 
   const runtimeManager = new RuntimeAuthConfigManager({
@@ -313,8 +313,7 @@ async function createReplica(
     idpGroupMappings,
     policyRevisions,
     invites,
-    provisioning: getProvisioning(),
-    getProvisioning,
+    getProvisioning: async (tid) => runtimeManager.getProvisioning(tid),
     audit: securityAudit,
     pdp,
   });
@@ -332,7 +331,6 @@ async function createReplica(
     accessTtlSec: 900,
     refreshTtlSec: 3600,
     bcryptCost: 4,
-    accountResolver,
   });
 
   // Real Host ProjectRegistry + ProjectRuntimeManager + createProjectsRoutes (zero fake /api/v1/projects handler).
@@ -395,11 +393,10 @@ async function createReplica(
       pdp,
       tenantResolver: createTenantResolver({ pattern: '{tenant}.kblabs.ru' }),
       bootstrapTenantId: TENANT_ID,
-      cookieOpts: { cookieSecure: false },
+      cookieSecure: false,
       accessTtlSec: 900,
       refreshTtlSec: 3600,
       inviteTtlMs: 3_600_000,
-      jwtConfig: JWT,
       docs,
       kv,
       authTransactions,
@@ -461,7 +458,22 @@ async function main() {
   const gw1Url = `http://127.0.0.1:${gw1Port}`;
   const gw2Url = `http://127.0.0.1:${gw2Port}`;
 
-  const idp = await createIdpServer({
+  const idpModule = (await import(
+    pathToFileURL(join(WORKTREE, 'e2e/oidc-idp/dist/idp-server.js')).href
+  )) as {
+    createIdpServer: (opts: {
+      issuer: string;
+      clientId: string;
+      clientSecret: string;
+      allowedRedirectUris: string[];
+      tls: { key: string; cert: string };
+    }) => Promise<{
+      listen(port?: number, host?: string): Promise<number>;
+      close(): Promise<void>;
+      setUserProfile(email: string, profile: Record<string, unknown>): void;
+    }>;
+  };
+  const idp = await idpModule.createIdpServer({
     issuer: idpIssuer,
     clientId: IDP_CLIENT_ID,
     clientSecret: IDP_CLIENT_SECRET,

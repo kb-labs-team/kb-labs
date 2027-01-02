@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
+import type { BaseDocument } from '@kb-labs/core-platform/adapters';
 import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { createWorkflowDaemonRbacDeps } from '../rbac-deps.js';
 
@@ -111,7 +112,9 @@ describe('Workflow Daemon RBAC provider revocation & strict revision fail-closed
       ).allow,
     ).toBe(true);
 
-    await docs.deleteMany('policy_revisions', { tenantId: { $eq: TENANT } });
+    await docs.deleteMany<BaseDocument & { tenantId: string }>('policy_revisions', {
+      tenantId: { $eq: TENANT },
+    });
     await expect(
       rbac.pdp.evaluateWorkflowStepAuthority(ref, {
         projectId: PROJECT,

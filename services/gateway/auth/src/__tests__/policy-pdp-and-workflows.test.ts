@@ -6,6 +6,7 @@ import {
 } from '@kb-labs/core-contracts';
 import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import type {
+  BaseDocument,
   IDocumentDatabase,
   IEventBus,
   IKVStore,
@@ -961,7 +962,9 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
     };
     // Warm caches first
     expect((await pdp.enumerateScopedPermissions(alice)).policyRevision).toBeGreaterThanOrEqual(1);
-    await docs.deleteMany('policy_revisions', { tenantId: { $eq: TENANT } });
+    await docs.deleteMany<BaseDocument & { tenantId: string }>('policy_revisions', {
+      tenantId: { $eq: TENANT },
+    });
 
     await expect(
       pdp.authorize({

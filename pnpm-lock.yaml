@@ -2151,9 +2151,6 @@ importers:
       '@kb-labs/core-project-registry':
         specifier: workspace:*
         version: link:../../core/project-registry
-      '@kb-labs/e2e-oidc-idp':
-        specifier: workspace:*
-        version: link:../oidc-idp
       '@kb-labs/e2e-shared':
         specifier: workspace:*
         version: link:../shared
