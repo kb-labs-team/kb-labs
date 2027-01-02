@@ -5,6 +5,7 @@ import type {
   StudioSurfaceEntry,
 } from '@kb-labs/plugin-contracts';
 import {
+  PageContextProvider,
   PluginScopeProvider,
   ProjectScopeProvider,
   StudioSurfaceProvider,
@@ -29,6 +30,7 @@ export interface SurfaceContainerProps {
   descriptor: StudioSurfaceDescriptor;
   bridge?: StudioSurfaceHostBridge;
   projectId: string | null;
+  permissions?: string[];
   loadingFallback: React.ReactNode;
   errorFallback: React.ReactNode;
 }
@@ -44,6 +46,7 @@ export function SurfaceContainer({
   descriptor,
   bridge,
   projectId,
+  permissions,
   loadingFallback,
   errorFallback,
 }: SurfaceContainerProps) {
@@ -87,11 +90,20 @@ export function SurfaceContainer({
           i18n: plugin.i18n,
         }}
       >
-        <StudioSurfaceProvider value={{ descriptor, bridge: safeBridge }}>
-          <SurfaceErrorBoundary key={`${loadKey}::${descriptor.instanceId}`} fallback={errorFallback}>
-            <Component />
-          </SurfaceErrorBoundary>
-        </StudioSurfaceProvider>
+        <PageContextProvider
+          value={{
+            pageId: `surface:${surface.id}`,
+            pluginId: plugin.pluginId,
+            config: {},
+            permissions: permissions ?? [],
+          }}
+        >
+          <StudioSurfaceProvider value={{ descriptor, bridge: safeBridge }}>
+            <SurfaceErrorBoundary key={`${loadKey}::${descriptor.instanceId}`} fallback={errorFallback}>
+              <Component />
+            </SurfaceErrorBoundary>
+          </StudioSurfaceProvider>
+        </PageContextProvider>
       </PluginScopeProvider>
     </ProjectScopeProvider>
   );

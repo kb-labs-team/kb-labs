@@ -46,11 +46,6 @@
       "enabled": true,
       "source": "local"
     },
-    "@kb-labs/workflow-studio": {
-      "link": "./services/workflow/studio",
-      "enabled": true,
-      "source": "local"
-    },
     "@kb-labs/qa": {
       "link": "./plugins/qa",
       "enabled": true,
@@ -76,8 +71,18 @@
       "enabled": true,
       "source": "local"
     },
+    "@kb-labs/video": {
+      "link": "./plugins/video",
+      "enabled": true,
+      "source": "local"
+    },
     "@kb-labs/viewer": {
       "link": "./plugins/viewer",
+      "enabled": true,
+      "source": "local"
+    },
+    "@kb-labs/workflow-studio": {
+      "link": "./services/workflow/studio",
       "enabled": true,
       "source": "local"
     }

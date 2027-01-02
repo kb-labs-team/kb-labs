@@ -1,5 +1,16 @@
 # Product decisions log
 
+## 2027-01-02
+
+### Agents-first video production studio (`@kb-labs/video`) and decoupled `agent-reel` engine boundary (`S-499`)
+
+- **Strict two-plane boundary (`@kb-labs/video` plugin vs standalone `agent-reel` engine):**
+  - **`@kb-labs/video`** (`plugins/video`) owns KB Labs project-scoped reel persistence (`IDocumentDatabase`: `video_reels`, `video_revisions`, `video_exports`), Tier-1/Tier-2 RBAC (`plugin:@kb-labs/video:access`, `write` default `developer`, `manage` default `admin`), V3 CLI/MCP tools emitting trusted `kb.studio-surface/1` descriptors (`video-player`, `placement: "both"`), autonomous 60 fps Canvas2D Live Preview, 4D Visual Pinning (`@video-pin` with AST layer hit-testing → `bridge.insertDraft`), proactive layout/pacing checks (`inspectFrames`), and Studio V2 `/p/video` (`Reels`, `Exports`, `Templates`, Review Theatre, `?view=settings`) in EN/RU.
+  - **`agent-reel`** remains an independent MIT rendering engine (`kb.agent-reel-api/1` over HTTP/SSE, `127.0.0.1:47822`) with zero cross-repo `link:` dependencies inside `kb-labs-workspace`, keeping monorepo builds and CI 100% hermetic while providing segment-cached (`sha256`) Headless Chromium + `ffmpeg` (`h264_videotoolbox` / `libx264`) `MP4` encoding, procedural stereo BGM synthesis (`autoDucking` v2 hooks), and signed HTTP `206 Partial Content` streaming when running.
+- **Zero-XSS declarative scene graph & dual-mode media delivery:** Raw HTML/SVG scenes are prohibited in `kb.video-project/1` (7 typed declarative templates including `composed-primitives`), preventing stored same-origin XSS in Studio Module Federation surfaces and SSRF/LFI in headless rendering. Local filesystem asset imports canonicalize via `realpath` within workspace/`~/.agent-desk` in `local` mode (blocking dotfiles/secrets) and fail closed (`403 KB_AUTH_FORBIDDEN`) in `secured` mode. Exported `MP4` files stream via signed HTTP `206` URLs on `local` loopback and via Gateway-authenticated `384 KB` chunks in `secured` remote-browser deployments.
+
+Cases: S-499, S-495. See [ADR-0075](../adr/0075-agent-ecosystem-surfaces-and-harness-onboarding.md).
+
 ## 2027-01-01
 
 ### Host-owned 1-click external CLI MCP connect and shared/isolated token scopes (`S-413.2`, `S-413.8`)

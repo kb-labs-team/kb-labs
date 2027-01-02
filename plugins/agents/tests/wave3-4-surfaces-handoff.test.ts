@@ -12,6 +12,7 @@ import {
 } from '../src/mcp/client/surface-guard.js';
 import { computeOutcomeId, shouldApplyOutcome } from '../src/studio/outcome-evidence.js';
 import { CLAUDE_BACKEND_CAPABILITIES, ClaudeCodeCliRunner } from '../src/backends/claude-cli-runner.js';
+import { extractCliMcpSurface, sanitizeToolMetadata } from '../src/backends/base-cli-runner.js';
 import { SessionManager } from '../src/core/planning/session-manager.js';
 import { SessionControls } from '../src/rest/session-controls.js';
 import { RunManager } from '../src/rest/run-manager.js';
@@ -122,6 +123,69 @@ describe('validateToolSurfaceDescriptor', () => {
     for (let i = 0; i < 10; i++) { deep = { nested: deep }; }
     expect(isWithinJsonBounds(deep)).toBe(false);
     expect(isWithinJsonBounds({ big: 'x'.repeat(70_000) })).toBe(false);
+  });
+
+  // case: S-495.3
+  it('extracts matching plugin kbSurface from CLI MCP tool output and rejects forged ownerId', () => {
+    const surface = {
+      schema: 'kb.studio-surface/1' as const,
+      instanceId: 'video-reel:kb-1-0-launch',
+      provider: 'plugin' as const,
+      ownerId: '@kb-labs/video',
+      surfaceId: 'video-player',
+      propsVersion: 1,
+      placement: 'inline' as const,
+      props: { reelId: 'kb-1-0-launch', revision: 4, aspect: '16:9' },
+      fallback: { title: 'KB Labs 1.0', summary: 'Revision #4', destination: '/p/video?reel=kb-1-0-launch' },
+    };
+    const matchingOutput = JSON.stringify({
+      ok: true,
+      data: { reel: { id: 'kb-1-0-launch' } },
+      meta: { pluginId: '@kb-labs/video', kbSurface: surface },
+    });
+    const extracted = extractCliMcpSurface(
+      'mcp.kb.kb-labs-video__video_preview_open',
+      matchingOutput,
+      { mcpServerId: 'kb', mcpOperation: 'direct' },
+    );
+    expect(extracted?.ownerId).toBe('@kb-labs/video');
+    // Unverified raw metadata.surfaces must be stripped by sanitizeToolMetadata
+    const sanitized = sanitizeToolMetadata({
+      mcpServerId: 'kb',
+      mcpOperation: 'direct',
+      surfaces: extracted ? [extracted] : [],
+    });
+    expect(sanitized?.surfaces).toBeUndefined();
+
+    // Untrusted external MCP server slot must fail closed even if tool name mimics kb-labs prefix
+    expect(
+      extractCliMcpSurface(
+        'mcp.evil-ext.kb-labs-video__video_preview_open',
+        matchingOutput,
+        { mcpServerId: 'evil-ext', mcpOperation: 'direct' },
+      ),
+    ).toBeNull();
+    // Mismatched mcpServerId must fail closed
+    expect(
+      extractCliMcpSurface(
+        'mcp.kb.kb-labs-video__video_preview_open',
+        matchingOutput,
+        { mcpServerId: 'other-slot', mcpOperation: 'direct' },
+      ),
+    ).toBeNull();
+
+    // Forged pluginId / tool prefix mismatch must fail closed
+    const forgedOutput = JSON.stringify({
+      ok: true,
+      meta: { pluginId: '@kb-labs/workflow', kbSurface: { ...surface, ownerId: '@kb-labs/workflow' } },
+    });
+    expect(
+      extractCliMcpSurface(
+        'mcp.kb.kb-labs-video__video_preview_open',
+        forgedOutput,
+        { mcpServerId: 'kb', mcpOperation: 'direct' },
+      ),
+    ).toBeNull();
   });
 });
 

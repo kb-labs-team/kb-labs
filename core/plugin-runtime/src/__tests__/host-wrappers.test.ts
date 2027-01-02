@@ -334,6 +334,47 @@ describe('Host Wrappers', () => {
       // Standard fields should also be present
       expect(result.meta?.pluginId).toBe('@kb-labs/test-plugin');
     });
+
+    // case: S-499.3
+    it('promotes handler kbSurface descriptor onto wrapped command meta', () => {
+      const kbSurface = {
+        schema: 'kb.studio-surface/1',
+        provider: 'plugin',
+        ownerId: '@kb-labs/video',
+        surfaceId: 'video-player',
+        instanceId: 'video-reel:reel_1',
+        propsVersion: 1,
+        placement: 'inline',
+        props: { reelId: 'reel_1', revision: 2 },
+        fallback: { title: 'Reel 1', summary: 'Preview reel_1' },
+      };
+
+      const directResult = wrapCliResult(
+        {
+          ok: true,
+          data: { reel: { id: 'reel_1' }, kbSurface },
+          executionMeta: mockExecutionMeta,
+        },
+        mockDescriptor,
+      );
+      expect(directResult.exitCode).toBe(0);
+      expect(directResult.ok).toBe(true);
+      expect(directResult.meta?.kbSurface).toEqual(kbSurface);
+      expect(directResult.result).toEqual({ reel: { id: 'reel_1' }, kbSurface });
+
+      const wrappedMetaResult = wrapCliResult(
+        {
+          ok: true,
+          data: { result: { reel: { id: 'reel_1' } }, meta: { kbSurface } },
+          executionMeta: mockExecutionMeta,
+        },
+        mockDescriptor,
+      );
+      expect(wrappedMetaResult.exitCode).toBe(0);
+      expect(wrappedMetaResult.ok).toBe(true);
+      expect(wrappedMetaResult.meta?.kbSurface).toEqual(kbSurface);
+      expect(wrappedMetaResult.result).toEqual({ reel: { id: 'reel_1' } });
+    });
   });
 
   describe('wrapRestResult', () => {

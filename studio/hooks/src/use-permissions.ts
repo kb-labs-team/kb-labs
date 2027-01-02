@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { usePageContext } from './page-context.js';
+import { usePluginScope } from './plugin-scope-context.js';
 import { browserPermissionSetAllows } from './permission-resolver.js';
 
 export interface UsePermissionsReturn {
@@ -30,12 +31,14 @@ export interface UsePermissionsReturn {
  */
 export function usePermissions(): UsePermissionsReturn {
   const { permissions, pluginId } = usePageContext();
+  const pluginScope = usePluginScope();
+  const effectivePluginId = pluginScope?.pluginId || pluginId;
 
   const permissionSet = useMemo(() => new Set(permissions), [permissions]);
   const selfPluginId = useMemo(() => {
-    const trimmed = typeof pluginId === 'string' ? pluginId.trim() : '';
+    const trimmed = typeof effectivePluginId === 'string' ? effectivePluginId.trim() : '';
     return trimmed.length > 0 ? trimmed : undefined;
-  }, [pluginId]);
+  }, [effectivePluginId]);
 
   const hasPermission = useCallback(
     (permission: string) => browserPermissionSetAllows(permissionSet, permission, selfPluginId),

@@ -41,6 +41,11 @@ export function StudioSurfaceHostProvider({ children }: { children: React.ReactN
   const auth = useAuth();
   const { t } = useLocale();
 
+  const livePermissions = React.useMemo(
+    () => Array.from(auth.permissions),
+    [auth.permissions],
+  );
+
   const renderSurface = React.useCallback(
     ({ descriptor, bridge, placement }: StudioSurfaceSlotProps): React.ReactNode => {
       if (loading || auth.isProjectPermissionsLoading) {
@@ -94,9 +99,10 @@ export function StudioSurfaceHostProvider({ children }: { children: React.ReactN
         );
       }
 
-      const effectiveDescriptor = effectivePlacement === descriptor.placement
+      const resolvedPlacement = effectivePlacement === 'both' ? 'inline' : effectivePlacement;
+      const effectiveDescriptor = resolvedPlacement === descriptor.placement
         ? descriptor
-        : { ...descriptor, placement: effectivePlacement };
+        : { ...descriptor, placement: resolvedPlacement };
 
       return (
         <SurfaceContainer
@@ -106,6 +112,7 @@ export function StudioSurfaceHostProvider({ children }: { children: React.ReactN
           descriptor={effectiveDescriptor}
           bridge={bridge}
           projectId={projectId}
+          permissions={livePermissions}
           loadingFallback={<UISkeleton active lines={2} />}
           errorFallback={(
             <SurfaceFallbackCard
@@ -119,7 +126,7 @@ export function StudioSurfaceHostProvider({ children }: { children: React.ReactN
       registry.plugins,
       loading,
       auth.isProjectPermissionsLoading,
-      auth.permissions,
+      livePermissions,
       auth.enforcePluginAccess,
       projectId,
       t,

@@ -1,0 +1,1261 @@
+/* Video Studio V2 — NLE Monitor, Storyboard Filmstrip & Multi-Track Timeline (Semantic Tokens Only) */
+
+.pageStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
+  width: 100%;
+  min-width: 0;
+}
+
+.headerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  flex-wrap: wrap;
+}
+
+@media (max-width: 767px) {
+  .pageHeaderDesc {
+    display: none;
+  }
+}
+
+/* ─── Canonical Studio Verdict + UIMetricBand Card (Matches QA & Quality) ─ */
+
+.summaryBandCard {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4, 16px) var(--space-5, 20px);
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  border-radius: var(--radius-lg, 10px);
+  min-width: 0;
+}
+
+.verdictRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+  padding-bottom: var(--space-3, 12px);
+  margin-bottom: var(--space-3, 12px);
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.verdictLead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.verdictMeta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.metaDot {
+  color: var(--text-tertiary);
+}
+
+/* ─── Flat L1 Panel (Zero Nested Card Chrome) ─────────────────────── */
+
+.panelSurface {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  border-radius: var(--radius-lg, 10px);
+  min-width: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 767px) {
+  .tablePanelSurface {
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    overflow: visible;
+  }
+}
+
+.panelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  flex-wrap: wrap;
+}
+
+.panelTitleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.panelTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.panelSubtitle {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.panelBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  min-width: 0;
+}
+
+.panelBodyFlush {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: 448px;
+  overflow-y: auto;
+}
+
+/* ─── Catalog Rows, Poster Thumbnails & Mobile Inset List ─────────── */
+
+.catalogReelCell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3, 12px);
+  min-width: 0;
+}
+
+.catalogPosterThumb {
+  flex-shrink: 0;
+  width: 84px;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm, 6px);
+  overflow: hidden;
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  background-color: var(--bg-tertiary);
+}
+
+.thumbCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.reelPrimaryCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reelTitleRow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.reelTitleText {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.reelSlugChip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm, 5px);
+  background-color: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+.reelBriefText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 400px;
+}
+
+@media (max-width: 1023px) {
+  .reelBriefText {
+    max-width: 210px;
+  }
+}
+
+.tabularMeta {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.tagCluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.trailingRowActions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2, 8px);
+}
+
+.mobileRowContent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 44px;
+  justify-content: center;
+}
+
+.mobileRowTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.mobileRowBottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── 2-Zone NLE Studio Workbench (Theatre & Expanded Modal) ──────── */
+
+.nleWorkbench {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  width: 100%;
+  min-width: 0;
+}
+
+.nleWorkbenchTop {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+  gap: var(--space-3, 12px);
+  align-items: stretch;
+}
+
+@media (max-width: 1023px) {
+  .nleWorkbenchTop {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.nleStandalonePanel {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  border-radius: var(--radius-lg, 10px);
+  overflow: hidden;
+  min-width: 0;
+}
+
+/* ─── Surface Containers (`kb.studio-surface/1`) ──────────────────── */
+
+.surfaceWrapInline {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  min-width: 0;
+}
+
+.surfaceWrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  width: 100%;
+  min-width: 0;
+}
+
+/* ─── NLE Monitor Deck & 4D Visual Pinning Reticle ────────────────── */
+
+.stagePlayerCard {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  border-radius: var(--radius-lg, 10px);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.stagePlayerCard:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.stageTopBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: 6px var(--space-3, 12px);
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  background-color: var(--bg-secondary);
+  min-height: 38px;
+  flex-wrap: wrap;
+}
+
+.stageTopLead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.stageTopGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.monitorLiveDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background-color: var(--link);
+  flex-shrink: 0;
+}
+
+.monitorTitle {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monitorRevPill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm, 5px);
+  background-color: var(--bg-tertiary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.monitorReadOnlyPill {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm, 5px);
+  background-color: var(--bg-tertiary);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.stageHintPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.stageViewportOuter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  background-color: var(--bg-primary);
+  padding: 10px 14px;
+  user-select: none;
+  touch-action: none;
+}
+
+.stageViewportInline {
+  padding: 10px 16px;
+}
+
+.stageViewportInspector {
+  padding: 8px 10px;
+}
+
+.stageViewportTheatre {
+  padding: 12px 16px;
+  flex: 1;
+}
+
+.stageFrameBox {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  width: auto;
+  max-width: 100%;
+  max-height: 416px;
+  border-radius: var(--radius-md, 8px);
+  overflow: hidden;
+  border: 1px solid var(--border-secondary, var(--border-primary));
+  cursor: crosshair;
+}
+
+.stageFrameBoxInline {
+  max-height: 242px;
+}
+
+.stageFrameBoxInspector {
+  max-height: 204px;
+}
+
+.stageFramePortrait {
+  aspect-ratio: 9 / 16;
+  max-width: 232px;
+  max-height: 396px;
+}
+
+.stageFramePortrait.stageFrameBoxInline {
+  max-width: 146px;
+  max-height: 256px;
+}
+
+.stageFramePortrait.stageFrameBoxInspector {
+  max-width: 132px;
+  max-height: 230px;
+}
+
+.stageFrameSquare {
+  aspect-ratio: 1 / 1;
+  max-width: 380px;
+  max-height: 380px;
+}
+
+.stageFrameSquare.stageFrameBoxInline {
+  max-width: 242px;
+  max-height: 242px;
+}
+
+.stageFrameSquare.stageFrameBoxInspector {
+  max-width: 204px;
+  max-height: 204px;
+}
+
+.stageCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ─── Frame.io 4-Corner Target Reticle ────────────────────────────── */
+
+.pinMarquee {
+  position: absolute;
+  border: 1.5px solid var(--link);
+  background-color: color-mix(in srgb, var(--link) 14%, transparent);
+  border-radius: 3px;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.pinCornerTL,
+.pinCornerTR,
+.pinCornerBL,
+.pinCornerBR {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  background-color: var(--bg-secondary);
+  border: 1.5px solid var(--link);
+  border-radius: 1.5px;
+}
+
+.pinCornerTL {
+  top: -4px;
+  left: -4px;
+}
+
+.pinCornerTR {
+  top: -4px;
+  right: -4px;
+}
+
+.pinCornerBL {
+  bottom: -4px;
+  left: -4px;
+}
+
+.pinCornerBR {
+  bottom: -4px;
+  right: -4px;
+}
+
+.pinFloatingTag {
+  position: absolute;
+  top: -22px;
+  left: -1px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  line-height: 14px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--link);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.pinSelectionBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: 5px var(--space-3, 12px);
+  background-color: var(--bg-tertiary);
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 480px) {
+  .pinSelectionBar {
+    flex-wrap: wrap;
+  }
+}
+
+.pinHitSummary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-primary);
+}
+
+.pinLayerBadge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm, 4px);
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  color: var(--link);
+}
+
+/* ─── Tactile NLE Transport Deck ──────────────────────────────────── */
+
+.stageTransportBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: 5px var(--space-3, 12px);
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+  background-color: var(--bg-secondary);
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 500px) {
+  .stageTransportBar {
+    flex-wrap: wrap;
+  }
+}
+
+.transportLeftGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.transportButtonsCluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.transportTimeCluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm, 5px);
+  background-color: var(--bg-tertiary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.timecodePrimary {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.timecodeDivider {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-tertiary);
+}
+
+.timecodeReadout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.frameCounterChip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 15px;
+  padding-left: 6px;
+  margin-left: 2px;
+  border-left: 1px solid var(--border-hairline, var(--border-primary));
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.transportRightGroup {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.transportRightGroup > :last-child {
+  flex-shrink: 0;
+}
+
+.activeSceneChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 118px;
+  overflow: hidden;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm, 5px);
+  background-color: var(--bg-tertiary);
+  font-size: 11.5px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
+.activeSceneIndex {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--link);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.activeSceneTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+@media (max-width: 520px) {
+  .activeSceneChip {
+    display: none;
+  }
+}
+
+/* ─── Multi-Track NLE Timeline & Visual Storyboard Filmstrip ──────── */
+
+.nleDeckCompact {
+  display: flex;
+  width: 100%;
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+  background-color: var(--bg-tertiary);
+  user-select: none;
+}
+
+.nleDeckFull {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  width: 100%;
+  background-color: var(--bg-tertiary);
+  user-select: none;
+}
+
+.nleGutterCol {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border-hairline, var(--border-primary));
+  background-color: var(--bg-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.nleGutterRuler {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.nleGutterTrack {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 68px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  color: var(--text-secondary);
+}
+
+.nleGutterTrackSmall {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.nleGutterTrackSmall:last-child {
+  border-bottom: none;
+}
+
+.nleLanesCol {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.nleRuler {
+  position: relative;
+  height: 22px;
+  width: 100%;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  background-color: var(--bg-secondary);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.nleRuler:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: -2px;
+}
+
+.nleTickMajor,
+.nleTickMinor {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  pointer-events: none;
+}
+
+.nleTickMajor {
+  height: 9px;
+  background-color: var(--border-secondary, var(--border-primary));
+}
+
+.nleTickMinor {
+  height: 4px;
+  background-color: var(--border-hairline, var(--border-primary));
+}
+
+.nleTickLabel {
+  position: absolute;
+  bottom: 9px;
+  left: 3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9.5px;
+  line-height: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.nleIssuePinError,
+.nleIssuePinWarn {
+  position: absolute;
+  top: 4px;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 9999px;
+}
+
+.nleIssuePinError {
+  background-color: var(--status-error-dot, var(--link));
+}
+
+.nleIssuePinWarn {
+  background-color: var(--status-warning-dot, var(--link));
+}
+
+.nleStoryboardLane {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  padding: 4px;
+  height: 68px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.nleDeckFull .nleStoryboardLane {
+  height: 68px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.nleSceneClipFull,
+.nleSceneClipCompact {
+  border-radius: var(--radius-sm, 6px);
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
+  transition: border-color var(--motion-fast, 120ms) var(--ease-out, ease-out),
+    background-color var(--motion-fast, 120ms) var(--ease-out, ease-out);
+}
+
+.nleSceneClipFull {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 3px;
+}
+
+.nleSceneClipCompact {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
+.nleSceneClipFull:focus-visible,
+.nleSceneClipCompact:focus-visible,
+.nleCaptionBlock:focus-visible,
+.inspectorRow:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nleSceneClipFull:hover,
+  .nleSceneClipCompact:hover {
+    background-color: var(--bg-hover);
+    border-color: var(--border-secondary, var(--border-primary));
+  }
+}
+
+.nleSceneClipActive {
+  border-color: var(--link);
+  background-color: color-mix(in srgb, var(--link) 9%, var(--bg-secondary));
+}
+
+.nleClipHeaderRibbon {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 5px;
+  background-color: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.nleClipSecBadge {
+  margin-left: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9.5px;
+  line-height: 13px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.nleClipBrickStage {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--bg-primary);
+}
+
+.nleClipThumbWrap {
+  flex-shrink: 0;
+  height: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  background-color: var(--bg-tertiary);
+}
+
+@media (max-width: 640px) {
+  .nleClipThumbWrap {
+    display: none;
+  }
+}
+
+.nleClipThumbCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.nleClipMeta {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nleClipTopRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nleClipIndex {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 600;
+  color: var(--link);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.nleClipTitle {
+  font-size: 11.5px;
+  line-height: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nleClipDuration {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nleCaptionsLane {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  padding: 3px 4px;
+  height: 30px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  box-sizing: border-box;
+}
+
+.nleCaptionBlock {
+  display: flex;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 4px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.nleCaptionBlockActive {
+  border-color: color-mix(in srgb, var(--link) 60%, var(--border-primary));
+  background-color: color-mix(in srgb, var(--link) 7%, var(--bg-secondary));
+}
+
+.nleCaptionText {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nleAudioLane {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 4px 8px;
+  cursor: ew-resize;
+  touch-action: none;
+  box-sizing: border-box;
+}
+
+.nleWaveformBars {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+}
+
+.nleWaveBarPlayed,
+.nleWaveBarIdle {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 2px;
+  transition: background-color var(--motion-fast, 100ms) linear;
+}
+
+.nleWaveBarPlayed {
+  background-color: color-mix(in srgb, var(--link) 78%, transparent);
+}
+
+.nleWaveBarIdle {
+  background-color: color-mix(in srgb, var(--text-tertiary) 32%, transparent);
+}
+
+.nleAudioMetaLabel {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  line-height: 14px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--bg-secondary) 88%, transparent);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.nlePlayhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background-color: var(--link);
+  pointer-events: none;
+}
+
+.nlePlayheadCap {
+  position: absolute;
+  top: 0;
+  left: -4px;
+  width: 9px;
+  height: 7px;
+  border-radius: 1.5px 1.5px 4px 4px;
+  background-color: var(--link);
+}
+
+/* ─── Inspector Rows & Thumbnail Cards ────────────────────────────── */
+
+.inspectorList {
+  display: flex;
+  flex-direction: column;
+}
+
+.inspectorRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  cursor: pointer;
+  min-height: 44px;
+  justify-content: center;
+  transition: background-color var(--motion-fast, 120ms) var(--ease-out, ease-out);
+}
+
+.inspectorRow:last-child {
+  border-bottom: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .inspectorRow:hover {
+    background-color: var(--bg-hover);
+  }
+}
+
+.inspectorRowActive {
+  background-color: color-mix(in srgb, var(--link) 8%, var(--bg-tertiary));
+}
+
+.inspectorSceneRow {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-3, 12px);
+}
+
+.inspectorSceneThumb {
+  flex-shrink: 0;
+  width: 84px;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm, 5px);
+  overflow: hidden;
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  background-color: var(--bg-tertiary);
+}
+
+.inspectorSceneMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.inspectorRowStatic {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  flex-wrap: wrap;
+  min-height: 44px;
+}
+
+.inspectorRowStatic:last-child {
+  border-bottom: none;
+}
+
+.inspectorRowHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  flex-wrap: wrap;
+}
+
+.inspectorRowTitle {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.inspectorRowBody {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.inspectorRowHint {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-tertiary);
+}
+
+/* ─── Settings & Modal Form Stacks ────────────────────────────────── */
+
+.settingsStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
+  width: 100%;
+  min-width: 0;
+}
+
+.formStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  min-height: 44px;
+}
+
+.settingsFooterBar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-2, 8px);
+}
+
+@media (pointer: coarse) {
+  .headerActions :global(button),
+  .stageTopBar :global(button),
+  .stageTransportBar :global(button),
+  .pinSelectionBar :global(button),
+  .trailingRowActions :global(button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

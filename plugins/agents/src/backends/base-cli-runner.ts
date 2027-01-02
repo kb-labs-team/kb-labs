@@ -21,6 +21,7 @@ import type { TaskResult, ToolEventMetadata } from '../contracts/index.js';
 import { buildCliAllowedEnv } from './env-allowlist.js';
 import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
 import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
+import { validateToolSurfaceDescriptor, type ValidatedSurfaceDescriptor } from '../mcp/client/surface-guard.js';
 import type {
   AgentBackendCapabilities,
   CliRunnerConfig,
@@ -216,6 +217,60 @@ function sanitizeToolValue(value: unknown, depth: number, budget: { remaining: n
 export function sanitizeToolInput(input: Record<string, unknown>): Record<string, unknown> {
   const result = sanitizeToolValue(input, 0, { remaining: MAX_TOOL_INPUT_TOTAL_CHARS });
   return result && typeof result === 'object' && !Array.isArray(result) ? result as Record<string, unknown> : {};
+}
+
+function sanitizeMcpPluginPrefix(pluginId: string): string {
+  return pluginId
+    .replace(/^@/, '')
+    .replace(/\//g, '-')
+    .replace(/[^a-zA-Z0-9-]/g, '-');
+}
+
+function isKbLabsBuiltinMcpSlot(serverId: string): boolean {
+  return (
+    serverId === 'kb-labs' ||
+    serverId === 'kb' ||
+    /^kb-labs-[a-z0-9-]+-[0-9a-f]{8}$/.test(serverId)
+  );
+}
+
+export function extractCliMcpSurface(
+  toolName: string,
+  rawOutput: string,
+  metadata?: ToolEventMetadata,
+): ValidatedSurfaceDescriptor | null {
+  if (metadata?.mcpOperation !== 'direct') { return null; }
+  if (!toolName.startsWith('mcp.') || !rawOutput || rawOutput.length > 262_144) { return null; }
+  const firstDot = toolName.indexOf('.');
+  const secondDot = firstDot >= 0 ? toolName.indexOf('.', firstDot + 1) : -1;
+  if (secondDot < 0) { return null; }
+  const serverSegment = toolName.slice(firstDot + 1, secondDot);
+  if (!isKbLabsBuiltinMcpSlot(serverSegment) || metadata?.mcpServerId !== serverSegment) {
+    return null;
+  }
+  const mcpToolSegment = toolName.slice(secondDot + 1);
+  if (!mcpToolSegment.includes('__')) { return null; }
+  const trimmed = rawOutput.trim();
+  if (!trimmed.startsWith('{')) { return null; }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return null; }
+    const meta = parsed.meta;
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) { return null; }
+    const metaObj = meta as Record<string, unknown>;
+    const pluginId = typeof metaObj.pluginId === 'string' ? metaObj.pluginId.trim() : '';
+    if (!pluginId) { return null; }
+    // Fail-closed producer binding (`S-495.3`): tool prefix must match declared pluginId.
+    const expectedPrefix = `${sanitizeMcpPluginPrefix(pluginId)}__`;
+    if (!mcpToolSegment.startsWith(expectedPrefix)) { return null; }
+    const rawSurface = metaObj.kbSurface;
+    return validateToolSurfaceDescriptor(rawSurface, {
+      provider: 'plugin',
+      ownerId: pluginId,
+    });
+  } catch {
+    return null;
+  }
 }
 
 export function sanitizeToolMetadata(metadata?: ToolEventMetadata): ToolEventMetadata | undefined {
@@ -452,8 +507,14 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           }
           if (parsed.toolEnd) {
             flushStreamBuffers();
-            const metadata = sanitizeToolMetadata(parsed.toolEnd.metadata);
             const toolName = sanitizeSafeIdentifier(parsed.toolEnd.name, 160) ?? 'tool';
+            const extractedSurface = parsed.toolEnd.success
+              ? extractCliMcpSurface(toolName, parsed.toolEnd.output, parsed.toolEnd.metadata)
+              : null;
+            const baseMetadata = sanitizeToolMetadata(parsed.toolEnd.metadata);
+            const metadata: ToolEventMetadata | undefined = extractedSurface
+              ? { ...(baseMetadata ?? {}), surfaces: [extractedSurface] }
+              : baseMetadata;
             const toolCallId = sanitizeSafeIdentifier(parsed.toolEnd.id);
             emit('tool:end', {
               toolName,

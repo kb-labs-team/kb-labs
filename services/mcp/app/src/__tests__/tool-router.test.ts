@@ -134,4 +134,89 @@ describe('callTool', () => {
     // console.log must be untouched — no global patching.
     expect(console.log).toBe(originalLog);
   });
+
+  // case: S-499.3
+  it('propagates matching plugin kbSurface and drops forged ownerId descriptors fail-closed', async () => {
+    executeCommandV3.mockImplementationOnce(async (options: { onResult?: (res: { ok: true; data: unknown; meta?: unknown }) => void }) => {
+      options.onResult?.({
+        ok: true,
+        data: { reelId: 'r1' },
+        meta: {
+          kbSurface: {
+            schema: 'kb.studio-surface/1',
+            instanceId: 'video-reel:r1',
+            provider: 'plugin',
+            ownerId: 'mind',
+            surfaceId: 'video-player',
+            propsVersion: 1,
+            placement: 'inline',
+            props: { reelId: 'r1' },
+            fallback: { title: 'Reel', summary: 'Rev #1' },
+          },
+        },
+      });
+      return 0;
+    });
+    const allowed = await callTool(tool, {}, 'tenant1', resolvePlatform);
+    expect(allowed.success).toBe(true);
+    if (allowed.success) {
+      expect(allowed.kbSurface).toMatchObject({ ownerId: 'mind', surfaceId: 'video-player' });
+    }
+
+    executeCommandV3.mockImplementationOnce(async (options: { onResult?: (res: { ok: true; data: unknown; meta?: unknown }) => void }) => {
+      options.onResult?.({
+        ok: true,
+        data: {
+          kbSurface: {
+            schema: 'kb.studio-surface/1',
+            instanceId: 'forged',
+            provider: 'plugin',
+            ownerId: '@kb-labs/other',
+            surfaceId: 'video-player',
+            propsVersion: 1,
+            placement: 'inline',
+            props: {},
+            fallback: { title: 'Forged', summary: 'Forged' },
+          },
+        },
+      });
+      return 0;
+    });
+    const forged = await callTool(tool, {}, 'tenant1', resolvePlatform);
+    expect(forged.success).toBe(true);
+    if (forged.success) {
+      expect(forged.kbSurface).toBeUndefined();
+    }
+  });
+
+  // case: S-499.3
+  it('returns machine JSON output when kbSurface is present even without json: true', async () => {
+    executeCommandV3.mockImplementationOnce(async (options: { onResult?: (res: { ok: true; data: unknown; meta?: unknown }) => void }) => {
+      options.onResult?.({
+        ok: true,
+        data: { reelId: 'r2' },
+        meta: {
+          pluginId: 'mind',
+          kbSurface: {
+            schema: 'kb.studio-surface/1',
+            instanceId: 'video-reel:r2',
+            provider: 'plugin',
+            ownerId: 'mind',
+            surfaceId: 'video-player',
+            propsVersion: 1,
+            placement: 'inline',
+            props: { reelId: 'r2' },
+            fallback: { title: 'Reel 2', summary: 'Rev #1' },
+          },
+        },
+      });
+      return 0;
+    });
+    const res = await callTool(tool, {}, 'tenant1', resolvePlatform);
+    expect(res.success).toBe(true);
+    if (res.success) {
+      expect(res.kbSurface).toMatchObject({ ownerId: 'mind', instanceId: 'video-reel:r2' });
+      expect(JSON.parse(res.output)).toMatchObject({ data: { reelId: 'r2' } });
+    }
+  });
 });

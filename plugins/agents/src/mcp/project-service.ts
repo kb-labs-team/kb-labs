@@ -1,7 +1,8 @@
 import { promises as fs, realpathSync } from 'node:fs';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { deriveProjectId, getHostServiceAddress, resolveRuntimeStatePath } from '@kb-labs/sdk';
+import { deriveProjectId, getHostServiceAddress, resolveRuntimeStatePath, useEnv } from '@kb-labs/sdk';
 import { z } from 'zod';
 import type { BuiltinMcpEndpoint, McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
 export type { BuiltinMcpEndpoint, McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
@@ -156,6 +157,12 @@ function normalizeState(raw: unknown): State {
   return { servers, proposals, ...(discoveries ? { discoveries } : {}) };
 }
 
+function resolveGatewayUrl(): string {
+  return getHostServiceAddress('gateway', {
+    KB_GATEWAY_URL: useEnv('KB_GATEWAY_URL') ?? process.env.KB_GATEWAY_URL,
+  });
+}
+
 export class ProjectMcpService {
   private readonly file: string;
   constructor(private readonly root: string) {
@@ -196,29 +203,29 @@ export class ProjectMcpService {
   }
   builtinEndpoint(): BuiltinMcpEndpoint | undefined {
     try {
-      return buildBuiltinMcpEndpoint(deriveProjectId(realpathSync(this.root)), getHostServiceAddress('gateway'));
+      return buildBuiltinMcpEndpoint(deriveProjectId(realpathSync(this.root)), resolveGatewayUrl());
     } catch {
       return undefined;
     }
   }
-  /** Only the host's literal loopback address for this checkout, without custom headers.
-   * Never infer trust from an id or a URL supplied by the caller alone. */
+  /** Only the host's loopback address (`127.0.0.1`, `[::1]`, or DNS-verified `localhost`) for this checkout,
+   * without custom headers. Never infer trust from an id or a URL supplied by the caller alone. */
   private isPinnedBuiltin(config: McpServerConfig): boolean {
     if (config.id !== 'kb-labs' || config.transport !== 'http' || config.command || config.args ||
         config.envRefs || Object.keys(config.headerRefs ?? {}).length) { return false; }
     const builtin = this.builtinEndpoint();
     return !!builtin && config.url === builtin.url &&
-      ['127.0.0.1', '[::1]'].includes(new URL(builtin.url).hostname);
+      ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(builtin.url).hostname);
   }
   private isVerifiedBuiltin(config: McpServerConfig, endpoint?: string): boolean {
     if (this.isPinnedBuiltin(config)) { return !endpoint || endpoint === config.url; }
     const builtin = this.builtinEndpoint();
     if (!builtin || endpoint !== builtin.url || config.url === endpoint ||
-        !['127.0.0.1', '[::1]'].includes(new URL(builtin.url).hostname) ||
+        !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(builtin.url).hostname) ||
         config.id !== 'kb-labs' || config.transport !== 'http' ||
         config.command || config.args || config.envRefs || Object.keys(config.headerRefs ?? {}).length) { return false; }
     try {
-      return resolveBuiltinMcpEndpoint(config, deriveProjectId(realpathSync(this.root)), getHostServiceAddress('gateway')) === endpoint;
+      return resolveBuiltinMcpEndpoint(config, deriveProjectId(realpathSync(this.root)), resolveGatewayUrl()) === endpoint;
     } catch { return false; }
   }
   assertTarget(config: McpServerConfig, securedMode: boolean): void {
@@ -282,9 +289,11 @@ export class ProjectMcpService {
     const env = resolveReferences(parsed.envRefs);
     const headers = resolveReferences(parsed.headerRefs);
     const filter = extra?.allowedToolFilter;
+    const verifiedBuiltin = !discover && this.isVerifiedBuiltin(parsed, endpoint);
     return new MCPToolPack({
       name: parsed.id, transport: parsed.transport, command: parsed.command, args: parsed.args, cwd: this.root,
-      trustReadHints: !discover && this.isVerifiedBuiltin(parsed, endpoint),
+      trustReadHints: verifiedBuiltin,
+      verifiedBuiltinServer: verifiedBuiltin,
       url: endpoint ?? parsed.url, env, headers, ...(endpoint ? { noRedirect: true } : {}),
       permissions: { networkAllowed: true, auditTrail: true },
       ...(discover ? {} : { allowedTools: parsed.allowedTools, restrictTools: true, deferLargeCatalog: true }),
@@ -342,6 +351,15 @@ export class ProjectMcpService {
       opts?.securedMode ??
       (!explicitLocalMode && (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET)));
     const pinned = this.isPinnedBuiltin(config);
+    if (pinned && config.url && new URL(config.url).hostname === 'localhost' && !opts?.client) {
+      const records = await dnsLookup('localhost', { all: true });
+      const allLoopback = records.length > 0 && records.every(
+        (rec) => rec.address === '::1' || /^127\./.test(rec.address),
+      );
+      if (!allLoopback) {
+        throw new Error('localhost resolved to a non-loopback address');
+      }
+    }
     if (!pinned) { await assertSafeMcpTargetResolved(config, { securedMode }); }
     let pack = this.createPack(config, discover, pinned ? config.url : undefined, { ...opts, securedMode });
     try { await pack.connect(); return pack; }
@@ -350,7 +368,7 @@ export class ProjectMcpService {
       if (pinned || !isConnectionRefused(error) || config.transport !== 'http') { throw error; }
       let endpoint: string | undefined;
       try {
-        endpoint = resolveBuiltinMcpEndpoint(config, deriveProjectId(realpathSync(this.root)), getHostServiceAddress('gateway'));
+        endpoint = resolveBuiltinMcpEndpoint(config, deriveProjectId(realpathSync(this.root)), resolveGatewayUrl());
       } catch { throw error; }
       if (!endpoint || endpoint === config.url) { throw error; }
       pack = this.createPack(config, discover, endpoint, opts);

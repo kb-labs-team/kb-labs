@@ -126,11 +126,32 @@ export function wrapCliResult<T>(
     };
   }
 
-  // Case 3: Handler returned raw data T
+  // Case 3: Handler returned raw data T (optionally carrying opt-in `kbSurface` or `{ result, meta: { kbSurface } }`)
+  let unwrappedResult: unknown = data;
+  let extraMeta: Record<string, unknown> | undefined;
+  if (typeof data === 'object' && !Array.isArray(data)) {
+    const rec = data as Record<string, unknown>;
+    if (
+      rec.meta &&
+      typeof rec.meta === 'object' &&
+      !Array.isArray(rec.meta)
+    ) {
+      const candidateSurface = (rec.meta as Record<string, unknown>).kbSurface;
+      if (candidateSurface && typeof candidateSurface === 'object' && !Array.isArray(candidateSurface)) {
+        extraMeta = { kbSurface: candidateSurface };
+        if ('result' in rec) {
+          unwrappedResult = rec.result;
+        }
+      }
+    } else if (rec.kbSurface && typeof rec.kbSurface === 'object' && !Array.isArray(rec.kbSurface)) {
+      extraMeta = { kbSurface: rec.kbSurface };
+    }
+  }
+
   return {
     exitCode: 0,
     ok: true,
-    result: data as T,
-    meta: standardMeta as StandardMeta & Record<string, unknown>,
+    result: unwrappedResult as T,
+    meta: (extraMeta ? { ...standardMeta, ...extraMeta } : standardMeta) as StandardMeta & Record<string, unknown>,
   };
 }

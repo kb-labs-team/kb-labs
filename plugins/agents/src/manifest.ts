@@ -121,6 +121,7 @@ const runFlags = {
  */
 const buildPluginPermissions = () => combinePermissions()
   .with(kbPlatformPreset)
+  .withEnv(['KB_GATEWAY_URL'])
   .withFs({
     mode: 'readWrite',
     allow: ['.agent-memory/**', '**/*'], // Allow filesystem operations in working dir

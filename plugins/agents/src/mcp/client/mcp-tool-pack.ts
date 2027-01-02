@@ -44,6 +44,8 @@ export function hasTrustedReadHint(tool: DiscoveredTool, trusted = false): boole
 
 export interface MCPServerConfig {
   readonly trustReadHints?: boolean;
+  /** True only for the host-verified built-in KB Labs MCP server (enables per-plugin ownerId surface binding). */
+  readonly verifiedBuiltinServer?: boolean;
 
   /** Unique server name — used as namespace suffix: `mcp.<name>` */
   name: string;
@@ -479,19 +481,47 @@ export class MCPToolPack implements ToolPack {
       });
       const rawMeta = (result as { meta?: Record<string, unknown>; _meta?: Record<string, unknown> }).meta
         ?? (result as { _meta?: Record<string, unknown> })._meta;
-      const rawSurface = rawMeta && typeof rawMeta === 'object' ? rawMeta.kbSurface : undefined;
+      const isBuiltinServer = Boolean(this.callbacks.builtinClient || this.config.verifiedBuiltinServer);
+      let rawSurface = rawMeta && typeof rawMeta === 'object' ? rawMeta.kbSurface : undefined;
+      if (!rawSurface && isBuiltinServer && output.startsWith('{') && output.length <= 262_144) {
+        try {
+          const parsedOut = JSON.parse(output) as Record<string, unknown>;
+          const outMeta = parsedOut && typeof parsedOut === 'object' && !Array.isArray(parsedOut)
+            ? parsedOut.meta
+            : undefined;
+          if (outMeta && typeof outMeta === 'object' && !Array.isArray(outMeta)) {
+            const metaRec = outMeta as Record<string, unknown>;
+            if (
+              typeof metaRec.pluginId === 'string' &&
+              metaRec.kbSurface &&
+              typeof metaRec.kbSurface === 'object' &&
+              !Array.isArray(metaRec.kbSurface) &&
+              (metaRec.kbSurface as Record<string, unknown>).ownerId === metaRec.pluginId
+            ) {
+              rawSurface = metaRec.kbSurface;
+            }
+          }
+        } catch {
+          // Ignore non-JSON tool output.
+        }
+      }
       // Built-in `kb-labs` MCP server already verified `ownerId === tool.pluginId` server-side (`S-495.3`).
       // External MCP servers remain strictly bound to `this.config.name`.
-      const trustedOwnerId = this.callbacks.builtinClient
+      const sanitizePrefix = (pluginId: string): string =>
+        pluginId.replace(/^@/, '').replace(/\//g, '-').replace(/[^a-zA-Z0-9-]/g, '-');
+      const candidateOwnerId = isBuiltinServer
         && rawSurface && typeof rawSurface === 'object' && !Array.isArray(rawSurface)
         && typeof (rawSurface as Record<string, unknown>).ownerId === 'string'
         && (rawSurface as Record<string, unknown>).ownerId !== ''
         ? String((rawSurface as Record<string, unknown>).ownerId)
         : this.config.name;
-      const validatedSurface = rawSurface
+      const ownerMatchesTool =
+        candidateOwnerId === this.config.name ||
+        toolName.startsWith(`${sanitizePrefix(candidateOwnerId)}__`);
+      const validatedSurface = rawSurface && ownerMatchesTool
         ? validateToolSurfaceDescriptor(rawSurface, {
             provider: 'plugin',
-            ownerId: trustedOwnerId,
+            ownerId: candidateOwnerId,
           })
         : null;
 

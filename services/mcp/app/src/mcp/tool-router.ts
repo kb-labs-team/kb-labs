@@ -165,27 +165,33 @@ export async function callTool(
   const exitCode = await callOutput.run(output, () => executeCommandV3(execOptions));
 
   const presentationText = output.text.join('\n');
-  const shouldReturnMachineResult = args.json === true || presentationText.length === 0;
-  const text = shouldReturnMachineResult && normalizedResult
-    ? serializeMachineResult(normalizedResult)
-    : presentationText;
   if (exitCode === 0) {
     // Server-side fail-closed producer binding for opt-in `_meta.kbSurface` (`ADR-0075 §4`, `S-495.3`).
     let kbSurface: Record<string, unknown> | undefined;
     const rawMeta = normalizedResult?.meta;
-    if (rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)) {
-      const candidate = (rawMeta as Record<string, unknown>).kbSurface;
-      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
-        const rec = candidate as Record<string, unknown>;
-        if (
-          rec.schema === 'kb.studio-surface/1' &&
-          rec.provider === 'plugin' &&
-          rec.ownerId === tool.pluginId
-        ) {
-          kbSurface = rec;
-        }
+    const rawData = normalizedResult?.data;
+    const candidate =
+      (rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
+        ? (rawMeta as Record<string, unknown>).kbSurface
+        : undefined) ??
+      (rawData && typeof rawData === 'object' && !Array.isArray(rawData)
+        ? (rawData as Record<string, unknown>).kbSurface
+        : undefined);
+    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+      const rec = candidate as Record<string, unknown>;
+      if (
+        rec.schema === 'kb.studio-surface/1' &&
+        rec.provider === 'plugin' &&
+        rec.ownerId === tool.pluginId
+      ) {
+        kbSurface = rec;
       }
     }
+    const shouldReturnMachineResult =
+      args.json === true || presentationText.length === 0 || Boolean(kbSurface);
+    const text = shouldReturnMachineResult && normalizedResult
+      ? serializeMachineResult(normalizedResult)
+      : presentationText;
     return {
       success: true,
       output: text,
@@ -194,6 +200,10 @@ export async function callTool(
       exitCode: 0,
     };
   }
+  const shouldReturnMachineResult = args.json === true || presentationText.length === 0;
+  const text = shouldReturnMachineResult && normalizedResult
+    ? serializeMachineResult(normalizedResult)
+    : presentationText;
   if (!error) {throw new Error(`MCP tool ${tool.name} exited ${exitCode} without a normalized error envelope.`);}
   return {
     success: false,
