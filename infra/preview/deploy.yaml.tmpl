@@ -12,7 +12,7 @@ registry: ghcr.io/kb-labs-team
 targets:
   kb-gateway:
     watch:
-      - plugins/gateway/**
+      - services/gateway/**
       - adapters/openai/**
       - adapters/redis/**
       - adapters/sqlite/**
@@ -24,7 +24,7 @@ targets:
       - core/**
       - shared/**
     image: kb-gateway
-    dockerfile: plugins/gateway/app/Dockerfile
+    dockerfile: services/gateway/app/Dockerfile
     context: .
     ssh:
       host: ${SSH_HOST}

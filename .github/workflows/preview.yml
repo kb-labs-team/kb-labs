@@ -10,16 +10,16 @@ name: preview
 # Tear-down is handled by preview-teardown.yml on PR close.
 #
 # Architecture (see infra/preview/README.md for the full picture):
-#   1. Discover affected services via our own git diff (base..HEAD) — we don't
-#      use kb-deploy's built-in affected because it diffs HEAD~1..HEAD, which
-#      under-counts changes on multi-commit PRs.
-#   2. If only platform changed (no UI service touched) → exit, no preview.
-#   3. envsubst → render deploy.yaml.tmpl, then `yq` filter to keep only
-#      the affected targets in the manifest.
-#   4. envsubst → render docker-compose.yml.tmpl, scp to VPS.
-#   5. kb-deploy apply  → build, push to GHCR, ssh, docker compose up.
-#   6. ssh kb-preview-apply per affected service → nginx site + reload.
-#   7. PR comment with the URLs (stable HTML marker for find-or-update).
+#   1. `affected`: discover affected services via git diff (base..HEAD) and
+#      emit validated `services` and `image-tag`.
+#   2. `build`: check out the PR merge commit (actions/checkout default for
+#      pull_request) without `environment: preview` or SSH secrets, install
+#      SHA-256-verified `yq`, read `deploy.yaml.tmpl` from `BASE_SHA`, bundle
+#      (when required) and build/push images to GHCR.
+#   3. `deploy`: check out ONLY `BASE_SHA` inside `environment: preview`,
+#      render `docker-compose.yml.tmpl` from `BASE_SHA`, pull the built images
+#      from GHCR on the VPS, start affected services, and wire nginx.
+#   4. PR comment with the URLs (stable HTML marker for find-or-update).
 
 on:
   pull_request:
@@ -31,14 +31,21 @@ concurrency:
   group: preview-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   affected:
     name: Preview / Detect affected services
     if: contains(github.event.pull_request.labels.*.name, 'preview') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     outputs:
       services: ${{ steps.detect.outputs.services }}    # comma-separated list of kb-deploy target names
       has-any:  ${{ steps.detect.outputs.has-any }}
+      image-tag: ${{ steps.detect.outputs.image-tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -52,6 +59,13 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "::error::Invalid BASE_SHA: $BASE_SHA"; exit 1; }
+          [[ "$HEAD_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "::error::Invalid HEAD_SHA: $HEAD_SHA"; exit 1; }
+
+          IMAGE_TAG="$(git rev-parse --short "$HEAD_SHA")"
+          [[ "$IMAGE_TAG" =~ ^[0-9a-f]{7,12}$ ]] || { echo "::error::Invalid IMAGE_TAG: $IMAGE_TAG"; exit 1; }
+          echo "image-tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+
           # Compare against the PR base, not HEAD~1. Covers multi-commit PRs
           # correctly. github.event.pull_request.base.sha is the tip of the
           # base branch at PR time — for a typical PR vs main, that's main's
@@ -67,6 +81,14 @@ jobs:
           AFFECTED=()
           matches() { echo "$CHANGED" | grep -qE "$1"; }
 
+          # gateway — platform-level paths trigger a rebuild (append first so
+          # gateway starts before web when both are affected)
+          if matches '^services/gateway/' \
+             || matches '^adapters/(openai|redis|sqlite|pino|fs|log-sqlite|log-ringbuffer|eventbus-cache)/' \
+             || matches '^core/' \
+             || matches '^shared/'; then
+              AFFECTED+=("kb-gateway")
+          fi
           # web — only the site itself + shared web packages
           if matches '^sites/web/apps/web/' \
              || matches '^sites/web/packages/'; then
@@ -76,13 +98,6 @@ jobs:
           if matches '^sites/web/apps/docs/' \
              || matches '^sites/web/packages/'; then
               AFFECTED+=("kb-labs-docs")
-          fi
-          # gateway — platform-level paths trigger a rebuild
-          if matches '^services/gateway/' \
-             || matches '^adapters/(openai|redis|sqlite|pino|fs|log-sqlite|log-ringbuffer|eventbus-cache)/' \
-             || matches '^core/' \
-             || matches '^shared/'; then
-              AFFECTED+=("kb-gateway")
           fi
 
           if [[ ${#AFFECTED[@]} -eq 0 ]]; then
@@ -96,33 +111,152 @@ jobs:
           echo "has-any=true"            >> "$GITHUB_OUTPUT"
           echo "affected services: ${AFFECTED[*]}"
 
-  deploy:
-    name: Preview / Deploy preview
+  build:
+    name: Preview / Build preview images
     needs: affected
     if: needs.affected.outputs.has-any == 'true' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    environment: preview
+    timeout-minutes: 30
     permissions:
       contents: read
-      pull-requests: write   # to comment URLs back on the PR
       packages: write        # to push images to GHCR
     env:
-      PR_NUMBER: ${{ github.event.pull_request.number }}
       AFFECTED:  ${{ needs.affected.outputs.services }}
+      IMAGE_TAG: ${{ needs.affected.outputs.image-tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Install pinned yq
+        run: |
+          set -euo pipefail
+          YQ_VERSION="v4.45.1"
+          YQ_SHA256="654d2943ca1d3be2024089eb4f270f4070f491a0610481d128509b2834870049"
+          tmp_yq="$(mktemp)"
+          trap 'rm -f "$tmp_yq"' EXIT
+          curl -fsSL "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" \
+              -o "$tmp_yq"
+          echo "${YQ_SHA256}  ${tmp_yq}" | sha256sum -c -
+          sudo install -m 0755 "$tmp_yq" /usr/local/bin/yq
+          yq --version
+
+      - name: Read base deploy manifest and check bundle requirement
+        id: manifest
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "::error::Invalid BASE_SHA: $BASE_SHA"; exit 1; }
+          [[ "$IMAGE_TAG" =~ ^[0-9a-f]{7,12}$ ]] || { echo "::error::Invalid IMAGE_TAG: $IMAGE_TAG"; exit 1; }
+          git fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null || true
+
+          manifest="$RUNNER_TEMP/preview-deploy.yaml"
+          git show "${BASE_SHA}:infra/preview/deploy.yaml.tmpl" > "$manifest"
+
+          registry="$(yq -r '.registry // ""' "$manifest")"
+          [[ -n "$registry" ]] || { echo "::error::Missing registry in base deploy.yaml.tmpl"; exit 1; }
+
+          needs_bundle="false"
+          IFS=',' read -ra TARGETS <<< "$AFFECTED"
+          for target in "${TARGETS[@]}"; do
+              [[ -n "$target" && "$target" != -* && "$target" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Invalid target: $target"; exit 1; }
+              image="$(TARGET="$target" yq -r '.targets[strenv(TARGET)].image // ""' "$manifest")"
+              dockerfile="$(TARGET="$target" yq -r '.targets[strenv(TARGET)].dockerfile // ""' "$manifest")"
+              context="$(TARGET="$target" yq -r '.targets[strenv(TARGET)].context // ""' "$manifest")"
+              bundle="$(TARGET="$target" yq -r '.targets[strenv(TARGET)].bundle // ""' "$manifest")"
+              if [[ -z "$image" || -z "$dockerfile" || -z "$context" ]]; then
+                  echo "::error::Target ${target} is missing from base deploy.yaml.tmpl"
+                  exit 1
+              fi
+              if [[ -n "$bundle" && ! -x ./tools/kb-devkit/kb-devkit ]]; then
+                  needs_bundle="true"
+              fi
+          done
+          echo "needs-bundle=${needs_bundle}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go for kb-devkit bundle
+        if: steps.manifest.outputs.needs-bundle == 'true'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
+          cache: false
+
+      - name: Build kb-devkit
+        if: steps.manifest.outputs.needs-bundle == 'true'
+        run: |
+          set -euo pipefail
+          (cd tools/kb-devkit && go build -o kb-devkit .)
+          chmod +x tools/kb-devkit/kb-devkit
+
+      - name: Build and push preview images
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_TAG" =~ ^[0-9a-f]{7,12}$ ]] || { echo "::error::Invalid IMAGE_TAG: $IMAGE_TAG"; exit 1; }
+          manifest="$RUNNER_TEMP/preview-deploy.yaml"
+          registry="$(yq -r '.registry // ""' "$manifest")"
+          [[ -n "$registry" ]] || { echo "::error::Missing registry in base deploy.yaml.tmpl"; exit 1; }
+
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io \
+              -u "$GHCR_USER" --password-stdin
+
+          IFS=',' read -ra TARGETS <<< "$AFFECTED"
+          for target in "${TARGETS[@]}"; do
+              [[ -n "$target" && "$target" != -* && "$target" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Invalid target: $target"; exit 1; }
+              image="$(TARGET="$target" yq -r '.targets[strenv(TARGET)].image // ""' "$manifest")"
+              dockerfile="$(TARGET="$target" yq -r '.targets[strenv(TARGET)].dockerfile // ""' "$manifest")"
+              context="$(TARGET="$target" yq -r '.targets[strenv(TARGET)].context // ""' "$manifest")"
+              bundle="$(TARGET="$target" yq -r '.targets[strenv(TARGET)].bundle // ""' "$manifest")"
+              if [[ -z "$image" || -z "$dockerfile" || -z "$context" ]]; then
+                  echo "::error::Target ${target} is missing from base deploy.yaml.tmpl"
+                  exit 1
+              fi
+              if [[ -n "$bundle" ]]; then
+                  ./tools/kb-devkit/kb-devkit bundle "$bundle" --docker
+              fi
+              tag="${registry}/${image}:${IMAGE_TAG}"
+              echo "::group::Building ${tag}"
+              docker build -f "$dockerfile" -t "$tag" "$context"
+              docker push "$tag"
+              echo "::endgroup::"
+          done
+
+  deploy:
+    name: Preview / Deploy preview
+    needs: [affected, build]
+    if: needs.affected.outputs.has-any == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: preview
+    permissions:
+      contents: read
+      pull-requests: write   # to comment URLs back on the PR
+      packages: read         # to pull images from GHCR on the VPS
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      AFFECTED:  ${{ needs.affected.outputs.services }}
+      IMAGE_TAG: ${{ needs.affected.outputs.image-tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
       - name: Resource guard (max 2 concurrent previews)
         env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HOST: ${{ secrets.PREVIEW_SSH_HOST }}
           USER: ${{ secrets.PREVIEW_SSH_USER }}
           SSH_KEY: ${{ secrets.PREVIEW_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.PREVIEW_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "::error::Invalid BASE_SHA: $BASE_SHA"; exit 1; }
+          [[ "$IMAGE_TAG" =~ ^[0-9a-f]{7,12}$ ]] || { echo "::error::Invalid IMAGE_TAG: $IMAGE_TAG"; exit 1; }
           [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::Invalid PR_NUMBER: $PR_NUMBER"; exit 1; }
           if [[ -z "$KNOWN_HOSTS" ]]; then
               echo "::error::Configure PREVIEW_KNOWN_HOSTS secret (pinned SSH host keys required)"
@@ -158,72 +292,27 @@ jobs:
             echo "docs_port=$(( BASE + 2 ))"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Install kb-deploy + yq
-        run: |
-          set -euo pipefail
-          VERSION=$(curl -fsSL https://api.github.com/repos/kb-labs-team/kb-labs/releases/latest | jq -r .tag_name)
-          curl -fsSL "https://github.com/kb-labs-team/kb-labs/releases/download/${VERSION}/kb-deploy-linux-amd64" \
-              -o /usr/local/bin/kb-deploy
-          chmod +x /usr/local/bin/kb-deploy
-          kb-deploy --version
-          # yq for filtering the rendered manifest down to affected targets.
-          # We intentionally don't trust kb-deploy's own affected detection
-          # (HEAD~1 semantics — see job `affected` for why).
-          sudo curl -fsSL "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64" \
-              -o /usr/local/bin/yq
-          sudo chmod +x /usr/local/bin/yq
-          yq --version
-
-      - name: Render preview manifests (from base SHA, filtered to affected)
+      - name: Render preview compose manifest (from base SHA)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          SSH_HOST: ${{ secrets.PREVIEW_SSH_HOST }}
-          SSH_USER: ${{ secrets.PREVIEW_SSH_USER }}
           WEB_PORT: ${{ steps.ports.outputs.web_port }}
           GATEWAY_PORT: ${{ steps.ports.outputs.gateway_port }}
           DOCS_PORT: ${{ steps.ports.outputs.docs_port }}
         run: |
           set -euo pipefail
           [[ "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "::error::Invalid BASE_SHA: $BASE_SHA"; exit 1; }
-          git fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null || true
+          [[ "$(git rev-parse HEAD)" == "$BASE_SHA" ]] || { echo "::error::Checkout HEAD does not match BASE_SHA"; exit 1; }
 
-          export PR_NUMBER SSH_HOST SSH_USER WEB_PORT GATEWAY_PORT DOCS_PORT
+          export PR_NUMBER WEB_PORT GATEWAY_PORT DOCS_PORT
           mkdir -p .kb/deploy/_rendered
-          git show "${BASE_SHA}:infra/preview/deploy.yaml.tmpl" \
-              | envsubst '${PR_NUMBER} ${SSH_HOST} ${SSH_USER}' \
-              > .kb/deploy/_rendered/preview.yaml
-          git show "${BASE_SHA}:infra/preview/docker-compose.yml.tmpl" \
-              | envsubst '${PR_NUMBER} ${WEB_PORT} ${GATEWAY_PORT} ${DOCS_PORT}' \
+          # shellcheck disable=SC2016 # single quotes keep placeholders literal for envsubst
+          envsubst '${PR_NUMBER} ${WEB_PORT} ${GATEWAY_PORT} ${DOCS_PORT}' \
+              < infra/preview/docker-compose.yml.tmpl \
               > .kb/deploy/_rendered/docker-compose.yml
 
-          # Drop targets that aren't affected by this PR. The template ships
-          # all three; this prunes by our own diff-based decision.
-          ALL=(kb-gateway kb-labs-web kb-labs-docs)
-          IFS=',' read -ra KEEP <<< "$AFFECTED"
-          for t in "${ALL[@]}"; do
-              keep=0
-              for k in "${KEEP[@]}"; do
-                  if [[ "$k" == "$t" ]]; then
-                      keep=1
-                      break
-                  fi
-              done
-              if [[ "$keep" -eq 0 ]]; then
-                  yq -i "del(.targets.\"${t}\")" .kb/deploy/_rendered/preview.yaml
-              fi
-          done
-
-          echo "::group::Filtered preview.yaml"
-          cat .kb/deploy/_rendered/preview.yaml
-          echo "::endgroup::"
           echo "::group::docker-compose.yml"
           cat .kb/deploy/_rendered/docker-compose.yml
           echo "::endgroup::"
-
-          # Note: kb-deploy apply requires the SSH key to deploy after building/pushing;
-          # the guard step already removed its temporary key, so ~/.ssh/preview.key is
-          # only materialized right below for the remote deploy phase.
-          echo "Manifest rendered from base SHA ${BASE_SHA}"
 
       - name: Materialize SSH key for remote deploy
         env:
@@ -254,22 +343,49 @@ jobs:
               .kb/deploy/_rendered/docker-compose.yml \
               "$USER@$HOST:~/kb-previews/pr-${PR_NUMBER}/docker-compose.yml"
 
-      - name: Apply (build, push, deploy)
+      - name: Pull and start affected preview services
         env:
+          HOST: ${{ secrets.PREVIEW_SSH_HOST }}
+          USER: ${{ secrets.PREVIEW_SSH_USER }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
+          GATEWAY_PORT: ${{ steps.ports.outputs.gateway_port }}
+          WEB_PORT: ${{ steps.ports.outputs.web_port }}
+          DOCS_PORT: ${{ steps.ports.outputs.docs_port }}
         run: |
           set -euo pipefail
-          export DEPLOY_KEY="$HOME/.ssh/preview.key"
-          export SSH_KNOWN_HOSTS_FILE="$HOME/.ssh/known_hosts"
-          # GHCR auth for the LOCAL docker push.
-          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io \
-              -u "$GHCR_USER" --password-stdin
-          # kb-deploy plan/apply still runs its own internal affected detection,
-          # but our pre-filter has already pruned the manifest down to only the
-          # targets we care about — so plan can only mark them dirty (always
-          # the case for a fresh build) or no-op (we never want that here).
-          kb-deploy apply --config .kb/deploy/_rendered/preview.yaml --yes
+          [[ "$IMAGE_TAG" =~ ^[0-9a-f]{7,12}$ ]] || { echo "::error::Invalid IMAGE_TAG: $IMAGE_TAG"; exit 1; }
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::Invalid PR_NUMBER: $PR_NUMBER"; exit 1; }
+          [[ "$GHCR_USER" =~ ^[A-Za-z0-9._-]+(\[bot\])?$ ]] || { echo "::error::Invalid GHCR_USER: $GHCR_USER"; exit 1; }
+
+          printf '%s\n' "$GHCR_TOKEN" | ssh -i ~/.ssh/preview.key -o StrictHostKeyChecking=yes "$USER@$HOST" \
+              "docker login ghcr.io -u '${GHCR_USER}' --password-stdin"
+
+          declare -A SERVICE_MAP=(
+              [kb-gateway]="kb-gateway:gateway:${GATEWAY_PORT}"
+              [kb-labs-web]="kb-site-web:web:${WEB_PORT}"
+              [kb-labs-docs]="kb-site-docs:docs:${DOCS_PORT}"
+          )
+          IFS=',' read -ra TARGETS <<< "$AFFECTED"
+          for target in "${TARGETS[@]}"; do
+              spec="${SERVICE_MAP[$target]:-}"
+              if [[ -z "$spec" ]]; then
+                  echo "::error::Unknown target: ${target}"
+                  exit 1
+              fi
+              IFS=':' read -r image svc _port <<< "$spec"
+              echo "deploying PR=$PR_NUMBER service=$svc image=ghcr.io/kb-labs-team/${image}:${IMAGE_TAG}"
+              ssh -i ~/.ssh/preview.key -o StrictHostKeyChecking=yes "$USER@$HOST" \
+                  bash -s -- "$PR_NUMBER" "$IMAGE_TAG" "$image" "$svc" <<'REMOTE'
+          set -euo pipefail
+          PR="$1"
+          TAG="$2"
+          IMAGE="$3"
+          SVC="$4"
+          docker pull "ghcr.io/kb-labs-team/${IMAGE}:${TAG}"
+          IMAGE_TAG="$TAG" docker compose -f "$HOME/kb-previews/pr-${PR}/docker-compose.yml" up -d --no-deps -- "$SVC"
+          REMOTE
+          done
 
       - name: Wire nginx for each affected service
         env:
@@ -280,12 +396,12 @@ jobs:
           DOCS_PORT: ${{ steps.ports.outputs.docs_port }}
         run: |
           set -euo pipefail
-          # Map kb-deploy target names → preview service identifier + port.
+          # Map kb-deploy target names → preview image + service identifier + port.
           # Mirrors infra/preview/docker-compose.yml.tmpl.
           declare -A SERVICE_MAP=(
-              [kb-gateway]="gateway:${GATEWAY_PORT}"
-              [kb-labs-web]="web:${WEB_PORT}"
-              [kb-labs-docs]="docs:${DOCS_PORT}"
+              [kb-gateway]="kb-gateway:gateway:${GATEWAY_PORT}"
+              [kb-labs-web]="kb-site-web:web:${WEB_PORT}"
+              [kb-labs-docs]="kb-site-docs:docs:${DOCS_PORT}"
           )
           IFS=',' read -ra TARGETS <<< "$AFFECTED"
           for target in "${TARGETS[@]}"; do
@@ -294,8 +410,7 @@ jobs:
                   echo "::warning::unknown target $target — skipping nginx wiring"
                   continue
               fi
-              svc="${spec%%:*}"
-              port="${spec##*:}"
+              IFS=':' read -r _image svc port <<< "$spec"
               echo "wiring nginx: PR=$PR_NUMBER service=$svc port=$port"
               ssh -i ~/.ssh/preview.key -o StrictHostKeyChecking=yes "$USER@$HOST" \
                   "sudo /usr/local/sbin/kb-preview-apply '$PR_NUMBER' '$svc' '$port'"
@@ -310,6 +425,7 @@ jobs:
         with:
           script: |
             const pr = process.env.PR_NUMBER;
+            const tag = process.env.IMAGE_TAG;
             const affected = process.env.AFFECTED.split(',').filter(Boolean);
             const urls = {
               'kb-labs-web':  `https://pr-${pr}.stage.kblabs.ru`,
@@ -326,7 +442,7 @@ jobs:
               MARKER,
               '## 🚀 Preview environment',
               '',
-              `Deployed for PR #${pr} (commit ${context.sha.slice(0,7)})`,
+              `Deployed for PR #${pr} (commit ${tag})`,
               '',
               ...lines,
               '',
