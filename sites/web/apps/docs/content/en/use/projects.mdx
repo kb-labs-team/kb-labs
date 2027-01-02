@@ -1,45 +1,84 @@
 ---
-title: "Projects & Context Isolation"
-description: "Register multiple Git repositories, resolve project context in CLI, Studio, and MCP, and keep state isolated."
-updatedAt: "2026-12-25"
+title: "Projects & Worktrees"
+description: "Register multiple Git repositories without adding .kb/ to working trees, resolve context across CLI, Studio, and Git worktrees, and isolate per-project state."
+updatedAt: "2027-01-02"
 order: 4
 caseRefs: ["S-336", "S-196", "S-043"]
-keywords: ["kb project add", "multi-project", "project registry", "worktree"]
+keywords: ["kb project add", "kb project list", "kb project show", "git worktree", "project isolation"]
 ---
 
-One local KB Labs installation handles multiple repositories. Each interface resolves its active project from its own context and never falls back silently to another repository.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Not required"
+  prerequisites="Running KB Labs host (/en/use/quick-start)"
+/>
 
-| Interface | Active project source |
+One KB Labs host manages multiple repositories simultaneously without writing `.kb/` folders or configuration files into your Git working trees. Each surface resolves its active project explicitly and never falls back silently to another repository.
+
+| Surface | How active project is resolved |
 | --- | --- |
-| **CLI** | Nearest registered project containing `cwd` |
-| **Studio** | Shared sidebar selector (saved across reloads) |
-| **MCP** | Project endpoint `/api/v1/projects/<projectId>/mcp` |
+| **CLI** | Nearest registered repository (or Git worktree) containing `cwd` |
+| **Studio** | Top-rail project selector (`/p/*` routes, persisted across reloads) |
+| **MCP** | Dedicated Streamable HTTP endpoint `/api/v1/projects/<projectId>/mcp` |
 
-## Register and inspect
+## Register and inspect repositories
+
+Register existing repositories from the terminal or via **Projects → Add project** in Studio (`S-336`):
 
 ```bash
-kb project add /path/to/project-a --json
-kb project add /path/to/project-b --json
+kb project add /path/to/payments-api --json
+kb project add /path/to/web-checkout --name checkout --json
 kb project list --json
 ```
 
-Inside any registered repository or subdirectory:
+Inside any registered repository or nested subdirectory, inspect the active binding:
 
 ```bash
-kb project show
-kb config show --json
+cd /path/to/payments-api/src
+kb project show --json
 ```
 
-`kb project add` records the canonical path in `KB_HOME/projects.json` (default `~/.kb`). It writes nothing into the repository itself.
+Expected verification output:
 
-## Outside a registered directory
+```json
+{
+  "ok": true,
+  "data": {
+    "id": "prj_payments_a1b2c3d4",
+    "name": "payments-api",
+    "rootPath": "/path/to/payments-api"
+  }
+}
+```
 
-Running a project-scoped command outside every registered project returns `KB_PROJECT_UNKNOWN` with the exact recovery command (`kb project add <path>` or `cd` into a registered repo). Commands that need no project continue to work.
+To unregister a repository without deleting any of its source files:
 
-## Worktrees and MCP endpoints
+```bash
+kb project remove prj_payments_a1b2c3d4 --yes --json
+```
 
-Running `kb mcp config codex --json` inside a nested folder or a git worktree owned by Project A still returns **Project A's ID** and `/api/v1/projects/<project-a-id>/mcp`. Switching the Studio sidebar selector never retargets an existing MCP connection.
+## Git worktrees resolve to the parent project
 
-<AgentTask title="Register and check two isolated projects" verify="kb project list --json">
-Register two repository paths with `kb project add <path> --json`, verify distinct project IDs, run `kb project show` inside each repo, and confirm a project-scoped command outside any registered folder returns `KB_PROJECT_UNKNOWN`.
+When you or Studio Agents create secondary Git worktrees (`git worktree add ../payments-wt feature/retry`), KB Labs traces the worktree back to its registered parent project (`S-196`):
+
+```bash
+git worktree add ../payments-wt -b feature/retry
+cd ../payments-wt
+kb project show --json
+kb mcp config codex --json
+```
+
+Both commands resolve **payments-api**'s `projectId` and `/api/v1/projects/prj_payments_a1b2c3d4/mcp`. Switching the active project in the Studio browser tab never retargets an existing CLI command or connected MCP session.
+
+## Per-project runtime state isolation
+
+KB Labs keeps project metadata and mutable state outside your repositories (`S-043`):
+
+- **Registry record:** `KB_HOME/projects.json` (defaults to `~/.kb/projects.json` locally).
+- **Plugin installations & settings:** project-scoped plugin locks, `plugins.<id>` configuration overrides, Mind SQLite vector indexes, workflow run histories, and agent chat transcripts live in platform state keyed by `projectId`.
+- **Outside any registered folder:** running a project-scoped command in an unregistered directory fails closed with `KB_PROJECT_UNKNOWN` and prints the exact recovery command (`kb project add <path>` or `cd` into a registered repo). Platform-scoped commands (`kb project list`, `kb auth status`, `kb diag`) continue to work anywhere.
+
+<AgentTask title="Verify zero-footprint registration across two directories" verify="kb project list --json">
+Register the current repository with `kb project add . --json`, confirm `kb project show --json` returns its `id` and `rootPath`, verify `git status --short` shows zero `.kb/` files created inside the repo, and confirm running `kb project show --json` from `/tmp` returns `KB_PROJECT_UNKNOWN`.
 </AgentTask>

@@ -1,0 +1,102 @@
+---
+title: "Semantic Code Search"
+description: "Configure embeddings credentials, build an isolated per-project SQLite hybrid index with @kb-labs/mind, and query code via CLI or MCP."
+updatedAt: "2027-01-02"
+order: 7
+caseRefs: ["S-016", "S-199"]
+keywords: ["mind rag", "semantic code search", "kb mind search", "kb mind ask", "kb mind map show", "OPENAI_API_KEY", "AdapterCredentialsMissingError"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Required (Embeddings provider, e.g. OPENAI_API_KEY)"
+  prerequisites="Registered project (/en/use/projects)"
+/>
+
+`@kb-labs/mind` ships in the Core 4 default bundle and builds an isolated hybrid vector + keyword index per project on built-in SQLite, with zero Docker or Qdrant setup required (`S-016`, `S-199`). Unlike deterministic CLI and workflow features, semantic indexing requires an active **embeddings provider** (`OPENAI_API_KEY` locally, or Gateway-managed embeddings on a Team server).
+
+## Search your codebase with Mind
+
+<Steps>
+  <Step title="Configure embeddings credentials">
+    Check your current `embeddings` and `llm` adapter bindings:
+
+    ```bash
+    kb marketplace slots --json
+    ```
+
+    <Tabs syncKey="mind-mode">
+      <Tab label="Solo (local mode)">
+        Export your provider key in the shell environment where the KB Labs host runs (or bind your preferred embeddings adapter on `/admin/platform/adapters`) and restart the local host if you exported the variable after startup:
+
+        ```bash
+        export OPENAI_API_KEY="sk-..."
+        kb-create restart
+        ```
+
+        If you run `kb mind index update` before credentials are configured, the adapter fails fast before sending any network request with `AdapterCredentialsMissingError` (`KB_ADAPTER_CREDENTIALS_MISSING`) and prints the exact `kb config set --scope platform` recovery command.
+      </Tab>
+      <Tab label="Team (secured mode)">
+        No personal API key is needed on your laptop. Your team admin configures the shared `embeddings` and `llm` adapters once on the Gateway (`/admin/platform/adapters`), and all authorized project members share that governed capability.
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Build or update the local SQLite hybrid index">
+    From inside your registered repository, build or incrementally refresh the project index:
+
+    ```bash
+    kb mind index update
+    kb mind status
+    ```
+
+    To force a clean full rebuild of an index from scratch:
+
+    ```bash
+    kb mind index create --index code --full
+    ```
+
+    `kb mind status` reports the indexed file count, chunk count, and last-indexed timestamp. Each registered project stores its vectors in its own isolated namespace (`S-199`): searching Project A never leaks files or chunks from Project B.
+  </Step>
+
+  <Step title="Query via CLI or project MCP">
+    Use three complementary query commands depending on what you or your agent need:
+
+    ```bash
+    # 1. Hybrid semantic + keyword retrieval (embeddings only)
+    kb mind search --text "how does token revocation work" --format json
+
+    # 2. Grounded Q&A with file and line citations (requires embeddings + llm adapter)
+    kb mind ask --text "explain the plugin permission model" --agent
+
+    # 3. Task-orientation file map before starting a feature or refactor
+    kb mind map show --task "add rate limiting to webhook deliveries" --index code --format json
+    ```
+
+    Expected verification shape from `kb mind ask --text "..." --agent`:
+
+    ```json
+    {
+      "answer": "Plugins declare filesystem, shell, network, and platform capabilities in manifest.permissions...",
+      "sources": [
+        {
+          "path": "sdk/sdk/src/manifest.ts",
+          "span": { "startLine": 12, "endLine": 48 }
+        }
+      ]
+    }
+    ```
+
+    Connected external coding agents (Claude Code, Codex, Cursor, Gemini CLI, AGY) automatically receive Mind over your project MCP endpoint as `kb-labs-mind__mind_search`, `kb-labs-mind__mind_ask`, and `kb-labs-mind__mind_map_show` (searchable via `mind_search` and `mind_ask` when large catalogs switch to compact `*_search` / `*_call` mode).
+  </Step>
+</Steps>
+
+<Details summary="Troubleshooting missing LLM bindings and incremental file sync">
+- **`kb mind ask` without an LLM adapter (`S-016.6`):** `kb mind search` requires only `embeddings`, whereas `kb mind ask` synthesizes a cited answer through the `llm` slot. If no LLM adapter is bound, `kb mind ask` exits cleanly with a typed hint: `kb marketplace bind llm <installed-adapter-package>`.
+- **Targeted single-file updates:** Refresh or remove individual paths between full scans with `kb mind sync update src/auth.ts --index code` or `kb mind sync delete src/old.ts --index code`.
+</Details>
+
+<AgentTask title="Refresh the Mind index and run a cited search" verify="kb mind status">
+Check `kb marketplace slots --json` to confirm `embeddings` credentials are configured (`credentialsStatus` is not `"missing"`). Run `kb mind index update`, verify indexed file counts with `kb mind status`, and run `kb mind search --text "entry point" --format json` to return top ranked source spans.
+</AgentTask>

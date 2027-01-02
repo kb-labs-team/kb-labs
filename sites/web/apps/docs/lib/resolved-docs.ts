@@ -38,9 +38,14 @@ const SHARED_RU_META: Record<string, { title: string; description: string }> = {
     title: 'Studio UI Kit',
     description: 'Каталог компонентов Studio UI Kit с пропсами и примерами.',
   },
+  'reference/configuration': {
+    title: 'Конфигурация и окружение',
+    description: 'Справочник kb.config.jsonc, слоёв настроек и переменных окружения KB_*.',
+  },
 };
 
 export type DocLocale = 'en' | 'ru';
+export type DocMaturity = 'stable' | 'beta';
 export type TabId = 'use' | 'deploy' | 'build' | 'architecture' | 'reference';
 export type TranslationPolicy = 'required' | 'optional' | 'shared';
 
@@ -50,6 +55,7 @@ export type Frontmatter = {
   updatedAt?: string;
   order?: number;
   hidden?: boolean;
+  maturity?: DocMaturity;
   translation?: TranslationPolicy;
   sourceHash?: string;
   caseRefs?: string[];
@@ -75,6 +81,8 @@ export type CanonicalPageEntry = {
   urlSlug: string;
   tab: TabId;
   type: 'auto' | 'hybrid' | 'manual';
+  maturity: DocMaturity;
+  navGroup?: string;
   translation: TranslationPolicy;
   priority: number;
   owners: string[];
@@ -101,6 +109,7 @@ export type ResolvedDocPage = {
   sitemapSlug: string;
   urlSlug: string;
   tab: TabId;
+  maturity: DocMaturity;
   frontmatter: Frontmatter;
   rawBody: string;
   resolvedMarkdown: string;
@@ -225,17 +234,21 @@ export function getAllCanonicalPages(options?: { includeVirtual?: boolean }): Ca
     for (const page of section.pages ?? []) {
       const urlSlug = toUrlSlug(page.slug);
       const enPath = resolveFilePath('en', urlSlug ? urlSlug.split('/') : []);
-      const updatedAt = enPath ? readRawDoc(enPath.filePath).frontmatter.updatedAt : undefined;
+      const enDoc = enPath ? readRawDoc(enPath.filePath) : undefined;
+      const rawPage = page as Record<string, unknown>;
+      const pageMaturity = rawPage.maturity === 'beta' || enDoc?.frontmatter.maturity === 'beta' ? 'beta' : 'stable';
       entries.push({
         slug: page.slug,
         urlSlug,
         tab,
         type: page.type as CanonicalPageEntry['type'],
+        maturity: pageMaturity,
+        ...(typeof rawPage.navGroup === 'string' ? { navGroup: rawPage.navGroup } : {}),
         translation: (page.translation ?? 'optional') as TranslationPolicy,
         priority: typeof page.priority === 'number' ? page.priority : 0.7,
         owners: page.owners ?? [],
         caseRefs: page.caseRefs ?? [],
-        updatedAt,
+        updatedAt: enDoc?.frontmatter.updatedAt,
       });
     }
   }
@@ -248,6 +261,7 @@ export function getAllCanonicalPages(options?: { includeVirtual?: boolean }): Ca
         urlSlug: `reference/ui-kit/${component.category}/${uiKitComponentSlug(component.name)}`,
         tab: 'reference',
         type: 'auto',
+        maturity: 'stable',
         translation: 'shared',
         priority: 0.55,
         owners: ['studio/ui-kit/src/catalog.generated.ts'],
@@ -365,13 +379,22 @@ export function getFullDocsNavigation(locale: DocLocale): NavGroup[] {
   const groups: NavGroup[] = [];
 
   if (useGroup) {
-    const startHrefs = new Set([
-      `/${locale}/use`,
-      `/${locale}/use/quick-start`,
-      `/${locale}/use/installation`,
-      `/${locale}/use/projects`,
-      `/${locale}/use/settings-and-diagnostics`,
+    const usePages = getAllCanonicalPages({ includeVirtual: false }).filter((entry) => entry.tab === 'use');
+    const fallbackStartSlugs = new Set([
+      'use',
+      'use/quick-start',
+      'use/join-team-server',
+      'use/installation',
+      'use/install-and-update',
+      'use/projects',
+      'use/manage-projects',
+      'use/settings-and-diagnostics',
     ]);
+    const startHrefs = new Set(
+      usePages
+        .filter((entry) => (entry.navGroup ? entry.navGroup === 'start' : fallbackStartSlugs.has(entry.urlSlug)))
+        .map((entry) => `/${locale}/${entry.urlSlug}`),
+    );
     const startItems = useGroup.items.filter((item) => startHrefs.has(item.href));
     const pluginItems = useGroup.items.filter((item) => !startHrefs.has(item.href));
 
@@ -444,12 +467,17 @@ export function getResolvedPage(locale: DocLocale, slugParts: string[]): Resolve
     breadcrumbs.push({ label: resolvedFrontmatter.title, href: currentHref });
   }
 
+  const maturity: DocMaturity = resolvedFrontmatter.maturity === 'beta' || pageConfig?.maturity === 'beta'
+    ? 'beta'
+    : 'stable';
+
   return {
     locale,
     slug: slugParts,
     sitemapSlug: pageConfig?.slug ?? (chosen.isIndex ? `${urlSlug}/index` : urlSlug),
     urlSlug,
     tab,
+    maturity,
     frontmatter: resolvedFrontmatter,
     rawBody: body,
     resolvedMarkdown,

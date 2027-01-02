@@ -1,118 +1,169 @@
 ---
 title: "Node Fleet (kb-host-agent)"
-description: "Attach outbound-only worker nodes to your Solo Cloud or Team KB Labs gateway to run agents and builds with zero inbound ports."
-updatedAt: "2026-12-26"
-order: 2
+description: "Enroll outbound-only kb-host-agent worker nodes, enforce hardened Docker workspace containment, assign nodes to projects, and lock execution residency."
+updatedAt: "2027-01-02"
+order: 5
+maturity: "beta"
 caseRefs: ["S-420", "S-421", "S-422", "S-423", "S-424", "S-425"]
-keywords: ["kb-host-agent", "kb-node", "node fleet", "KB_ENROLL_TOKEN", "drain", "residency"]
+keywords: ["kb-host-agent", "kb-node", "node fleet", "kbl_enroll", "kbl_host", "KB_ENROLL_TOKEN", "residency"]
 ---
 
-A node fleet is useful even if you work alone. Run `kb-gateway` on a small VPS and connect your own GPU box, build VM, or extra cloud workers via **`kb-host-agent`**—every node connects outbound over WebSocket, so you never open SSH or worker ports to the internet.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner / org-admin"
+  apiKey="Not required"
+  prerequisites="Secured Gateway (/en/deploy/cloud-and-vps), Docker on worker nodes"
+/>
 
-<Callout type="info">
-**What runs today:** the `kb-host-agent` binary, one-time enrollment tokens, outbound WSS, pull-lease queue (`KB_DISTRIBUTED_EXECUTION=true`), snapshots through Gateway (up to 50 MiB), and hardened read-only Docker cells. Sysbox/Firecracker/Kata engines and a direct S3 snapshot bucket remain on the roadmap.
-</Callout>
+Run `kb-gateway` on a compact VPS and attach remote build servers, GPU boxes, or cloud VMs through **`kb-host-agent`**. Worker nodes initiate outbound HTTPS and WebSocket connections only, so you open zero inbound SSH or worker ports on execution machines.
 
 <StudioScreen
   id="admin-nodes"
   route="/admin/platform/nodes"
   title="Nodes & Fleet Onboarding"
   layout="table"
-  highlights="Node inventory with online / draining / offline filters|Add node modal with one-click Agent prompt or CLI command|Assign projects, drain safely, and open live Node Logs drawer"
-  caption="Manage connected kb-host-agent workers from Administration → Platform → Nodes."
+  highlights="Node inventory with online, draining, and offline status filters|Add Node modal generating a 15-minute single-use pairing snippet|Assign projects, drain nodes before maintenance, and inspect live node logs"
+  caption="Enroll, assign, and drain kb-host-agent workers from Administration → Platform → Nodes."
 />
 
-## Add a worker node
+## Enable the Pull-Lease Queue & Enroll a Worker
 
-First enable the durable pull-lease queue on `kb-gateway` (requires SQLite or MongoDB):
+Enable distributed execution and mandatory enrollment on `kb-gateway` (backed by SQLite or MongoDB):
 
 ```bash
 export KB_DISTRIBUTED_EXECUTION=true
 export KB_REQUIRE_HOST_ENROLLMENT=true
 ```
 
-Then enroll your worker:
+Node onboarding uses a two-token handshake so pairing credentials never persist in chat logs or shell history:
 
-<Tabs syncKey="interface">
+1. Gateway issues a single-use **`kbl_enroll_*`** pairing token (`15m` TTL) bound to the allowed `projectIds`.
+2. `kb-host-agent enroll` reads `KB_ENROLL_TOKEN` from the process environment (passing `--token` in `argv` is rejected) and calls `POST /hosts/register`, exchanging the one-time pairing token for a durable **`kbl_host_*`** host-runner credential written to `~/.kb/agent.json` (`0600`). `kbl_host_*` tokens authenticate only on host-runner lease, snapshot, and heartbeat routes (`403` on admin, project, or LLM APIs).
+
+<Tabs syncKey="enroll-surface">
   <Tab label="Studio">
     <Steps>
       <Step title="Open Nodes in Studio">
-        Go to **Administration → Platform → Nodes** (`/admin/platform/nodes`) and click **Add node**.
+        Navigate to **Administration → Platform → Nodes** (`/admin/platform/nodes`) and click **Add node**.
       </Step>
-      <Step title="Pick projects and copy the snippet">
-        Choose which projects this node may serve, then switch between **Agent prompt** (hand it straight to your coding agent on the worker) or **CLI command**. Studio generates a single-use `kbl_enroll_*` token valid for 15 minutes.
+      <Step title="Select projects and copy the pairing bundle">
+        Pick the projects this worker is authorized to execute, then copy either the **CLI command** or the secret-free **Agent prompt** (which references `$KB_ENROLL_TOKEN` without embedding raw token text).
       </Step>
-      <Step title="Run on the worker machine">
-        Export `KB_ENROLL_TOKEN` and run the generated `kb-host-agent enroll ... --connect` command. Passing `--token` as a flag is blocked so secrets never stay in shell history.
+      <Step title="Enroll on the worker host">
+        Export `KB_ENROLL_TOKEN` in the worker shell and run `kb-host-agent enroll ... --connect`.
       </Step>
-      <Step title="Monitor and manage">
-        The node shows up as **online** with its CPU/RAM/GPU passport. From the row menu you can reassign projects, inspect live logs in the drawer, or **Drain** it cleanly before maintenance.
+      <Step title="Verify online passport">
+        Confirm the node transitions to **online** with its CPU, RAM, GPU, and container runtime metadata.
       </Step>
     </Steps>
   </Tab>
-  <Tab label="CLI">
-    1. Mint a single-use enrollment token (`15m` TTL):
+  <Tab label="CLI & REST">
+    1. Mint a single-use `kbl_enroll_*` token bound to specific projects:
 
-       ```bash
-       curl -fsS -X POST https://kb.example.com/hosts/enrollments \
-         -H "Authorization: Bearer $ADMIN_TOKEN" \
-         -H "Content-Type: application/json" \
-         -d '{"projectIds":["prj_example"]}'
-       ```
+    ```bash
+    curl -fsS -X POST https://kb.acme.com/hosts/enrollments \
+      -H "Authorization: Bearer $ADMIN_CLI_JWT" \
+      -H "Content-Type: application/json" \
+      -d '{"projectIds":["prj_payments"]}'
+    ```
 
-    2. Export the token and start the worker:
+    2. On the worker machine, export `KB_ENROLL_TOKEN` and enroll in hardened `container` mode:
 
-       ```bash
-       export KB_ENROLL_TOKEN="kbl_enroll_..."
+    ```bash
+    export KB_ENROLL_TOKEN="kbl_enroll_..."
 
-       kb-host-agent enroll \
-         --gateway-url https://kb.example.com \
-         --namespace acme \
-         --name gpu-worker-01 \
-         --host-type cloud \
-         --execution-mode container \
-         --container-image ghcr.io/org/kb-sandbox-runner@sha256:<64-hex> \
-         --connect
-       ```
+    kb-host-agent enroll \
+      --gateway-url https://kb.acme.com \
+      --namespace acme \
+      --name gpu-worker-01 \
+      --host-type cloud \
+      --execution-mode container \
+      --container-image ghcr.io/acme/kb-sandbox-runner@sha256:<64-hex> \
+      --connect
+    ```
 
-       Credentials are saved to `~/.kb/agent.json` (`0600`). Later restarts only need `kb-host-agent start`.
+    Subsequent reboots start the enrolled daemon directly from `~/.kb/agent.json`:
 
-    3. Before rebooting a node, drain it so active runs finish or move cleanly to another worker:
-
-       ```bash
-       curl -fsS -X POST https://kb.example.com/hosts/host_<id>/drain \
-         -H "Authorization: Bearer $ADMIN_TOKEN"
-       ```
+    ```bash
+    kb-host-agent start
+    ```
   </Tab>
 </Tabs>
 
-## Connect a personal laptop instead
-
-For a trusted developer laptop (using OAuth instead of enrollment tokens), run:
+Verify enrolled hosts and health from the Gateway API:
 
 ```bash
-kb workspace register --gateway https://kb.example.com --name my-laptop --workspace ~/code/app
+curl -fsS https://kb.acme.com/hosts \
+  -H "Authorization: Bearer $ADMIN_CLI_JWT"
+```
+
+Expected JSON output lists `gpu-worker-01` with `status: "online"`, `hostType: "cloud"`, `executionMode: "container"`, and `assignedProjectIds: ["prj_payments"]`.
+
+### Connect a Personal Developer Machine
+
+To register a personal developer laptop against a Team Gateway using interactive OAuth instead of a fleet enrollment token, run:
+
+```bash
+kb workspace register \
+  --gateway https://kb.acme.com \
+  --name dev-macbook \
+  --workspace ~/code/payments
+
 kb workspace status --json
 ```
 
-## Control where a project runs
+## Hardened Docker Workspace Containment
 
-| Policy | What happens |
+Cloud worker nodes (`--host-type cloud`) fail closed if started in `in-process` or `subprocess` mode. Every plugin lease executes inside an ephemeral OCI Docker capsule (`DockerEnvironmentAdapter`) with strict filesystem and kernel boundaries:
+
+- **Container flags:** `--rm --read-only --network=none --cap-drop=ALL --security-opt=no-new-privileges:true --user=10001:10001 --pids-limit=256 --memory=512m --cpus=1`.
+- **Protected workspace mounts:** `/kb-runtime` and `/kb-plugin` mount read-only (`0o444`/`0o555`, symlinks rejected). Workspace mounts apply read-only overlays over `.git`, `.git/config`, `.git/hooks`, and `.kb` so sandboxed code cannot plant Git hooks or mutate platform config.
+- **Deterministic snapshots:** Workspace revisions (`rev_<sha256>`, up to 50 MiB) sync through Gateway's `execution_workspace_snapshots` endpoint with epoch fencing so stale workers cannot overwrite newer commits.
+
+<Details summary="Required provenance environment variables on cloud nodes (hostType: cloud)">
+
+Cloud nodes verify image digest and artifact signatures before starting any container cell:
+
+- `KB_PLUGIN_CONTAINER_IMAGE`: Digest-pinned OCI image (`@sha256:<64-hex>`).
+- `KB_RUNTIME_BOOTSTRAP_INTEGRITY`: Expected `sha256-<base64>` Subresource Integrity digest.
+- `KB_TRUSTED_ARTIFACT_PUBLIC_KEY` and `KB_RUNTIME_PROVENANCE_SIGNATURE`: Ed25519 signature verification (`kb.runner-provenance/1`).
+- `KB_MARKETPLACE_LOCK_PATH` and `KB_EXTENSION_STORE_ROOT`: Verified `kb.marketplace/3` lockfile and read-only CAS store paths.
+
+</Details>
+
+## Project Assignment & Safe Node Drain
+
+Nodes serve only projects explicitly bound during enrollment or updated in **Administration → Platform → Nodes** (`/admin/platform/nodes`). Client-supplied `projectIds` during `POST /hosts/register` cannot widen the project list encoded in `kbl_enroll_*`.
+
+Before rebooting or reprovisioning a worker, put it into `draining` state so Gateway stops assigning new pull-leases while in-flight leases finish or fail over with incremented lease epochs:
+
+```bash
+curl -fsS -X POST https://kb.acme.com/hosts/host_01j8.../drain \
+  -H "Authorization: Bearer $ADMIN_CLI_JWT"
+```
+
+Expected response returns `"status": "draining"`.
+
+## Execution Residency Locks
+
+Bind each project to a residency policy so regulated repositories never leave approved compute:
+
+| Residency Policy | Runtime Enforcement |
 | --- | --- |
-| `local-only` | Keeps everything on your machine—blocks remote execution, snapshots, and log export. |
-| `prefer-local` | Runs locally when available; falls back to assigned remote nodes. |
-| `prefer-cloud` | Always targets remote nodes. If they are offline, asks before running locally. |
+| `local-only` | Executes strictly on the local host; blocks remote lease dispatch, `/hosts/:hostId/snapshots/*` transfers, and remote log shipping with HTTP `409` |
+| `prefer-local` | Runs on the local runtime when healthy and falls back to assigned `kb-host-agent` nodes when local capacity is saturated |
+| `prefer-cloud` | Targets assigned remote `kb-host-agent` nodes; if all assigned nodes are offline, fails closed with HTTP `409` until an operator confirms `localFallbackConfirmed: true` |
 
-<details>
-  <summary>Cloud node provenance variables (required for hostType: "cloud")</summary>
+Configure project residency in `.kb/kb.config.jsonc` or project settings:
 
-Cloud nodes refuse to start in `in-process` or `subprocess` mode and verify:
+```jsonc title="$KB_HOME/state/prj_payments/config.jsonc"
+{
+  "platform": {
+    "execution": {
+      "residency": "local-only"
+    }
+  }
+}
+```
 
-- `KB_PLUGIN_CONTAINER_IMAGE` — digest-pinned `@sha256:<64-hex>` image
-- `KB_RUNTIME_BOOTSTRAP_INTEGRITY` — expected `sha256-<base64>` SRI digest
-- `KB_TRUSTED_ARTIFACT_PUBLIC_KEY` and `KB_RUNTIME_PROVENANCE_SIGNATURE` — Ed25519 verification
-- `KB_MARKETPLACE_LOCK_PATH` and `KB_EXTENSION_STORE_ROOT`
-
-</details>
-
-Want the full pull-lease and failover sequence diagram? See [Distributed Execution & Node Fleet](/en/architecture/distributed-nodes).
+For the C3 component architecture and C4 pull-lease failover sequence diagram, see [Distributed Execution & Node Fleet](/en/architecture/distributed-nodes).

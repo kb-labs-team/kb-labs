@@ -1,53 +1,107 @@
 ---
 title: "Settings & Diagnostics"
-description: "Understand layered plugin settings, edit staged adapter configs with safe host restarts, run kb-create doctor, and query redacted logs."
-updatedAt: "2026-12-25"
-order: 9
-caseRefs: ["S-349", "S-270", "S-347", "S-417", "S-418", "S-419", "S-426", "S-427"]
-keywords: ["plugin settings", "adapter restart", "kb-create doctor", "kb logs query", "analytics"]
+description: "Inspect zero-key local analytics, trace 8-layer configuration provenance, set opt-in spending guardrails with kb quotas, run headless CI commands, and query structured logs."
+updatedAt: "2027-01-02"
+order: 11
+caseRefs: ["S-349", "S-270", "S-347", "S-417", "S-418", "S-419", "S-499"]
+keywords: ["analytics", "kb config show --trace", "kb quotas", "headless CI", "kb logs", "kb diag", "adapter restart"]
 ---
 
-Use this guide when configuring installed plugins and adapters or diagnosing an installation or command failure.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Not required"
+  prerequisites="Running KB Labs host (/en/use/quick-start)"
+/>
 
-## Layered plugin settings (`/marketplace/settings`)
+Use these built-in observability, configuration, and guardrail tools to inspect how your host resolves settings, cap optional AI spend, run deterministic CI pipelines, and diagnose failures.
 
-Installed plugins that declare `manifest.settings` appear on `/marketplace/settings` (or on their own reserved Studio settings route). Effective values resolve through one deterministic chain:
+## 1. Zero-key local telemetry (`@kb-labs/analytics`)
+
+`@kb-labs/analytics` ships in the Core 4 default bundle with `requires: []` (zero API keys, zero external telemetry endpoints) and records execution events and optional LLM/embeddings usage in local SQLite across restarts (`S-347`):
+
+```bash
+kb analytics overview show --json
+kb analytics report show --days 7 --json
+kb analytics events list --json
+```
+
+In Studio, open **Analytics** (`/p/analytics/overview`, `/p/analytics/events`, `/p/analytics/llm`, `/p/analytics/embeddings`) to inspect project event counts and model spend breakdowns.
+
+## 2. 8-layer configuration trace and safe adapter restarts
+
+Effective platform and plugin settings (`manifest.settings`) resolve through one deterministic 8-layer precedence chain (`S-417`, `S-418`):
 
 `manifest` → `generated` → `platform` → `local` → `container` → `project` → `overlay` → `user`
 
-Users can override only scalar fields explicitly listed in `userOverridable`. Theme, language, and navigation preferences stay in global Studio `UserSettings`.
-
-## Adapter configuration and safe restart (`/admin/platform/adapters`)
-
-Manage installed adapters and their options from `/admin/platform/adapters`:
-
-- Saving creates a **staged candidate revision** without mutating the active `kb.config.jsonc` until restart succeeds.
-- Fields marked as secrets accept **only** `${ENV_VAR}` references; raw secret values are never stored or echoed back.
-- Under launcher supervision, restart executes in two phases (`prepare` → `202` → `commit` → verify `bootId`, `activeConfigRevision`, and `/ready` → `finalize`). In-flight work blocks restart with `409 KB_RESTART_WORK_IN_FLIGHT`, and failures roll back automatically to `last-known-good`.
-- `authProvider` and `gateway.auth.*` stay protected outside the general adapter editor so owner access cannot be locked out.
-
-## Check installation health
+Inspect merged values and per-field layer provenance from the terminal:
 
 ```bash
+kb config show --trace --json
+kb config get plugins.agents.backends.defaultBackend --trace --json
+```
+
+- **Plugin & user settings (`/marketplace/settings`):** project admins edit project-scoped plugin policies, while individual developers can override only scalar fields declared in `userOverridable` (`S-418`).
+- **Staged adapter restarts (`/admin/platform/adapters`, `S-419`):** adapter edits save a staged candidate revision without mutating active `kb.config.jsonc` until a two-phase launcher restart verifies `/ready` (`409 KB_RESTART_WORK_IN_FLIGHT` if jobs are running; automatic rollback to `last-known-good` on startup failure). Secret fields accept `${ENV_VAR}` references only. See [Configuration Reference](/en/reference/configuration) for full schema details.
+
+## 3. Opt-in personal spending guardrails (`kb quotas`)
+
+Solo `local` installations run **unlimited by default** (`activePolicies: 0`, `effectiveMode: "unlimited"`, zero quota banners or database lookups on the fast path, `S-499`).
+
+When you connect a paid LLM or embeddings key and want a hard daily spend ceiling, enable a guardrail in Studio (`/admin/platform/quotas` or `/account/quotas`) or with `kb quotas`:
+
+```bash
+kb quotas status --json
+kb quotas set --metric ai.cost_nano_usd --limit "$15" --window day --mode hard --thresholds 80,100 --json
+```
+
+- **Live activation (`<= 250 ms`):** the running host detects the policy without a restart.
+- **Exact accounting & zero overdraft:** Studio shows a calm amber usage pill (`Settled · Reserved · Available`) at `>= 80%` and emits one deduplicated alert. At `100%`, new calls reject in `< 50 ms` with HTTP `429` (`KB_QUOTA_EXCEEDED`, `retryable: false`) before touching upstream APIs, leaving chat history and worktrees intact.
+- **Reset or return to unlimited:**
+  ```bash
+  kb quotas reset-window <policy-id> --json
+  kb quotas unset <policy-id> --json
+  ```
+
+For multi-tenant Team and Enterprise quota hierarchies, see [Quotas & Budgets](/en/deploy/quotas-and-budgets).
+
+## 4. Headless CI usage with `kbl_pat_*`
+
+Every `kb` and `kb-create` command supports non-interactive CI pipelines (`S-270`). Authenticate via `--token-stdin` with a scoped `kbl_pat_*` token, set `NO_COLOR=1`, and pass `--json` for machine-parseable envelopes and redacted output:
+
+```bash
+export NO_COLOR=1
+printf '%s\n' "$KB_CI_PAT" | kb auth login --gateway-url https://kb.acme.example --token-stdin --json
+kb quality diff --json
+kb workflow run --workflow-id=ci-verify --input='{"branch":"main"}' --json
+```
+
+## 5. Structured log queries and `kb diag`
+
+Diagnose command, plugin, or service issues using redacted structured logs (`S-349`):
+
+```bash
+kb diag --json
 kb-create doctor --json
+kb logs diagnose --json
+kb logs query --level error --limit 20 --json
+kb logs context --execution-id <execution-id> --json
 ```
 
-Pass `--platform-root ~/kb-platform` if your installation lives in a custom directory. If `.kb/v2/receipt.json` is missing or unreadable, `doctor` fails with `KB_INSTALL_RECEIPT_UNAVAILABLE`, a recovery hint, and a correlation ID while leaving your project files untouched.
+Expected verification fields from `kb diag --json`:
 
-Installer operations append secret-redacted JSON lines to `<dataDir>/logs/kb-create.jsonl` (mode `0600`). Look up any installer code in [kb-create Error Codes](/en/errors).
-
-## Query redacted logs and analytics
-
-```bash
-kb logs query --json
-kb logs query --plugin-id <plugin-id> --execution-id <execution-id> --level error --json
-kb logs query --plugin-id <plugin-id> --run-id <workflow-run-id> --level error --json
+```json
+{
+  "ok": true,
+  "data": {
+    "nodeVersion": "v24.x",
+    "platform": "darwin"
+  }
+}
 ```
 
-Filter by the error envelope's `correlationId` in CLI or Studio's Logs view. Secret values are stripped before storage and display.
+Match any `KB_*` error envelope `code` and `correlationId` in [Platform Error Catalog](/en/reference/errors) or [kb-create Error Codes](/en/errors).
 
-When Studio is installed, `/p/analytics/overview` displays recorded product events and model usage across restarts (excluding internal cache, storage, and vector telemetry). Browse all 314 platform error codes in [Error Catalog](/en/reference/errors).
-
-<AgentTask title="Diagnose a failing install or command" verify="kb logs query --level error --json">
-Run `kb-create doctor --json` and `kb logs query --level error --json`. Match any error code against `/en/errors` or `/en/reference/errors.md`, leave project files untouched, and propose the smallest fix.
+<AgentTask title="Run system diagnostics and inspect recent error logs" verify="kb diag --json">
+Run `kb diag --json`, `kb-create doctor --json`, `kb quotas status --json`, and `kb logs query --level error --limit 10 --json`. Summarize active configuration health, quota mode, and any recent error codes with their recovery hints.
 </AgentTask>

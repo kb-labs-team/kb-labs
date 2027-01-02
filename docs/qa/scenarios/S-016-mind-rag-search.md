@@ -8,6 +8,7 @@ status: active
 release: true
 modes: [local, secured]
 surfaces: [cli]
+doc_targets: [use/semantic-code-search, plugins/mind/README.md]
 ---
 
 ## Goal

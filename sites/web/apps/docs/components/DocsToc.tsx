@@ -75,17 +75,17 @@ export function DocsToc({ items, mdHref, editUrl }: Props) {
         <div className={`${s.utilities}${items.length === 0 ? ` ${s.utilitiesTop}` : ''}`}>
           {mdHref && (
             <a href={mdHref} className={s.utilityLink} target="_blank" rel="noopener noreferrer">
-              <FileText size={13} aria-hidden="true" />
+              <FileText size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>{t('viewMarkdown')}</span>
             </a>
           )}
           <a href="/mcp" className={s.utilityLink} target="_blank" rel="noopener noreferrer">
-            <Terminal size={13} aria-hidden="true" />
+            <Terminal size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{t('docsMcp')}</span>
           </a>
           {editUrl && (
             <a href={editUrl} className={s.utilityLink} target="_blank" rel="noopener noreferrer">
-              <ArrowUpRight size={13} aria-hidden="true" />
+              <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>{t('editOnGithub')}</span>
             </a>
           )}

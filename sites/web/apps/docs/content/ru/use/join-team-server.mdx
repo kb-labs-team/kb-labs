@@ -1,0 +1,118 @@
+---
+title: "Вход на сервер команды"
+description: "Войдите на защищённый сервер команды за 2 минуты, выпустите токен kbl_pat_*, авторизуйте CLI и удалённый MCP и проверьте личные квоты."
+updatedAt: "2027-01-02"
+sourceHash: "066468f7e7b8"
+order: 2
+caseRefs: ["S-103", "S-362", "S-413"]
+keywords: ["сервер команды", "kbl_pat", "персональный токен", "удалённый mcp", "KB_MCP_TOKEN", "режим secured"]
+---
+
+<ContextPassport
+  appliesTo="Team · Enterprise"
+  role="developer"
+  apiKey="Не требуется (управляется на Gateway)"
+  prerequisites="URL Gateway и приглашение от администратора (/ru/deploy/team-access)"
+/>
+
+На командном сервере в режиме `secured` ключи LLM, эмбеддингов, хранилищ и плагинов централизованно настроены на Gateway. Разработчику достаточно войти в Studio, выпустить персональный токен доступа (`kbl_pat_*`) для своего CLI и внешних AI-агентов и начать работу за две минуты без передачи сырых ключей провайдеров на ноутбуки.
+
+## Подключение к командному Gateway
+
+<Steps>
+  <Step title="Войдите в Studio в браузере">
+    Откройте адрес Studio, полученный от администратора команды (например `https://kb.acme.example`), и войдите под корпоративной учётной записью или через SSO.
+
+    Убедитесь, что в переключателе проектов на верхней панели отображаются репозитории, доступные вашей роли. Навигация Studio автоматически фильтрует разделы по вашим правам RBAC (`S-362`) и скрывает административные экраны, недоступные вашей роли.
+  </Step>
+
+  <Step title="Выпустите персональный токен (общий или изолированный на проект)">
+    Откройте **Account → My connections → Connect external agent** (`/account/connections?tab=connect`) или **Account → API tokens** (`/account/tokens`), чтобы создать токен `kbl_pat_*`.
+
+    Выберите область действия токена под свой режим работы:
+
+    | Режим токена | Переменная окружения | `allowedProjectIds` | Когда выбирать |
+    | --- | --- | --- | --- |
+    | **Общий (Shared)** *(по умолчанию)* | `KB_MCP_TOKEN` | `null` (все проекты, доступные вашей роли) | Удобно на каждый день: одна переменная работает во всех доступных проектах команды. |
+    | **На один проект (Isolated)** | `KB_MCP_TOKEN_<HASH8>` | `[projectId]` (строго один проект) | Жёсткая изоляция: `<HASH8>` строится как неизменяемый 8-символьный префикс SHA-256 от `projectId` (`S-413.8`). |
+
+    Выберите профиль прав (**By role**, **Custom** или **Full access** в пределах вашего потолка RBAC), нажмите **Create token** и экспортируйте показанный один раз секрет в профиль оболочки:
+
+    ```bash
+    export KB_MCP_TOKEN="kbl_pat_..."
+    ```
+
+    Studio показывает значение `kbl_pat_*` только в момент выпуска и не сохраняет его в браузере или настройках проекта.
+  </Step>
+
+  <Step title="Авторизуйте локальный CLI и подключите удалённый MCP">
+    Если на ноутбуке установлен CLI `kb`, привяжите его к командному Gateway через передачу PAT в `stdin` (либо флагом `--sso`, если включён Enterprise SSO):
+
+    ```bash
+    printf '%s\n' "$KB_MCP_TOKEN" | kb auth login --gateway-url https://kb.acme.example --token-stdin
+    kb auth status --gateway-url https://kb.acme.example --json
+    ```
+
+    Затем скопируйте конфиг удалённого MCP для **Claude Code**, **Codex**, **Gemini CLI**, **AGY** или **Cursor** со страницы `/account/connections?tab=connect` (или выполните `kb mcp config <client>`). Клиент обращается к проектному эндпоинту Streamable HTTP через ссылку на переменную окружения, поэтому токен не попадает в файлы конфигурации в открытом виде:
+
+    ```json title=".cursor/mcp.json"
+    {
+      "mcpServers": {
+        "kb-labs-payments-a1b2c3d4": {
+          "url": "https://kb.acme.example/api/v1/projects/prj_payments/mcp",
+          "headers": {
+            "Authorization": "Bearer ${env:KB_MCP_TOKEN}"
+          }
+        }
+      }
+    }
+    ```
+  </Step>
+
+  <Step title="Проверьте доступ к проектам и остаток личных квот">
+    Убедитесь, что сессия активна, список проектов доступен, а квоты отображаются корректно:
+
+    ```bash
+    kb project list --json
+    kb quotas status --json
+    ```
+
+    Ожидаемые поля в `kb auth status --json`:
+
+    ```json
+    {
+      "ok": true,
+      "data": {
+        "sessions": [
+          {
+            "gatewayUrl": "https://kb.acme.example",
+            "authenticated": true
+          }
+        ]
+      }
+    }
+    ```
+
+    В интерфейсе Studio текущий расход, активные резервы и время сброса окна UTC всегда видны в разделе **Account → Quotas** (`/account/quotas`).
+  </Step>
+</Steps>
+
+<Callout type="info">
+**Серверные раннеры в режиме `secured`:** На общем сервере Studio Agents исполняются только через контролируемые Gateway раннеры `Native` и подключённые рабочие ноды. Локальные CLI-раннеры ноутбука (`codex`, `claude`, `agy`) и серверная запись локальных конфигов `/api/v1/platform/mcp/clients/install` заблокированы с кодом `403 KB_AUTH_FORBIDDEN`, чтобы удалённый сервер никогда не запускал неизолированные бинарники на хосте. Свой локальный агент на ноутбуке вы подключаете к серверу по удалённому MCP на шаге 3.
+</Callout>
+
+<Details summary="Выпуск и отзыв токенов из терминала">
+В пользовательской сессии CLI (после входа через `--email` или `--sso`) управлять токенами можно напрямую из терминала:
+
+```bash
+kb auth tokens --json
+kb auth tokens --name "laptop-mcp" --expires-in-days 90 --json
+kb auth tokens --revoke <token-id> --json
+```
+
+Делегированный токен `kbl_pat_*` (`source: "api-token"`) не может выпускать новые токены, просматривать активные сессии аккаунта или менять пароль (`403 KB_AUTH_FORBIDDEN`).
+</Details>
+
+<AgentTask title="Проверить авторизацию на командном Gateway и список проектов" verify="kb project list --json">
+Выполни `kb auth status --json` для проверки активной сессии на командном Gateway, запроси список доступных проектов через `kb project list --json` и проверь остаток лимитов командой `kb quotas status --json`, не выводя значения токенов `kbl_pat_*`.
+</AgentTask>

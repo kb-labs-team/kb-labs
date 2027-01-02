@@ -1,245 +1,176 @@
 # @kb-labs/release
 
-> Release manager — plan, build, verify, publish, and audit releases across your workspace.
+Governed release automation, conventional-commit changelogs, clean-install tarball verification, multi-track release trains, and rollback for single packages and monorepos.
 
-![license](https://img.shields.io/badge/license-MIT-green)
-![platform](https://img.shields.io/badge/kb--labs-%3E%3D0.1.0-orange)
-![tags](https://img.shields.io/badge/tags-release%20%7C%20publish%20%7C%20versioning-lightgrey)
+## 1. What it solves
 
----
+`@kb-labs/release` plans SemVer bumps from Git history, runs pre-release quality gates, verifies packed tarballs in an isolated throwaway consumer, generates changelogs, coordinates 4-track release trains, and publishes to npm or KB Labs Marketplace Registries with human approval gates. It operates in both `local` (Solo) and `secured` (Team/Enterprise) deployments.
 
-## Overview
+## 2. Install & trust
 
-Release Manager automates the full release cycle for monorepos: detects changed
-packages, computes version bumps from conventional commits, generates changelogs
-with LLM assistance, builds and verifies artifacts, publishes to npm, and creates
-git tags — all in one pipeline. Individual steps can be run separately for
-CI or debugging.
-
----
-
-## Features
-
-- Auto-detects changed packages and version bump strategy from commit history
-- LLM-assisted changelog generation with customizable templates
-- Safe build: builds into temp dir then atomically swaps `dist/`
-- `npm pack` artifact verification — catches directory imports, test file leaks, missing exports
-- Interactive 2FA support for npm publish
-- Rollback to pre-release snapshot if anything goes wrong
-- Workflow templates: full release, hotfix, dry-run
-- Studio UI for visual release management
-
----
-
-## Requirements
-
-**KB Labs platform** `>= 0.1.0`
-
-**Platform services**
-
-| Service | Required | Purpose |
-|---------|----------|---------|
-| `cache` | Required | Plan and changelog caching |
-| `storage` | Required | Artifact and report storage |
-| `llm` | Optional | Changelog generation |
-| `analytics` | Optional | Release event tracking |
-
-**Environment variables**
-
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `NPM_TOKEN` | Yes (publish) | npm registry auth token |
-| `GITHUB_TOKEN` | No | GitHub API for CI integrations |
-| `KB_RELEASE_*` | No | Plugin-specific overrides |
-
----
-
-## Installation
+`@kb-labs/release` is an **Official Marketplace Add-on** (not pre-installed in the Core 4 Default Bundle). Install it in 1 click from **Studio -> Marketplace** or via CLI. `PermissionDiffGate` and Registry signature/integrity checks require explicit approval for its declared `git`/`npm`/`pnpm`/`gh` shell and manifest write capabilities:
 
 ```bash
-pnpm kb marketplace install @kb-labs/release
+kb marketplace install @kb-labs/release --approve-permissions
+kb marketplace info @kb-labs/release --json
 ```
 
----
+Expected verification output:
 
-## Commands
-
-### Full pipeline
-
-```bash
-kb release run                           # plan → checks → build → pack → publish → git
-kb release run --dry-run                 # preview everything without publishing
-kb release run --yes                     # skip confirmation (CI mode)
-kb release run --bump minor --yes
-kb release run --scope @my-org/core      # single package
-kb release run --skip-checks --skip-build
+```json
+{
+  "ok": true,
+  "data": {
+    "id": "@kb-labs/release",
+    "schema": "kb.plugin/3",
+    "enabled": true
+  }
+}
 ```
 
-### Step by step
+## 3. Configuration
 
-```bash
-kb release plan                          # detect changes + compute version bumps
-kb release plan --bump minor --json
-
-kb release validate                        # validate release readiness
-kb release validate --fail-if-empty --fail-on-breaking
-
-kb release checks run                        # run pre-release checks from config
-
-kb release changelog show                     # generate from conventional commits
-kb release changelog show --from v1.0.0 --format md
-kb release changelog show --template corporate-ai
-kb release changelog show --breaking-only
-
-kb release build run                         # safe atomic build
-kb release pack validate                          # verify npm artifacts
-kb release version update                       # bump package.json versions
-kb release version update --dry-run
-
-kb release publish                       # publish to npm
-kb release publish --otp 123456 --tag next
-
-kb release git commit                           # commit + tag + push
-kb release git commit --no-verify
-```
-
-### History and recovery
-
-```bash
-kb release report show                        # last release report
-kb release rollback                      # restore from pre-release backup
-```
-
-**Full command reference**
-
-| Command | Description |
-|---------|-------------|
-| `kb release run` | Full release pipeline |
-| `kb release plan` | Compute version bumps |
-| `kb release validate` | Validate release readiness |
-| `kb release checks run` | Run configured pre-release checks |
-| `kb release changelog show` | Generate changelog |
-| `kb release build run` | Safe atomic build |
-| `kb release pack validate` | Verify npm artifacts |
-| `kb release version update` | Bump package.json versions |
-| `kb release publish` | Publish to npm |
-| `kb release git commit` | Commit, tag, push |
-| `kb release report show` | Show last release report |
-| `kb release rollback` | Restore pre-release snapshot |
-
----
-
-## Configuration
+Configure versioning strategy, pre-release checks, named delivery flows, and changelog rules under `plugins.release` (`configSection: "release"`) in `.kb/kb.config.jsonc` or in **Studio -> Releases -> Settings** (`/p/release/settings`):
 
 ```jsonc
 {
-  "release": {
-    "bump": "auto",
-    "checks": [
-      { "name": "lint",  "command": "pnpm lint" },
-      { "name": "test",  "command": "pnpm test" },
-      { "name": "types", "command": "pnpm type-check" }
-    ],
-    "changelog": {
-      "template": "corporate-ai",
-      "level": "standard"
+  "plugins": {
+    "release": {
+      "bump": "auto",
+      "versioningStrategy": "independent",
+      "strict": true,
+      "checks": [
+        { "id": "lint", "command": "pnpm", "args": ["lint"], "blocking": true },
+        { "id": "test", "command": "pnpm", "args": ["test"], "blocking": true },
+        { "id": "pack", "builtin": "pack-static", "blocking": true }
+      ],
+      "publish": {
+        "npm": true,
+        "access": "public",
+        "packageManager": "pnpm",
+        "stableTag": "latest",
+        "canaryTag": "canary"
+      },
+      "changelog": {
+        "enabled": true,
+        "format": "md",
+        "level": "standard",
+        "template": "technical",
+        "locale": "en"
+      },
+      "rollback": {
+        "enabled": true,
+        "maxHistory": 10
+      }
     }
   }
 }
 ```
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `bump` | `patch \| minor \| major \| auto` | `auto` | Default bump strategy |
-| `checks` | `array` | `[]` | Pre-release checks to run |
-| `changelog.template` | `string` | `standard` | `corporate`, `corporate-ai`, `technical`, `compact`, or custom path |
-| `changelog.level` | `compact \| standard \| detailed` | `standard` | Changelog detail level |
+### API keys & environment variables
 
----
+- **No API keys required** for planning, readiness validation, deterministic changelogs, check execution, train rehearsals, or prepare-only Git releases (`kb release plan`, `kb release validate`, `kb release checks run`, `kb release changelog show`, `kb release train dry run`, `kb release run --dry-run`, `kb release run --skip-publish`).
+- Publishing and optional integrations use:
 
-## Workflow Templates
+| Variable / Credential | Required | Purpose |
+| :--- | :--- | :--- |
+| `NPM_TOKEN` | For npm publishing (`release publish`, `release stable publish`, `release run` without `--dry-run` / `--skip-publish`) | Authenticates `npm publish` to the configured npm registry |
+| `GITHUB_TOKEN` | Optional (CI dispatch & reliability sync) | Dispatches GitHub Actions release train workflows and syncs release run telemetry |
+| `KB_REGISTRY_URL`, `KB_REGISTRY_TOKEN`, `KB_REGISTRY_SIGNING_KEY`, `KB_REGISTRY_AUTHOR_HANDLE` | Optional (Marketplace delivery) | Publishes signed plugin or adapter artifacts via `kb release artifact publish` |
+| Bound `llm` adapter key (such as `OPENAI_API_KEY`) | Optional | Enhances changelogs only when `--template corporate-ai` or `--use-llm` is passed (falls back deterministically) |
 
-| Template | Description |
-|----------|-------------|
-| `full-release` | plan → checks → build → pack → approve → publish → git |
-| `hotfix` | plan → approve → publish → git (patch, no checks) |
-| `dry-run` | plan + checks + pack + changelog — no publish or git ops |
+## 4. Commands, MCP tools & Studio pages
+
+### CLI commands
+
+Run individual verification stages, full dry runs, or sealed 4-track release trains:
 
 ```bash
-kb workflow run --workflow-id=release/full-release
-kb workflow run --workflow-id=release/hotfix
-kb workflow run --workflow-id=release/dry-run
+# Fast read-only environment preflight (branch, clean tree, registry reachability, drift)
+kb release doctor --json
+
+# Compute version bumps, validate readiness, and preview changelog
+kb release plan --bump minor --json
+kb release validate --fail-if-empty --json
+kb release changelog show --format md --level standard
+
+# Run configured pre-release checks and verify packed tarballs
+kb release checks run --json
+kb release build run --json
+kb release pack validate --json
+kb release clean install --tarball ./my-pkg-1.1.0.tgz --name @acme/my-pkg --json
+
+# Rehearse or execute the release pipeline
+kb release run --dry-run --json
+kb release run --skip-publish --yes
+
+# 4-track release train plan and zero-credential dry run
+kb release train plan --channel canary --version 1.2.0-canary.1 --json
+kb release train dry run --plan <train-id> --json
+kb release train status --plan <train-id> --json
+
+# Inspect release history, reliability metrics, or roll back from snapshot
+kb release report show --json
+kb release versions list --json
+kb release reliability show --json
+kb release rollback --json
 ```
 
----
+`@kb-labs/release` also registers 3 workflow templates runnable through the Workflow Engine:
 
-## REST API
+```bash
+kb workflow run --workflow-id=plugin:@kb-labs/release/dry-run
+kb workflow run --workflow-id=plugin:@kb-labs/release/full-release
+kb workflow run --workflow-id=plugin:@kb-labs/release/hotfix
+```
 
-Requires the `gateway` plugin.
+Expected verification output from `kb release plan --json`:
 
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/v1/plugins/release/status` | Release status |
-| `GET` | `/v1/plugins/release/scopes` | Available release scopes |
-| `GET` | `/v1/plugins/release/plan` | Current release plan |
-| `POST` | `/v1/plugins/release/generate` | Generate plan with LLM |
-| `DELETE` | `/v1/plugins/release/plan` | Reset plan |
-| `GET` | `/v1/plugins/release/changelog` | Current changelog |
-| `POST` | `/v1/plugins/release/changelog/generate` | Generate changelog with LLM |
-| `POST` | `/v1/plugins/release/changelog/save` | Save edited changelog |
-| `POST` | `/v1/plugins/release/run` | Execute release pipeline |
-| `GET` | `/v1/plugins/release/report` | Latest release report |
-| `GET` | `/v1/plugins/release/history` | Release history |
-| `GET` | `/v1/plugins/release/git-timeline` | Git commit timeline |
-| `GET` | `/v1/plugins/release/preview` | Package contents preview |
-| `POST` | `/v1/plugins/release/build` | Trigger build |
-| `GET` | `/v1/plugins/release/checklist` | Unified release checklist |
-| `GET` | `/v1/plugins/release/checks` | Configured pre-release checks |
-| `POST` | `/v1/plugins/release/checks/run` | Run all checks |
+```json
+{
+  "ok": true,
+  "data": {
+    "channel": "stable"
+  }
+}
+```
 
----
+### Exposed MCP tools
 
-## Studio
+- **Gateway MCP tools (`kb-labs-release__<command_path>`):** `kb-labs-release__release_doctor`, `kb-labs-release__release_plan`, `kb-labs-release__release_validate`, `kb-labs-release__release_checks_run`, `kb-labs-release__release_changelog_show`, `kb-labs-release__release_pack_validate`, `kb-labs-release__release_clean_install`, `kb-labs-release__release_run`, `kb-labs-release__release_status`, `kb-labs-release__release_report_show`, `kb-labs-release__release_rollback`, `kb-labs-release__release_train_plan`, `kb-labs-release__release_train_dry_run`, `kb-labs-release__release_train_status`, `kb-labs-release__release_train_run`, `kb-labs-release__release_versions_list`, and `kb-labs-release__release_reliability_show`.
+- **Approval-bound train tools:** Read/rehearsal tools (`release_train_plan`, `release_train_changelog`, `release_train_dry_run`, `release_train_status`) require zero credentials; mutating tools (`release_train_run`, `release_train_resume`, `release_train_rollback`) reject credential fields and require a human approval digest matching `{ planSha256, commit, channel, versions }`.
 
-Adds a **Release** page to KB Labs Studio (sidebar order 60).
+### Studio pages & REST surface
 
-| Page | Route | Description |
-|------|-------|-------------|
-| Release | `/p/release` | Visual release pipeline with checklist |
+Mounted under **Delivery -> Releases** in Studio and `/v1/plugins/release` over REST:
 
----
+| Surface | Route / Identifier | Purpose |
+| :--- | :--- | :--- |
+| Releases & Prepare | `/p/release`, `/p/release/prepare` | Checklist, Git timeline, guided release preparation, and changelog editor |
+| Versions & Reliability | `/p/release/versions`, `/p/release/reliability` | Published versions, channel pointers, smoke/promotions, and CFR metrics |
+| Settings | `/p/release/settings` | Visual editor for flows, checks, targets, and changelog templates |
+| Domain events | `release.promoted`, `release.rolled_back`, `release.published` | Durable events emitted for downstream workflow triggers |
 
-## Permissions
+## 5. Permissions & security
 
-| Category | Scope | Reason |
-|----------|-------|--------|
-| Git | `GIT_*`, `SSH_*`, `HOME`, `USER` | Commits, tags, push |
-| Filesystem (rw) | `.kb/release/**`, `package.json`, `CHANGELOG.md`, `**/*.yaml` | Plan, report, version files |
-| Shell | `git`, `npm` | Git tagging, npm publish |
-| Environment | `NPM_TOKEN`, `GITHUB_TOKEN`, `KB_RELEASE_*` | Publishing and CI |
-| Platform | `llm`, `cache`, `analytics` | Changelog generation and caching |
-| Quotas | 30 min timeout, 2 GB RAM, 5 min CPU | 148-package monorepo support |
+| Capability | Declared scope | Purpose |
+| :--- | :--- | :--- |
+| Filesystem (`readWrite`) | `.kb/release/**`, `**/package.json`, `pnpm-workspace.yaml`, `**/*.{yml,yaml}`, `**/CHANGELOG.md` | Version bumps, changelogs, plans, reports, and rollback snapshots (`*.key`, `*.secret`, `node_modules` denied) |
+| Shell & Env | `bash`, `git`, `gh`, `npm`, `npx`, `pnpm`; `NPM_TOKEN`, `GITHUB_TOKEN`, `GIT_*`, `SSH_*`, `KB_RELEASE_*`, `KB_REGISTRY_*` | Pre-release checks, tarball verification, Git tags, and registry publishing |
+| Network & Platform | `fetch: ["*"]`; `storage`, `cache` (`release:`), `llm`, `analytics`, `activity`, `documentDatabase`, `events` | Dist-tag verification, plan caching, version ledger, and domain events |
+| Quotas | `1800000 ms` (30 min), `6144 MB` RAM, `300000 ms` CPU | Full-monorepo builds and clean-install verification |
 
----
+In `secured` mode, callers require `plugin:@kb-labs/release:access` (`viewer` for read-only status/changelogs; `developer` and `project-admin` for release planning/execution). Workflow templates `full-release` and `hotfix` pause at `builtin:approval` gates for `browser-operator` sign-off before publishing.
 
-## Artifacts
+## 6. Troubleshooting
 
-| Path | Description |
-|------|-------------|
-| `.kb/release/plan.json` | Current release plan |
-| `.kb/release/report.json` | Last release execution report |
-| `.kb/release/changelog.md` | Generated workspace changelog |
+| Error code | Cause | Fix |
+| :--- | :--- | :--- |
+| `500 KB_RELEASE_TREE_DIRTY` | Working tree has uncommitted changes before starting a release | Commit or stash local changes, then verify readiness with `kb release doctor --json` |
+| `500 KB_RELEASE_BRANCH_NOT_MASTER` | Release started from a non-release branch | Switch to your configured release branch (or pass `--branch <name>` to `kb release doctor`) and retry |
+| `500 KB_RELEASE_TOKEN_MISSING` | Missing `NPM_TOKEN`, registry token, or `gh` auth during publish or promotion | Export `NPM_TOKEN` / run `gh auth login`, or rehearse without credentials using `kb release run --dry-run` or `--skip-publish` |
+| `500 KB_RELEASE_CHECK_FAILED` | One or more configured pre-release checks exited non-zero | Inspect `.kb/release/report.json` with `kb release report show --json`, fix the failing package, and rerun `kb release checks run` |
+| `400 KB_RELEASE_CANDIDATE_POLICY_REJECTED` | Attempted to deliver an ungated or canary candidate to a `public` target | Ensure the candidate passed its release-case gate on the `stable` channel, or target a `test` registry first |
+| `409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED` | Install or update expands shell/filesystem/env permissions | Review the permission diff and run `kb marketplace install @kb-labs/release --approve-permissions` |
 
----
-
-## Changelog
-
-### 0.1.0
-
-- Initial release: full pipeline, step commands, changelog templates, workflow templates, Studio page
-
----
-
-## License
-
-MIT
+Full guide and workflow reference: [Release Automation](https://docs.kblabs.ru/en/use/release-automation) · [KB Labs Docs](https://docs.kblabs.ru)

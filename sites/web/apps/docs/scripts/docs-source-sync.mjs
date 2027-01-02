@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -15,6 +15,20 @@ import { parseNodeEnginePolicy } from '@kb-labs/plugin-contracts/node-engine-pol
 const docsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = path.resolve(docsDir, '../../../..');
 
+function collectSnippetFiles(dir, baseDir = dir, acc = {}) {
+  if (!existsSync(dir)) return acc;
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectSnippetFiles(full, baseDir, acc);
+    } else if (entry.isFile() && /\.(?:ts|tsx|js|mjs|yaml|yml|json)$/.test(entry.name)) {
+      const rel = path.relative(baseDir, full).split(path.sep).join('/');
+      acc[rel] = readFileSync(full, 'utf8').replace(/\r\n/g, '\n').trimEnd();
+    }
+  }
+  return acc;
+}
+
 export function collectGeneratedSources() {
   const generated = Object.fromEntries(Object.entries(commandSources).map(([command, source]) => {
     const sourceText = readFileSync(path.join(repoRoot, source.source), 'utf8');
@@ -23,9 +37,11 @@ export function collectGeneratedSources() {
   const nodePolicySource = sourceFragmentSources.nodePolicy;
   const rootManifest = JSON.parse(readFileSync(path.join(repoRoot, nodePolicySource), 'utf8'));
   const { requiredMajor } = parseNodeEnginePolicy(rootManifest.engines?.node);
+  const codeSnippets = collectSnippetFiles(path.join(docsDir, 'snippets'));
   return {
     commands: generated,
     nodePolicy: { source: nodePolicySource, requiredMajor },
+    codeSnippets,
   };
 }
 
@@ -169,11 +185,78 @@ function parseFlagsFromInterface(source, interfaceName) {
   return [];
 }
 
-function parseSystemCommandsFromFile(absFile) {
+function resolveDirectoryGroupNames(systemRoot) {
+  const dirGroupMap = new Map();
+  if (!statSync(systemRoot).isDirectory()) return dirGroupMap;
+  for (const absFile of walkTsFiles(systemRoot)) {
+    if (path.basename(absFile) !== 'index.ts') continue;
+    const relDir = path.dirname(path.relative(systemRoot, absFile)).split(path.sep).join('/');
+    if (relDir === '.' || relDir.includes('/')) continue;
+    const sourceText = readFileSync(absFile, 'utf8');
+    const source = ts.createSourceFile(absFile, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    function findRootGroup(node) {
+      if (
+        ts.isCallExpression(node)
+        && ts.isIdentifier(node.expression)
+        && node.expression.text === 'defineSystemCommandGroup'
+        && node.arguments.length >= 1
+      ) {
+        const isExportedRoot =
+          (ts.isVariableDeclaration(node.parent)
+            && ts.isVariableDeclarationList(node.parent.parent)
+            && ts.isVariableStatement(node.parent.parent.parent)
+            && node.parent.parent.parent.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword))
+          || (ts.isSpreadAssignment(node.parent)
+            && ts.isObjectLiteralExpression(node.parent.parent)
+            && ts.isVariableDeclaration(node.parent.parent.parent)
+            && ts.isVariableDeclarationList(node.parent.parent.parent.parent)
+            && ts.isVariableStatement(node.parent.parent.parent.parent.parent)
+            && node.parent.parent.parent.parent.parent.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
+        if (isExportedRoot) {
+          const groupName = staticString(node.arguments[0]);
+          if (groupName) dirGroupMap.set(relDir, groupName);
+        }
+      }
+      ts.forEachChild(node, findRootGroup);
+    }
+    findRootGroup(source);
+  }
+  return dirGroupMap;
+}
+
+function parseSystemCommandsFromFile(absFile, dirGroupMap = new Map()) {
   const relFile = path.relative(repoRoot, absFile).split(path.sep).join('/');
   const sourceText = readFileSync(absFile, 'utf8');
   const source = ts.createSourceFile(relFile, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const commands = [];
+  const relDir = path.dirname(path.relative(path.join(repoRoot, 'cli/commands/src/commands/system'), absFile))
+    .split(path.sep)
+    .join('/');
+  const topDir = relDir === '.' ? null : relDir.split('/')[0];
+  const resolvedDirGroup = topDir ? (dirGroupMap.get(topDir) ?? topDir) : null;
+
+  const varToSubgroup = new Map();
+  function collectSubgroups(node) {
+    if (
+      ts.isCallExpression(node)
+      && ts.isIdentifier(node.expression)
+      && node.expression.text === 'defineSystemCommandGroup'
+      && node.arguments.length >= 3
+    ) {
+      const subgroupName = staticString(node.arguments[0]);
+      const membersArg = unwrapExpr(node.arguments[2]);
+      if (subgroupName && subgroupName !== resolvedDirGroup && membersArg && ts.isArrayLiteralExpression(membersArg)) {
+        for (const el of membersArg.elements) {
+          const unwrapped = unwrapExpr(el);
+          if (unwrapped && ts.isIdentifier(unwrapped)) {
+            varToSubgroup.set(unwrapped.text, subgroupName);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, collectSubgroups);
+  }
+  collectSubgroups(source);
 
   function visit(node) {
     if (
@@ -189,15 +272,18 @@ function parseSystemCommandsFromFile(absFile) {
         const category = staticString(optionalProperty(arg, 'category'));
         const flagsNode = optionalProperty(arg, 'flags');
         const examplesNode = optionalProperty(arg, 'examples');
-        const relDir = path.dirname(path.relative(path.join(repoRoot, 'cli/commands/src/commands/system'), absFile))
-          .split(path.sep)
-          .join('/');
-        const fallbackGroup = relDir === '.' ? (category || 'core') : relDir.split('/')[0];
+        const fallbackGroup = relDir === '.' ? (category || 'core') : resolvedDirGroup;
         const group = category || fallbackGroup || 'core';
+        const declVarName = ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)
+          ? node.parent.name.text
+          : null;
+        const subgroup = declVarName ? varToSubgroup.get(declVarName) : undefined;
         if (name) {
-          const fullName = relDir !== '.' && !name.includes(' ')
-            ? `${group} ${name}`
-            : name;
+          const fullName = subgroup && subgroup !== group
+            ? `${group} ${subgroup} ${name}`
+            : relDir !== '.' && !name.includes(' ')
+              ? `${group} ${name}`
+              : name;
           commands.push({
             group,
             name: fullName,
@@ -313,14 +399,22 @@ function parseWorkflowServiceCommands(relFile) {
 }
 
 export function collectCliReference() {
-  const sysDir = path.join(repoRoot, cliReferenceSources[0]);
-  const workflowFile = cliReferenceSources[1];
   const allCommands = [];
+  const systemRoot = path.join(repoRoot, 'cli/commands/src/commands/system');
+  const dirGroupMap = resolveDirectoryGroupNames(systemRoot);
 
-  for (const absFile of walkTsFiles(sysDir)) {
-    allCommands.push(...parseSystemCommandsFromFile(absFile));
+  for (const srcEntry of cliReferenceSources) {
+    const absTarget = path.join(repoRoot, srcEntry);
+    if (statSync(absTarget).isDirectory()) {
+      for (const absFile of walkTsFiles(absTarget)) {
+        allCommands.push(...parseSystemCommandsFromFile(absFile, dirGroupMap));
+      }
+    } else if (srcEntry.endsWith('service-commands.ts')) {
+      allCommands.push(...parseWorkflowServiceCommands(srcEntry));
+    } else {
+      allCommands.push(...parseSystemCommandsFromFile(absTarget, dirGroupMap));
+    }
   }
-  allCommands.push(...parseWorkflowServiceCommands(workflowFile));
 
   const seen = new Set();
   const byGroup = new Map();
@@ -353,7 +447,69 @@ export function collectCliReference() {
   };
 }
 
-function parseExportsFromFile(relFile) {
+let cachedWorkspaceEntrypoints = null;
+
+function getWorkspaceEntrypointsMap() {
+  if (cachedWorkspaceEntrypoints) return cachedWorkspaceEntrypoints;
+  const map = new Map();
+  const roots = ['core', 'sdk', 'shared', 'studio', 'cli', 'services', 'plugins', 'adapters'];
+  function scan(dir, depth) {
+    if (depth > 3 || !existsSync(dir)) return;
+    const pkgJson = path.join(dir, 'package.json');
+    if (existsSync(pkgJson)) {
+      try {
+        const pkg = JSON.parse(readFileSync(pkgJson, 'utf8'));
+        const srcIndex = path.join(dir, 'src/index.ts');
+        if (pkg.name && existsSync(srcIndex)) {
+          map.set(pkg.name, path.relative(repoRoot, srcIndex).split(path.sep).join('/'));
+        }
+      } catch {
+        // skip unreadable package.json
+      }
+    }
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name === 'dist' || entry.name.startsWith('.')) continue;
+      scan(path.join(dir, entry.name), depth + 1);
+    }
+  }
+  for (const rootName of roots) scan(path.join(repoRoot, rootName), 0);
+  cachedWorkspaceEntrypoints = map;
+  return map;
+}
+
+function resolveWildcardExportTarget(relFile, specText) {
+  if (specText.startsWith('.')) {
+    const base = path.resolve(path.dirname(path.join(repoRoot, relFile)), specText.replace(/\.js$/, '.ts'));
+    if (existsSync(base) && statSync(base).isFile()) {
+      return path.relative(repoRoot, base).split(path.sep).join('/');
+    }
+    const indexCandidate = path.join(base, 'index.ts');
+    if (existsSync(indexCandidate) && statSync(indexCandidate).isFile()) {
+      return path.relative(repoRoot, indexCandidate).split(path.sep).join('/');
+    }
+    return null;
+  }
+  if (specText.startsWith('@kb-labs/')) {
+    const wsMap = getWorkspaceEntrypointsMap();
+    const parts = specText.split('/');
+    const pkgName = `${parts[0]}/${parts[1]}`;
+    const subPath = parts.slice(2).join('/');
+    const rootEntry = wsMap.get(pkgName);
+    if (!rootEntry) return null;
+    if (!subPath) return rootEntry;
+    const pkgSrcDir = path.dirname(path.join(repoRoot, rootEntry));
+    for (const candidate of [path.join(pkgSrcDir, `${subPath}.ts`), path.join(pkgSrcDir, subPath, 'index.ts')]) {
+      if (existsSync(candidate) && statSync(candidate).isFile()) {
+        return path.relative(repoRoot, candidate).split(path.sep).join('/');
+      }
+    }
+  }
+  return null;
+}
+
+function parseExportsFromFile(relFile, visited = new Set()) {
+  if (visited.has(relFile)) return [];
+  visited.add(relFile);
   const sourceText = readFileSync(path.join(repoRoot, relFile), 'utf8');
   const source = ts.createSourceFile(relFile, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const exportsMap = new Map();
@@ -371,18 +527,13 @@ function parseExportsFromFile(relFile) {
         }
       } else if (!stmt.exportClause && stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
         const specText = stmt.moduleSpecifier.text;
-        const resolved = path.resolve(path.dirname(path.join(repoRoot, relFile)), specText.replace(/\.js$/, '.ts'));
-        try {
-          if (statSync(resolved).isFile()) {
-            const nestedRel = path.relative(repoRoot, resolved).split(path.sep).join('/');
-            for (const nested of parseExportsFromFile(nestedRel)) {
-              if (!exportsMap.has(nested.name) || exportsMap.get(nested.name) === 'type') {
-                exportsMap.set(nested.name, nested.kind);
-              }
+        const nestedRel = resolveWildcardExportTarget(relFile, specText);
+        if (nestedRel) {
+          for (const nested of parseExportsFromFile(nestedRel, visited)) {
+            if (!exportsMap.has(nested.name) || exportsMap.get(nested.name) === 'type') {
+              exportsMap.set(nested.name, nested.kind);
             }
           }
-        } catch {
-          // ignore unresolved wildcard re-exports
         }
       }
       continue;

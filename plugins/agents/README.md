@@ -1,314 +1,159 @@
-# @kb-labs/agent
+# @kb-labs/agents
 
-> Autonomous AI agents — execute tasks, generate plans, edit files, and debug runs.
+Governed coding agents for KB Labs repositories with `execute`, `plan`, `edit`, and `debug` modes, tool approval policies, isolated Git worktrees, file rollback history, and trace diagnostics.
 
-![license](https://img.shields.io/badge/license-MIT-green)
-![platform](https://img.shields.io/badge/kb--labs-%3E%3D0.1.0-orange)
-![tags](https://img.shields.io/badge/tags-agent%20%7C%20autonomous%20%7C%20llm%20%7C%20orchestration-lightgrey)
+## 1. What it solves
 
----
+`@kb-labs/agents` runs interactive Studio agent sessions and headless CLI or workflow agent turns over one governed tool catalog, keeping file diffs, execution traces, and per-project approvals auditable. The `native` LLM runner and governed MCP tools work in both `local` (Solo) and `secured` (Team/Enterprise) deployments, whereas local CLI runners (`codex`, `claude`, `agy`) are `local`-mode only and fail closed in `secured` mode before any subprocess spawns.
 
-## Overview
+## 2. Install & trust
 
-Agent System gives you a general-purpose AI agent that can read and write files,
-run shell commands, search your codebase, and maintain memory across sessions.
-Four modes cover the main use cases: direct execution, plan-first, targeted file
-editing, and post-mortem debugging from a trace file.
+`@kb-labs/agents` ships pre-installed in the **Core 4 Default Bundle** (`kb-create install --preset ai-control-plane` and `team-gateway`). You do not need to install it manually on a fresh platform.
 
----
-
-## Features
-
-- Four modes: `execute`, `plan`, `edit`, `debug`
-- Plan → approve → execute lifecycle with plan review before any action
-- Per-session memory — agent remembers context across tasks in the same session
-- File change history with per-change diffs
-- Rollback any agent-made changes (by change ID, file, session, or timestamp)
-- Trace toolchain — inspect token usage, context windows, tool calls, errors
-- Quality reports — KPI aggregation across recent runs
-- Real-time event streaming over WebSocket
-- Studio UI for visual session management
-
-### Tool discovery
-
-An agent starts with a small set of tools for reading files, searching,
-running commands, asking the user and reporting results. Plan mode also
-includes plan tools. The agent can call `tool_search` with a name or group,
-such as `filesystem` or `memory`. Matching permitted tools become available
-on the next model request for that run. Other runs start with their own
-tool sets. Existing tool permissions still apply.
-
-Small MCP catalogs remain directly available. Large catalogs use their
-server's search and call tools to inspect and invoke allowed operations.
-For large catalogs, `tool_search` identifies the server search tool in
-`via`. Search that server for the exact name to inspect the input schema.
-
-In Studio, expand an action group to see which MCP server handled each
-operation. Expand a search to inspect matches or a call to preview its
-result. Open **Technical details** for the exact tool name and output.
-
-If the local gateway port changes and the old connection is refused,
-the built-in `kb-labs` project endpoint can use the live local gateway.
-This requires a matching project path and no configured credentials.
-The saved address and list of allowed tools stay unchanged.
-The Studio context inspector separates base and dynamically loaded
-definitions and shows MCP definitions separately.
-
----
-
-## Requirements
-
-**KB Labs platform** `>= 0.1.0`
-
-**Platform services**
-
-| Service | Required | Purpose |
-|---------|----------|---------|
-| `llm` | Required | Agent reasoning |
-| `cache` | Optional | Result caching |
-| `analytics` | Optional | KPI tracking |
-
----
-
-## Installation
+Verify the installed package, trust status, and registered routes:
 
 ```bash
-pnpm kb marketplace install @kb-labs/agents
+kb marketplace info @kb-labs/agents --json
 ```
 
----
-
-## Commands
-
-### Running tasks
-
-```bash
-kb agent run --task="Create analytics system"          # execute immediately
-kb agent run --task="Add auth" --mode=plan             # generate plan first
-kb agent run --task="Add auth" --mode=plan --approve   # generate + auto-approve
-kb agent run --task="Add auth" --mode=plan --approve --execute  # plan + execute in one step
-kb agent run --task="Fix bug" --mode=edit --files src/auth.ts   # edit specific files
-kb agent run --task="Why crash?" --mode=debug --trace .kb/traces/trace-123.json
-kb agent run --task="Heavy refactor" --timeout=300 --budget=500000
-kb agent run --task="..." --session-id=abc --verbose   # resume session
-```
-
-### Starting a chat
-
-Choose **Current branch** below the new message box to work in the checkout
-or select **Isolated worktree** to keep changes separate. Isolation requires
-a Git worktree provider. The chat keeps its workspace when you approve a plan,
-queue a message or return later. Start another chat to switch workspaces.
-
-Use **+** for attachments and commands. Switch to planning with `/plan` and
-dismiss the Plan chip or use `/execute` to resume execution mode.
-
-### Chat commands and compaction
-
-In Studio, type `/` in the composer to discover commands. Use `/help` for
-the full list. In a completed chat, use `/compact preserve file paths` to
-propose a summary for review. Applying it changes future context while keeping
-the original conversation. Declining leaves context unchanged.
-
-The CLI can list commands and review compaction for an existing session.
-Replace `SESSION_ID` and `PROPOSAL_ID` with the session and the proposal ID
-returned by the preceding command.
-
-```bash
-kb agent slash run --command /help
-kb agent slash run --command "/compact preserve file paths" --session-id SESSION_ID
-kb agent slash run --command /compact --session-id SESSION_ID --proposal-id PROPOSAL_ID --decision apply
-```
-
-Use `--decision decline` to discard a proposal. Compaction requires an idle
-session. Studio controls such as `/model` and `/worktree` are available
-in Studio.
-
-Project administrators can add aliases to the agents configuration using
-`slashCommands`. Each alias names a built-in target and its matching kind.
+Expected output fields:
 
 ```json
 {
-  "slashCommands": [
-    { "name": "review-context", "description": "Inspect context", "kind": "client", "target": "context" }
-  ]
+  "ok": true,
+  "data": {
+    "id": "@kb-labs/agents",
+    "schema": "kb.plugin/3",
+    "enabled": true
+  }
 }
 ```
 
-### Trace debugging
+When upgrading `@kb-labs/agents` independently from Marketplace, `PermissionDiffGate` compares the incoming manifest permissions against the installed pin and requires explicit `--approve-permissions` if capabilities expand:
 
 ```bash
-kb agent trace stats show     --task-id=task-123            # tokens, cost, timing
-kb agent trace list    --task-id=task-123 --type=llm:call
-kb agent trace iteration show --task-id=task-123 --iteration=3
-kb agent trace context show   --task-id=task-123            # context window + truncations
-kb agent trace doctor  --task-id=task-123            # comprehensive diagnostic report
+kb marketplace update @kb-labs/agents --approve-permissions
 ```
 
-### Quality control
+## 3. Configuration
+
+Settings live under `plugins.agents` (`configSection: "agents"`) in `.kb/kb.config.jsonc` or in **Studio -> Agent -> Settings**. Individual developers can override `backends.defaultBackend`, `backends.defaultModel`, `backends.defaultEffort`, and `backends.onboardingDismissed` at user scope without mutating shared repository files:
+
+```jsonc
+{
+  "plugins": {
+    "agents": {
+      "backends": {
+        "defaultBackend": "native",
+        "defaultModel": "gpt-5-codex",
+        "defaultEffort": "medium",
+        "onboardingDismissed": false
+      }
+    }
+  }
+}
+```
+
+### API keys & environment variables
+
+- **No API keys required** when running a verified local CLI runner (`codex`, `claude`, or `agy`) in `local` mode with your existing CLI vendor sign-in, or when connecting external MCP clients (`claude`, `codex`, `cursor`, `gemini`, `agy`) via `kb mcp config <client>`.
+- **`native` runner (`local` and `secured` modes)** requires a bound platform `llm` adapter and its provider key:
+
+| Variable / Credential | Required | Scope | Purpose |
+| :--- | :--- | :--- | :--- |
+| `OPENAI_API_KEY` (or bound `llm` adapter key) | For `native` runner | Platform | Powers `native` agent reasoning and safety-classifier scoring in `auto` policy |
+| `KB_MCP_TOKEN` / `KB_MCP_TOKEN_<HASH8>` | For external MCP clients | User / Project | Authenticates external coding agents (`claude`, `codex`, `cursor`, `gemini`, `agy`) to the Gateway MCP server |
+
+## 4. Commands, MCP tools & Studio pages
+
+### CLI commands
+
+Discover and verify local CLI runners (`local` mode only), then run tasks or inspect traces:
 
 ```bash
-kb agent quality report show                   # last 24h
-kb agent quality report show --days=7
-kb agent quality report show --session-id=abc
+# Passive PATH discovery (spawns zero subprocesses)
+kb agent backends list --json
+
+# Explicit bounded (<= 10s) readiness check for a local CLI runner
+kb agent backends verify --id codex --json
+
+# Run a task in an isolated Git worktree with Ask approvals
+kb agent run --task="Add input validation to src/auth.ts" --tool-policy=ask --worktree
+
+# Plan first, then approve and execute
+kb agent run --mode=plan --task="Refactor token store" --approve --execute
+
+# Inspect sessions, net diffs, and roll back changes
+kb agent sessions list --origin=cli --json
+kb agent diff --session-id=<session-id> --aggregate --json
+kb agent rollback --session-id=<session-id> --dry-run
+
+# Diagnose token usage, context truncations, or failures from a run trace
+kb agent trace stats show --task-id=<task-id> --json
+kb agent trace doctor --task-id=<task-id> --json
+kb agent quality report show --days=7 --json
 ```
 
-### File change history
+Expected verification output from `kb agent backends verify --id codex --json`:
 
-```bash
-kb agent history list                             # all recent changes
-kb agent history list --session-id=abc
-kb agent history list --file=src/index.ts
-kb agent diff     --change-id=change-abc123  # line-by-line diff
-kb agent rollback --change-id=change-abc123  # undo one change
-kb agent rollback --session-id=abc --dry-run # preview session rollback
-kb agent rollback --after="2026-05-01T00:00:00Z"
+```json
+{
+  "ok": true,
+  "data": {
+    "id": "codex",
+    "status": "ready"
+  }
+}
 ```
 
-### Tool access
+### Exposed MCP tools
 
-In Studio, open **Tool access** beside the composer. The lightning control
-selects the model independently. CLI runs accept `--tool-policy ask`,
-`--tool-policy auto` (default), or `--tool-policy full`.
+When a project exposes `@kb-labs/agents` over the Gateway MCP endpoint (`kb mcp config claude --json`), the MCP server registers collision-safe tools named `kb-labs-agents__<command_path>`:
 
-- **Ask** is the Studio default. Reads and session plans proceed. Approve or
-  deny other changes and shell commands in the chat or in **Activity** within
-  60 seconds. A CLI run shows the pending request and waits for Activity.
-- **Auto** applies rules before model scoring. Routine reads and scoped edits
-  skip scoring. Shell commands require a bounded low-risk decision or approval.
-- **Full access** skips discretionary prompts. Hard restrictions still apply.
+- Execution & backends: `kb-labs-agents__agent_run`, `kb-labs-agents__agent_slash_run`, `kb-labs-agents__agent_backends_list`, `kb-labs-agents__agent_backends_verify`
+- Sessions & file history: `kb-labs-agents__agent_sessions_list`, `kb-labs-agents__agent_sessions_show`, `kb-labs-agents__agent_sessions_archive`, `kb-labs-agents__agent_sessions_restore`, `kb-labs-agents__agent_sessions_delete`, `kb-labs-agents__agent_history_list`, `kb-labs-agents__agent_diff`, `kb-labs-agents__agent_rollback`
+- Trace & quality diagnostics: `kb-labs-agents__agent_trace_stats_show`, `kb-labs-agents__agent_trace_list`, `kb-labs-agents__agent_trace_iteration_show`, `kb-labs-agents__agent_trace_context_show`, `kb-labs-agents__agent_trace_doctor`, `kb-labs-agents__agent_quality_report_show`
 
-To review a pending request, open the Studio notification bell and follow
-the request to its chat. You can also open the request in **Activity** and
-select **Open agent session**. While the agent waits, review the command
-and its working directory above the message field. Choose **Deny** or
-**Allow once**. Opening the chat leaves the decision pending.
-The request disappears as soon as you choose. If Studio cannot deliver the
-decision, it restores the request while it is still valid so you can retry.
+When a project's MCP catalog exceeds 32 tools, clients discover and invoke allowed tools through bounded search and call tools.
 
-To reuse a routine command, check **Remember for this project** before approving.
-Or open **Agent settings → Command permissions**, enter `git status --short`
-and `.` for the project root, then select **Add permission**. Other chats can
-run that exact command in the same directory. Choose **Revoke** to ask again
-in Ask mode. Only supported routine commands can be saved. Wildcards,
-arbitrary scripts and risky commands cannot be saved.
+### Studio pages & REST / WebSocket surface
 
-Project permissions require the document database. For approvals in local
-mode, open Studio directly through the local Gateway. In secured mode, sign
-in with a browser session that has permission to answer Activity requests.
+| Surface | Route / Path | Purpose |
+| :--- | :--- | :--- |
+| Studio Agent & Settings | `/p/agent` (`?session=<id>&run=<id>&view=settings`) | Chats, branch vs worktree toggle, Ask/Auto/Full tool policy, runner setup, and net-diff review |
+| 1-click External MCP Connect | `/account/connections?tab=connect`, `/admin/platform/mcp?tab=connect` | Native MCP configs for `claude`, `codex`, `gemini`, `agy`, and `cursor` with scoped `kbl_pat_*` tokens |
+| REST & WebSocket | `/v1/plugins/agents/*`, `/v1/ws/plugins/agents/sessions/:sessionId/stream` | Run control, plan approvals, worktree apply/discard, and live `AgentEvent` streaming |
 
-### During a run
+## 5. Permissions & security
 
-Type a message without attachments to reveal **Correct**. Select it to steer
-the current run. To save the message for the next turn, press Enter or open
-the menu beside **Correct** and select **Queue message**. Shift+Enter adds a
-new line. **Stop** remains available even when the draft is empty.
+### Manifest capabilities (`kb.plugin/3`)
 
-When a shell command fails, the chat shows the exit code and a diagnostic
-from the command when available. Expand the Bash row to inspect its output.
+| Capability | Declared scope | Purpose |
+| :--- | :--- | :--- |
+| Filesystem (`readWrite`) | `**/*`, `.agent-memory/**` | Workspace edits, isolated worktree patches, and `.agent-memory/memory.json` |
+| Environment | `KB_*` | Platform runtime discovery (stripped before spawning local CLI runners) |
+| Platform services | `llm`, `cache` (`agent:`), `analytics`, `activity`, `workspace`, `mcp` (`discover`, `call`, `propose`), `documentDatabase` | Model calls, session/turn persistence, tool approval prompts, and governed MCP discovery |
+| Shell (`quality report` only) | `sqlite3` (5s timeout) | Local KPI aggregation for `kb agent quality report show` |
+| Quotas | `1800000 ms` (30 min), `1024 MB` RAM | Multi-step coding and verification turns |
 
-**Full flag reference — `kb agent run`**
+### RBAC roles & execution boundaries (`secured` mode)
 
-| Flag | Type | Default | Description |
-|------|------|---------|-------------|
-| `--task` | `string` | — | Task description |
-| `--mode` | `execute \| plan \| edit \| debug` | `execute` | Agent mode |
-| `--session-id` | `string` | auto | Session ID for continuity |
-| `--approve` | `boolean` | `false` | Auto-approve generated plan |
-| `--execute` | `boolean` | `false` | Execute plan immediately after approval |
-| `--files` | `string[]` | — | Target files (edit mode) |
-| `--trace` | `string` | — | Trace file path (debug mode) |
-| `--complexity` | `simple \| medium \| complex` | — | Task complexity hint (plan mode) |
-| `--timeout` | `number` | — | Abort after N seconds (exit 124) |
-| `--budget` | `number` | — | Token budget override |
-| `--dry-run` | `boolean` | `false` | Preview without applying (edit mode) |
-| `--verbose` | `boolean` | `false` | Verbose output |
-| `--debug` | `boolean` | `false` | Emit full prompts/responses as events |
-| `--json` | `boolean` | `false` | Structured JSON output |
+- **Tier-1 access perimeter:** Callers require `plugin:@kb-labs/agents:access` on the target project.
+- **Tier-2 granular permissions:**
+  - `plugin:@kb-labs/agents:run`, `shell-exec`, `fs-write`, `sessions-delete`: granted by default to the `developer` and `project-admin` roles (`viewer` is read-only).
+  - `plugin:@kb-labs/agents:mcp-manage`: granted by default to `project-admin` / `org-admin` for MCP server proposals (`mcp_add`, `mcp_update`, `mcp_remove`).
+- **Authoritative thread ceilings:** Thread access profiles (`all`, `dev`, `read-only`) are stored outside the repository checkout; tampering with workspace files cannot widen an active thread's profile.
+- **Local CLI runner isolation:** `codex`, `claude`, and `agy` execute only in `local` mode for verified human operators, receive a minimal positive env allowlist (never `KB_*`, `GATEWAY_*`, or provider API keys), and never receive prompt text in `argv`. In `secured` mode, only `native` is exposed.
 
----
+## 6. Troubleshooting
 
-## REST API
+| Error code | Cause | Fix |
+| :--- | :--- | :--- |
+| `403 KB_AUTH_FORBIDDEN` | Invoked a local CLI runner (`--backend=codex\|claude\|agy`) in `secured` mode or with a non-human `kbl_pat_*` token, or caller lacks `plugin:@kb-labs/agents:run` | Use `--backend=native` in `secured` mode, sign in as an interactive human operator for local CLI verification, or grant `developer` project access in `/admin/roles`: `kb agent run --backend=native --task="..."` |
+| `422 KB_BACKEND_BINARY_MISSING` | Selected local CLI executable is not installed on `PATH` | Install the vendor CLI (`codex`, `claude`, or `agy`), confirm `which codex` succeeds, and re-run `kb agent backends verify --id codex --json` |
+| `401 KB_BACKEND_NEEDS_LOGIN` | Local CLI binary is installed but has no active vendor login | Sign in directly in your terminal (for example `codex login`), then run `kb agent backends verify --id codex --json` |
+| `504 KB_BACKEND_VERIFY_TIMEOUT` | Local CLI verification exceeded the 10-second deadline | Check network connectivity and local CLI responsiveness, then retry `kb agent backends verify --id <id> --json` |
+| `500 KB_ADAPTER_CREDENTIALS_MISSING` (`AdapterCredentialsMissingError`) | `native` runner invoked without credentials for the bound `llm` adapter | Export `OPENAI_API_KEY` (or configure your `llm` adapter secret at platform scope) and restart, or select a verified local CLI runner in `local` mode |
+| `409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED` | Package update expands manifest permissions | Review the permission diff and re-run `kb marketplace install @kb-labs/agents --approve-permissions` |
 
-Base path: `/v1/plugins/agents`
-
-Requires the `gateway` plugin.
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `POST` | `/v1/plugins/agents/run` | Start a new agent run |
-| `GET` | `/v1/plugins/agents/runs/:runId/status` | Get run status |
-| `POST` | `/v1/plugins/agents/runs/:runId/correct` | Send correction to running agent |
-| `POST` | `/v1/plugins/agents/runs/:runId/stop` | Stop a running agent |
-| `GET` | `/v1/plugins/agents/sessions` | List sessions |
-| `POST` | `/v1/plugins/agents/sessions` | Create a new session |
-| `GET` | `/v1/plugins/agents/sessions/:id` | Get session details |
-| `GET` | `/v1/plugins/agents/sessions/:id/turns` | Get session turns |
-| `GET` | `/v1/plugins/agents/sessions/:id/plan` | Get current plan |
-| `POST` | `/v1/plugins/agents/sessions/:id/plan/approve` | Approve plan |
-| `POST` | `/v1/plugins/agents/sessions/:id/plan/execute` | Execute approved plan |
-| `POST` | `/v1/plugins/agents/sessions/:id/plan/spec` | Generate spec from plan |
-| `GET` | `/v1/plugins/agents/sessions/:id/plan/spec` | Get current spec |
-| `GET` | `/v1/plugins/agents/sessions/:id/changes` | List file changes |
-| `GET` | `/v1/plugins/agents/sessions/:id/changes/:changeId/diff` | File change diff |
-| `POST` | `/v1/plugins/agents/sessions/:id/rollback` | Rollback changes |
-| `POST` | `/v1/plugins/agents/sessions/:id/approve` | Approve changes |
-
-**WebSocket** — `/v1/ws/plugins/agents/sessions/:id/stream`
-Real-time event stream for a session (all runs). Idle timeout: 1 hour.
-
----
-
-## Studio
-
-Adds an **Agent** page to KB Labs Studio.
-
-| Page | Route | Description |
-|------|-------|-------------|
-| Agent | `/p/agent` | Session management, run history, live output |
-
-Access via **Studio → Agent** in the sidebar.
-
----
-
-## Permissions
-
-| Category | Scope | Reason |
-|----------|-------|--------|
-| Filesystem (rw) | `**/*`, `.agent-memory/**` | File editing + memory storage |
-| Environment | `KB_*` | Platform configuration |
-| Platform | `llm`, `cache`, `analytics` | Core functionality |
-| Quotas | 30 min timeout, 1 GB RAM | Complex multi-step tasks |
-
----
-
-## Artifacts
-
-| Path | Description |
-|------|-------------|
-| `.agent-memory/memory.json` | Persistent agent memory (facts, project context) |
-
----
-
-## Changelog
-
-### 0.1.0
-
-- Initial release: execute, plan, edit, debug modes
-- Trace toolchain: stats, filter, iteration, context, diagnose
-- File change history with rollback
-- Quality reporting
-
-## Context sources
-
-The context inspector estimates input from the latest model request. Expand
-Source breakdown to inspect core instructions, project guidance, skills and
-runtime context by name. Counts use a character estimate and can differ from
-provider billing. Identical handoff and working summaries are included once;
-distinct summaries remain available to the agent.
-
----
-
-## License
-
-MIT
+Full guide and error reference: [Studio Agents documentation](https://docs.kblabs.ru/en/use/studio-agent) · [KB Labs Docs](https://docs.kblabs.ru)

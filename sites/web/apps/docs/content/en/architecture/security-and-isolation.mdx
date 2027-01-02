@@ -1,51 +1,63 @@
 ---
 title: "Security & Isolation"
-description: "C3 component diagrams for the 3-axis trust boundary, execution backends, platform MCP governance, and the C4 inbound/outbound MCP call sequence."
-updatedAt: "2026-12-26"
-order: 4
+description: "C3 3-axis trust boundary, the 4 platform governance gates, execution backends, MCP target governance, and C4 inbound/outbound MCP call sequence."
+updatedAt: "2027-01-02"
+order: 3
 caseRefs: ["S-270", "S-369", "S-428", "S-433"]
-keywords: ["kb.plugin/3", "kbl_pat", "execution modes", "mcp security", "c3 diagram", "c4 sequence"]
+keywords: ["kb.plugin/3", "governance gates", "PermissionDiffGate", "dev-path", "execution modes", "mcp security"]
 ---
 
-Containers isolate a filesystem. They do not stop a valid token inside the container from hitting production. KB Labs enforces three orthogonal control axes (`Caller RBAC`, `Manifest Capability Governance`, and transparent `ExecutionScope`) alongside hardened OCI containers for untrusted code.
+Containers isolate a filesystem, yet a valid production token inside a container can still mutate live systems. KB Labs intersects three orthogonal runtime axes (`Caller RBAC`, `Manifest Capability Governance`, and transparent `ExecutionScope`), four explicit human governance gates, and hardened OCI containers for untrusted code.
 
-## C3 — Plugin Execution & 3-Axis Trust Boundary
+## C3: Plugin Execution & 3-Axis Trust Boundary
 
 <C4Diagram id="c3-execution" />
 
-### Execution modes
+Every invocation must pass all three axes independently:
 
-`core/plugin-execution-factory/src/factory.ts` dispatches three active backends (`auto` selects `worker-pool` in container/Kubernetes environments and `in-process` locally; standalone `subprocess` has been retired in favor of `worker-pool`):
+1. **Axis B (`Caller RBAC`):** Verifies the caller principal (`browser-operator`, `cli-session`, `kbl_pat_*`, `kbl_app_*`, or `AutomationGrant`) holds `plugin:<id>:access` and any Tier-2 `requiredPermissions` at the current `policyRevision`.
+2. **Axis A (`Manifest Capability Governance`):** Wraps `ADAPTER_REGISTRY` slots according to the plugin's `kb.plugin/3` `PermissionSpec`, replacing unpermitted adapters with `createDeniedService` stubs. Even `system:owner` (`*`) never bypasses Axis A.
+3. **Axis C (`ExecutionScope`):** Transparently prefixes cache keys, storage paths, vector namespaces, and SHA-256 document collections with `v1/t:<tenant>/p:<project>/pl:<plugin>/`, blocking `sys__*` and `auth:*` namespaces.
 
-| Mode | Isolation | Intended code |
+### Execution Backends
+
+`core/plugin-execution-factory/src/factory.ts` routes across three active backends (`auto` selects `worker-pool` in container/Kubernetes environments and `in-process` locally; standalone `subprocess` is retired):
+
+| Mode | Isolation Boundary | Intended Workload |
 | --- | --- | --- |
-| `in-process` | Same Node.js process with ALS `platformContext` | Trusted code (fast CLI & local tools) |
-| `worker-pool` | Pooled child workers over allowlisted IPC | Concurrency and fault isolation for trusted code |
-| `container` | Hardened OCI sandbox (`kb-sandbox-runner`, UID `10001`, `--read-only`, `--cap-drop=ALL`, `--network=none`, `.git/hooks` & `.kb` protected) | Defense-in-depth for untrusted or third-party code |
+| `in-process` | Same Node.js process with `AsyncLocalStorage` `platformContext` | Trusted first-party or explicitly trusted local plugins |
+| `worker-pool` | Pooled child workers communicating over allowlisted `StdioPlatformServer` IPC | Concurrency and fault isolation for trusted plugins |
+| `container` | Hardened OCI cell (`kb-sandbox-runner`, UID `10001`, `--read-only`, `--cap-drop=ALL`, `--network=none`, `.git/hooks` & `.kb` read-only overlays) | Defense-in-depth for third-party or untrusted packages |
 
 <Callout type="warning">
-`in-process` and `worker-pool` provide cooperative capability governance for trusted code. Run untrusted plugins only with `container` isolation.
+`in-process` and `worker-pool` enforce cooperative capability boundaries for trusted packages. Execute untrusted packages strictly in `container` mode.
 </Callout>
 
-## C3 — Platform MCP Governance & Approvals
+## The Four Governance Gates
+
+KB Labs separates package supply-chain trust, manifest permission expansion, interactive agent tool execution, and asynchronous configuration proposals into four distinct gates:
+
+| Gate | Trigger & Surface | Failure / Hold Signal | How It Resolves |
+| --- | --- | --- | --- |
+| **`Developer Trust Gate`** | Linking a local plugin directory (`kb marketplace link`) in `local` topology for `in-process` / `worker-pool` execution | Execution paused (`403 KB_AUTH_FORBIDDEN`) until trusted; completely blocked (`403`) in `secured` mode | Operator runs `kb marketplace trust grant <pkg> --dev-path` (stored in `.kb/marketplace-trust.json`, outside `marketplace.lock`; invalidates on path or permission drift) |
+| **`PermissionDiffGate`** | Installing a Marketplace package or upgrading to a version that expands `kb.plugin/3` `PermissionSpec` (`POST /api/v1/plugins/plan` or `/api/v1/marketplace/packages/plan`) | Fails closed with HTTP `409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED` and structured permission diff | Human admin approves the exact diff in Studio Marketplace or passes `--approve-permissions` in `kb marketplace install` / `update` |
+| **`Agent Tool Approval`** | Interactive tool and shell execution inside `@kb-labs/agents` (`Tool access: Ask \| Auto \| Full`; locked `Read-only` threads remain separate) | Pauses turn on confirmation prompt (or fails closed in headless CLI when `--tool-policy=auto` is disallowed) | **`Ask`**: one-shot (`Y`), session (`This chat`), or user-bound `This project` grant. **`Auto`**: reads, non-sensitive edits, and direct-argv (`shell: false`) read-only commands run without LLM calls; dev/test commands require a 1-click session trust grant that resets if build manifests change. **`Full`**: permits workspace tools within RBAC and manifest bounds |
+| **`Activity Center Proposals`** | Agent, plugin, or developer requests to mutate platform/project MCP registries, freeze `@kb-labs/quality` debt ceilings, update `@kb-labs/qa` case baselines, or pass workflow approval steps | Queued as `operatorOnly: true` interaction in Studio **Activity → For you** (`403` for `kbl_pat_*`, CLI JWTs, and self-approvals in `secured` mode) | Verified human `browser-operator` reviews the diff/reference and approves or rejects in Studio Activity Center |
+
+## C3: Platform MCP Governance & Approvals
 
 <C4Diagram id="c3-mcp-governance" />
 
-- **Secret references only:** MCP configs accept `${KB_MCP_<NAME>}` references, never raw credentials or secret-bearing query strings.
-- **Target policy & DNS pinning:** In `secured` mode, `stdio` transports and loopback, private, link-local, CGNAT, NAT64, or metadata targets are blocked before connecting, and resolved DNS addresses are pinned to stop rebinding.
-- **Capability intersection:** Outbound `useMcp()` calls check `manifest grant ∩ caller RBAC / execution scope ∩ platform & project policy ∩ server tool allowlist`.
-- **Human-only approvals & personal connections:** MCP change proposals require `operatorOnly` confirmation in Activity Center. Personal `user`-scoped MCP servers are additive (`409 KB_CONFIG_CONFLICT` on ID shadowing) and are never inherited by PATs, workflows, cron, or webhooks.
+- **Secret references only:** MCP server definitions accept `${KB_MCP_<NAME>}` placeholders in `envRefs` and `headerRefs` (`KB_MCP_VAULT_*` and `KB_MCP_OAUTH_*` are reserved for host internals; plaintext tokens and secret query strings are rejected).
+- **SSRF & DNS pinning:** In `secured` mode, `stdio` transports and loopback, RFC 1918 private, link-local, CGNAT, NAT64, and cloud-metadata IP ranges fail closed before socket connect, with resolved DNS addresses pinned against rebinding.
+- **Four-way capability intersection:** Every outbound `useMcp()` call checks `manifest grant ∩ caller RBAC / ExecutionScope ∩ platform & project MCP policy ∩ server allowedTools`.
+- **Additive personal MCP servers:** User-scoped MCP servers cannot shadow project server IDs (`409 KB_CONFIG_CONFLICT`) and never propagate to `kbl_pat_*` tokens, workflows, cron jobs, or webhooks.
 
-## C4 — Inbound & Outbound MCP Tool Call Sequence
+## C4: Inbound & Outbound MCP Tool Call Sequence
 
 <C4Diagram id="c4-mcp-sequence" />
 
-## Marketplace trust & permission approval
+## Signing Keys & Secret Redaction
 
-- **Key-bound trust tiers:** Marketplace assigns `Official`, `Verified Org`, `Community`, `Trusted (local)`, and `Untrusted` tiers from verified signing keys rather than package name prefixes. Explicit local grants live outside `.kb/marketplace.lock` in `.kb/marketplace-trust.json` and automatically invalidate on version, digest, key, or permission drift.
-- **Execution gating:** Untrusted packages are blocked from `in-process` and `worker-pool` execution (`403 KB_AUTH_FORBIDDEN`) until explicitly trusted with `marketplace:trust` or executed inside verified `container` isolation.
-- **Permission diff approval:** Registry installs and permission-expanding updates plan against authoritative server metadata (`POST /api/v1/plugins/plan` for project scope, `/api/v1/marketplace/packages/plan` for platform scope) and fail closed with `409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED` until explicitly approved.
-
-## Secret redaction
-
-`kb-create` writes structured logs to `<dataDir>/logs/kb-create.jsonl` with mode `0600` and redacted causes. CLI envelopes, `kb-create doctor`, and `kb logs query` redact configured secret values before storage and display.
+- **Key-bound Marketplace tiers:** Trust tiers (`Official`, `Verified Org`, `Community`, `Trusted (local)`, `Untrusted`) derive from canonicalized Ed25519 SPKI signing keys and SRI digests rather than npm `@kb-labs/*` package name prefixes.
+- **End-to-end redaction:** `kb-create` writes logs and diagnostic dossiers (`0600`) with secret causes stripped. Platform loggers redact `kbl_pat_*`, `kbl_app_*`, `kbl_host_*`, `kbl_enroll_*`, Bearer tokens, and manifest `secret: true` fields across ring buffers, `IDocumentDatabase` logs, CLI envelopes, and agent event streams.

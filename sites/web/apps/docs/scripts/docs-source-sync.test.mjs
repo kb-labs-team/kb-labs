@@ -35,6 +35,11 @@ test('sdk-exports snapshot captures PR #1098 useMcp and IMcpClient', () => {
   assert.ok(rootEp);
   assert.ok(rootEp.exports.some((sym) => sym.name === 'useMcp' && sym.kind === 'value'));
   assert.ok(rootEp.exports.some((sym) => sym.name === 'IMcpClient' && sym.kind === 'type'));
+
+  const studioEp = sdkPkg.entrypoints.find((ep) => ep.subpath === './studio');
+  assert.ok(studioEp);
+  assert.ok(studioEp.exports.length > 0, '@kb-labs/sdk/studio should resolve wildcard exports from @kb-labs/studio-sdk');
+  assert.ok(generatedSources.codeSnippets?.['plugin-settings/generate-command.ts']?.includes('defineManifest'));
 });
 
 test('expands allowlisted NodePolicy and CommandExamples directives', () => {
@@ -48,11 +53,27 @@ test('expands allowlisted NodePolicy and CommandExamples directives', () => {
   assert.ok(renderedInput.includes(`--input='{"key":"value"}'`));
 });
 
-test('expands ErrorCatalog, CliReference, and SdkExports directives', () => {
+test('expands ErrorCatalog, CliReference, SdkExports, and compiled CodeSnippet directives', () => {
   const snapshots = { errorsCatalog, cliReference, sdkExports };
   assert.match(syncDocSources('<ErrorCatalog area="config" />', 'test.mdx', generatedSources, snapshots), /## config/);
   assert.match(syncDocSources('<CliReference group="marketplace" />', 'test.mdx', generatedSources, snapshots), /kb marketplace install/);
   assert.match(syncDocSources('<SdkExports package="@kb-labs/sdk" />', 'test.mdx', generatedSources, snapshots), /`useMcp`/);
+  assert.match(syncDocSources('<SdkExports package="@kb-labs/sdk-testing" />', 'test.mdx', generatedSources, snapshots), /## @kb-labs\/sdk-testing/);
+
+  const snippetOut = syncDocSources(
+    '<CodeSnippet src="plugin-settings/generate-command.ts" title="src/cli/commands/generate.ts" />',
+    'test.mdx',
+    generatedSources,
+    snapshots,
+  );
+  assert.match(snippetOut, /^```ts title="src\/cli\/commands\/generate\.ts"/);
+  assert.match(snippetOut, /defineManifest/);
+  assert.match(snippetOut, /useConfig<ReleaseNotesSettings>/);
+
+  assert.throws(
+    () => syncDocSources('<CodeSnippet src="../package.json" />', 'test.mdx', generatedSources, snapshots),
+    /Invalid CodeSnippet src/,
+  );
 });
 
 test('escapes MDX-unsafe placeholders outside backticks in ErrorCatalog', () => {

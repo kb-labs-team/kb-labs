@@ -1,0 +1,108 @@
+---
+title: "Plugin Capabilities"
+description: "Four self-contained kb.plugin/3 recipes: execution-scoped settings with useConfig, governed outbound MCP with useMcp, durable domain events, and caller quota checks."
+updatedAt: "2027-01-02"
+order: 4
+caseRefs: ["S-417", "S-428", "S-461", "S-502"]
+keywords: ["useConfig", "useMcp", "ctx.api.events.publish", "useQuotas", "isQuotaExceededError", "kb.plugin/3"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Not required"
+  prerequisites="Standalone kb.plugin/3 package (/en/build/first-plugin)"
+/>
+
+Once your standalone `kb.plugin/3` package builds and links cleanly, adopt individual platform capabilities by declaring explicit manifest contracts and calling `@kb-labs/sdk` hooks. Every recipe below works across `in-process`, `worker-pool`, and `container` IPC execution models without giving plugin code raw filesystem or credential access.
+
+## Recipe 1: Execution-scoped settings (`useConfig<T>()`)
+
+Declare a JSON Schema under `manifest.settings` so Studio automatically renders native controls under **Plugins -> Settings** without executing plugin code in the browser, and read the resolved snapshot inside handlers with `await useConfig<T>()`:
+
+<CodeSnippet src="plugin-settings/generate-command.ts" title="src/cli/commands/generate.ts" />
+
+How the platform resolves and governs plugin settings:
+
+- **8-layer scope precedence:** Effective values resolve in strict order: `manifest` -> `generated` -> `platform` -> `local` -> `container` -> `project` -> `overlay` -> `user`.
+- **`userOverridable` allowlist:** Only scalar dotted paths listed in `userOverridable` (here `['draftByDefault']`) can be personalized by individual users; shared project settings require `project-admin` (`plugins:write` + `plugin:<id>:access`) in `secured` mode.
+- **Live warm-runtime updates:** Saving settings in Studio sends an atomic `PATCH /api/v1/plugins/settings` with `expectedRevision` (`409 KB_CONFIG_CONFLICT` on concurrent edits, `400 KB_PLUGIN_SETTINGS_INVALID` on schema violations) and writes outside the project Git tree. Any in-flight request finishes with its initial immutable snapshot, while the next invocation on the warm `kb-project-runtime` reads the updated settings with zero host restart.
+- **Custom settings page:** If your plugin ships a dedicated Studio page, point `manifest.studio.settings: { pageId, query }` at that declared `StudioPageEntry` instead of using the generated form.
+
+Verify effective settings resolution from CLI:
+
+```bash
+kb release-notes generate
+```
+
+Expected output:
+
+```text
+Using prefix "v" (draft=true)
+```
+
+## Recipe 2: Governed outbound MCP (`useMcp()`)
+
+Do not bundle `@modelcontextprotocol/sdk`, inspect transport paths, or read `${KB_MCP_*}` environment secrets in plugin code. Grant `permissions.platform.mcp` in your manifest and call `useMcp()` from `@kb-labs/sdk`:
+
+```ts title="src/manifest.ts (outbound MCP grant)"
+permissions: {
+  platform: {
+    mcp: {
+      discover: true,
+      call: [{ serverId: 'github', tools: ['list_issues'] }],
+      propose: false,
+    },
+  },
+},
+```
+
+<CodeSnippet src="plugin-mcp/call-external-mcp.ts" title="src/cli/commands/issues.ts" />
+
+Every `listServers()`, `searchTools()`, and `callTool()` request enforces the 4-way intersection:
+
+```text
+manifest grant ∩ caller RBAC & execution scope ∩ platform & project policy ∩ server tool allowlist
+```
+
+Plugins missing `permissions.platform.mcp` fail closed over IPC with `KB_PERMISSION_DENIED`. Disabling a server or removing `list_issues` from the server allowlist blocks the very next `callTool()` immediately without restarting workers. See [Plugins & MCP](/en/use/plugins-and-mcp) for registering outbound MCP servers.
+
+## Recipe 3: Durable domain events (`exports.events` and `ctx.api.events.publish`)
+
+Cataloged domain events feed workflow triggers through the durable `EventInboxStore`. Declare versioned JSON Schemas in `exports.events`, grant owned namespaces in `permissions.platform.events.publish`, and publish over trusted host IPC with `ctx.api.events.publish()`:
+
+<CodeSnippet src="plugin-events/publish-domain-event.ts" title="src/cli/commands/publish.ts" />
+
+Invariants enforced on every event declaration and `publish()` call:
+
+- **Namespace ownership:** `permissions.platform.events.publish` accepts only namespaces owned by your plugin (`['release-notes.*']`). Reserved system prefixes (`marketplace.*`, `workflow.*`, `metering.*`, `system.*`, `sys.*`, `internal.*`) and foreign plugin namespaces fail closed at install or publish time with `KB_AUTH_FORBIDDEN`.
+- **Trusted provenance & idempotency:** Host IPC overwrites `source` (`"plugin:@acme/release-notes"`), `tenantId`, `projectId`, and lineage from the verified execution context. Concurrent or post-restart retries carrying the same `requestKey` and payload converge onto **1** durable event and **1** triggered workflow run; reusing `requestKey` with a different payload returns a typed conflict error.
+- **Fail-closed durability:** If the durable event publisher is unavailable, `ctx.api.events.publish()` throws `EventPublisherUnavailableError` (`KB_EVENT_PUBLISHER_UNAVAILABLE`) rather than silently dropping workflow triggers.
+
+## Recipe 4: Caller quota inspection and typed `429` handling
+
+As shown in `publishNotesCommand` above, `useQuotas().getStatus({ resource: 'llm' })` performs a read-only check of the caller's active meters (`settled`, `held`, `available`, and qualitative `parentHealth`) across the 10 governed resource surfaces (`llm`, `embeddings`, `vectorStore`, `storage`, `runtime.fs`, `documentDatabase`, `kvStore`, `notifier`, `eventBus`, `cache`) with zero reservation side effects.
+
+When a governed write or LLM completion hits a hard ceiling, catch and narrow the IPC-safe `ErrorEnvelopeError` with `isQuotaExceededError` and `toErrorEnvelope` from `@kb-labs/sdk`:
+
+```ts title="src/core/handle-quota-error.ts"
+import { isQuotaExceededError, toErrorEnvelope, useLLM } from '@kb-labs/sdk';
+
+export async function draftSummaryWithFallback(prompt: string): Promise<string> {
+  const llm = useLLM();
+  if (!llm) throw new Error('LLM capability is not bound');
+
+  try {
+    const res = await llm.complete(prompt, { maxTokens: 400 });
+    return res.content;
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      const { scopeType, metric, resetsAt, recoveryActions } = err.envelope.details;
+      return `Quota exhausted (${scopeType} ${metric}); resets at ${resetsAt} [${recoveryActions.join(', ')}]`;
+    }
+    throw toErrorEnvelope(err);
+  }
+}
+```
+
+Even when a project reaches `100%` of its storage, vector, or KV capacity quota, non-growing operations (`read`, `list`, `search`, `delete`, shrinking overwrites) and `ctx.platform.logger` remain exempt so cleanup jobs and audit logs never deadlock.

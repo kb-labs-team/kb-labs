@@ -2,17 +2,19 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.625rem 0.875rem;
-  margin-bottom: 1.5rem;
-  background: color-mix(in oklab, var(--accent) 8%, transparent);
-  border: 1px solid color-mix(in oklab, var(--accent) 20%, transparent);
+  padding: 0.6rem 0.875rem;
+  margin-bottom: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--line-strong);
   border-radius: 8px;
-  font-size: 0.875rem;
+  font-size: 0.84375rem;
   flex-wrap: wrap;
 }
 
 .icon {
   flex-shrink: 0;
+  color: var(--fg-subtle);
 }
 
 .text {
@@ -22,14 +24,15 @@
 }
 
 .cta {
-  color: var(--accent);
+  color: var(--fg);
   font-weight: 500;
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-strong);
   white-space: nowrap;
-  transition: color 0.12s;
+  transition: text-decoration-color 0.12s;
 }
 
 .cta:hover {
-  color: var(--accent-hover);
-  text-decoration: underline;
+  text-decoration-color: var(--fg);
 }

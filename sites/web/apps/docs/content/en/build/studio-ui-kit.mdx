@@ -1,18 +1,133 @@
 ---
 title: "Studio UI Kit"
-description: "Build consistent Studio plugin pages with shared components from @kb-labs/sdk/studio."
-updatedAt: "2026-12-25"
+description: "Build federated React 19 Studio V2 pages using @kb-labs/sdk/studio, localized dictionaries, manifest studio.pages registration, and @kb-labs/sdk/studio-build."
+updatedAt: "2027-01-02"
 order: 5
-caseRefs: ["S-003"]
-keywords: ["studio ui kit", "react components", "plugin ui"]
+caseRefs: ["S-003", "S-352"]
+keywords: ["@kb-labs/sdk/studio", "@kb-labs/sdk/studio-build", "UIPage", "useData", "usePluginI18n", "Module Federation"]
 ---
 
-Plugin pages in Studio import shared components through `@kb-labs/sdk/studio`, never Studio internal modules.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Not required"
+  prerequisites="Standalone kb.plugin/3 package (/en/build/first-plugin)"
+/>
 
-## Browse categories
+Plugins render native screens inside KB Labs Studio V2 as federated React 19 remotes. Pages import UI primitives, data hooks, and translation helpers exclusively from `@kb-labs/sdk/studio` so plugin layouts inherit Studio's theme tokens, density, and RBAC boundaries without coupling to internal shell modules.
+
+## 1. Build a page component with `@kb-labs/sdk/studio`
+
+Create a React 19 component using `UIPage`, `UIPageHeader`, `UICard`, `UIEmptyState`, `UIButton`, `useData`, and `usePluginI18n`:
+
+<CodeSnippet src="studio-ui/release-notes-page.tsx" title="src/studio/pages/ReleaseNotesPage.tsx" />
+
+How the component contracts work:
+
+- `UIPage` and `UIPageHeader` align page padding, title hierarchy, and the single header action slot (`actions`) with Studio's visual system (`S-352`). Keep at most one primary CTA in the page header.
+- `useData<ReleaseNotesStatus>('/v1/plugins/@acme/release-notes/status')` fetches your plugin's REST route through the active Gateway session and exposes `data`, loading/error state, and `refetch()`.
+- `usePluginI18n('@acme/release-notes')` resolves localized keys (`t('page.title')`) from the verified translation bundle declared by your plugin, falling back cleanly when a locale key is absent.
+- `UIEmptyState` pairs an honest absence message with clear context instead of rendering blank cards or raw error codes.
+
+## 2. Add `locales/en.json` and `locales/ru.json`
+
+Store flat or dot-nested JSON translation catalogs under `locales/` matching every key passed to `t(...)`:
+
+```json title="locales/en.json"
+{
+  "page.title": "Release Notes",
+  "page.subtitle": "Inspect tag prefix rules and recently generated changelogs.",
+  "actions.refresh": "Refresh",
+  "recent.heading": "Recent tags",
+  "recent.emptyTitle": "No tags generated yet",
+  "recent.emptyDesc": "Run kb release-notes generate to create the first release summary."
+}
+```
+
+```json title="locales/ru.json"
+{
+  "page.title": "Список изменений",
+  "page.subtitle": "Префиксы тегов и недавно собранные релизные сводки.",
+  "actions.refresh": "Обновить",
+  "recent.heading": "Последние теги",
+  "recent.emptyTitle": "Тегов пока нет",
+  "recent.emptyDesc": "Запустите kb release-notes generate, чтобы собрать первую сводку."
+}
+```
+
+## 3. Register `studio.pages` in your `kb.plugin/3` manifest
+
+Add `i18n.locales` and the `studio` V2 block (`version: 2`, `remoteName`, `pages`, `menus`) to `defineManifest`:
+
+```ts title="src/manifest.ts (Studio V2 registration)"
+import { defineManifest } from '@kb-labs/sdk';
+
+export const manifest = defineManifest({
+  schema: 'kb.plugin/3',
+  id: '@acme/release-notes',
+  version: '0.1.0',
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+  studio: {
+    version: 2,
+    remoteName: 'releaseNotesPlugin',
+    pages: [
+      {
+        id: 'release-notes.overview',
+        title: 'Release Notes',
+        icon: 'FileTextOutlined',
+        route: '/release-notes',
+        entry: './ReleaseNotesPage',
+        order: 10,
+      },
+    ],
+    menus: [
+      {
+        id: 'release-notes.nav',
+        label: 'Release Notes',
+        icon: 'FileTextOutlined',
+        target: 'release-notes.overview',
+        order: 10,
+      },
+    ],
+  },
+});
+```
+
+Every `entry` in `studio.pages` (`'./ReleaseNotesPage'`) must match a key in `exposes` inside your Module Federation build config. If this page also serves as your plugin's custom configuration view, add `settings: { pageId: 'release-notes.overview', query: { view: 'settings' } }` under `studio`.
+
+## 4. Bundle the federated remote with `@kb-labs/sdk/studio-build`
+
+Configure Rspack Module Federation at the package root using `createStudioRemoteConfig` from `@kb-labs/sdk/studio-build`. Import `@kb-labs/sdk/studio-build` **only** in build scripts, never inside React runtime components:
+
+```js title="rspack.studio.config.mjs"
+import { createStudioRemoteConfig } from '@kb-labs/sdk/studio-build';
+
+export default await createStudioRemoteConfig({
+  name: 'releaseNotesPlugin',
+  exposes: {
+    './ReleaseNotesPage': './src/studio/pages/ReleaseNotesPage.tsx',
+  },
+});
+```
+
+`createStudioRemoteConfig` shares React 19, React Router, and `@kb-labs/sdk/studio` singletons (`STUDIO_SHARED_DEPS`) with the Studio host and emits the remote entry bundle validated by `pnpm run verify`.
+
+## 5. Verify the Studio remote
+
+Run the package verification script (which fails closed if `dist/manifest.json` or the Studio remote bundle is missing or empty), sync Marketplace metadata, and inspect the Studio registry endpoint:
+
+```bash
+pnpm run verify
+kb marketplace sync --scope project
+curl -sS http://127.0.0.1:4000/api/v1/studio/registry | grep releaseNotesPlugin
+```
+
+Note that Studio withholds untrusted third-party UI remotes until an operator explicitly grants trust (`kb marketplace trust grant <pkg> --dev-path` for local links, or **Trust this version** in Studio Marketplace for unsigned registry packages).
+
+## Browse UI Kit categories
+
+Explore every exported component, prop table, and live interactive preview in [Studio UI Kit Reference](/en/reference/ui-kit):
 
 <UiKitCategories />
-
-## Props and live previews
-
-Open [Studio UI Kit Reference](/en/reference/ui-kit) for component descriptions, prop manifests, and live previews generated from `@kb-labs/sdk/studio/catalog`.

@@ -8,6 +8,7 @@ status: active
 release: false
 modes: [local, secured]
 surfaces: [cli, api, studio, agent]
+doc_targets: [use/code-quality, plugins/quality/README.md]
 ---
 
 ## User value

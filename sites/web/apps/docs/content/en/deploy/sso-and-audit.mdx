@@ -1,0 +1,148 @@
+---
+title: "SSO, Private Perimeter & Audit"
+description: "Configure OIDC and socket-verified Trusted Proxy SSO, JIT provisioning, IdP group role sync, Tier-1 plugin perimeters, and actor-attributed audit logs."
+updatedAt: "2027-01-02"
+order: 4
+maturity: "beta"
+caseRefs: ["S-398", "S-399", "S-401", "S-402", "S-403", "S-479"]
+keywords: ["oidc", "sso", "trusted proxy", "jit provisioning", "idp group mapping", "audit logs", "plugin rbac"]
+---
+
+<ContextPassport
+  appliesTo="Team · Enterprise"
+  role="system:owner"
+  apiKey="Not required (IdP client secret in env)"
+  prerequisites="Secured Gateway (/en/deploy/team-access)"
+/>
+
+KB Labs separates upstream **identification** (OIDC, SAML/LDAP `IAuthAdapter` packages, or socket-verified reverse-proxy assertions) from platform **account resolution, project RBAC, and durable audit logging**. Modifying `gateway.auth.providers` requires `owner-reauthenticated` step-up (`409 KB_AUTH_OWNER_PROTECTED` for secondary `org-admin`).
+
+## Configure OIDC & Trusted Proxy Providers
+
+Configure built-in `oidc` or external `IAuthAdapter` packages under `gateway.auth` in `.kb/kb.config.jsonc` (or `/app/.kb/kb.config.override.json`):
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "gateway": {
+    "access": { "mode": "secured" },
+    "auth": {
+      "trustedProxyCidrs": ["10.20.0.10/32", "fd00:10:20::10/128"],
+      "provisioning": {
+        "mode": "jit",
+        "allowedDomains": ["acme.com"],
+        "requiredGroups": ["engineering"],
+        "defaultOrgRoleId": "org-member"
+      },
+      "providers": {
+        "corp-oidc": {
+          "type": "oidc",
+          "id": "corp-oidc",
+          "issuer": "https://idp.acme.com",
+          "clientId": "kb-labs-studio",
+          "clientSecretEnv": "OIDC_CLIENT_SECRET",
+          "scopes": ["openid", "email", "profile"],
+          "pkce": true,
+          "assurance": { "allowVerifiedEmailLinking": false }
+        },
+        "corp-proxy": {
+          "type": "@acme/kb-auth-trusted-proxy",
+          "headerName": "x-amzn-oidc-data",
+          "upstreamLogoutUrl": "https://sso.acme.com/logout"
+        }
+      }
+    }
+  }
+}
+```
+
+Security invariants enforced at the Gateway perimeter:
+
+- **OIDC & `IAuthAdapter` supply-chain gates:** Built-in `oidc` requires an `https://` `issuer`, pins `RS256` / `ES256` signatures, checks `email_verified === true`, and reads secrets via `clientSecretEnv`. External `IAuthAdapter` packages pass a 7-day release-age cooldown (`minimumReleaseAgeMinutes: 10080`), Subresource Integrity checks, and install-script blocking before loading. Each provider receives an immutable `providerNamespaceId` so changing `issuer` never silently inherits prior `externalId` links.
+- **Socket-verified Trusted Proxy (`request` flow):** Gateway matches `gateway.auth.trustedProxyCidrs` strictly against `request.raw.socket.remoteAddress` (ignoring `X-Forwarded-For`). Untrusted peers or conflicting dual cookie/proxy identities fail closed with `401 KB_AUTH_REQUIRED`. Browser mutations under `proxy-session` still enforce same-origin `Origin` + `X-CSRF-Token`, and IAM changes require interactive step-up.
+
+Verify public provider metadata and authenticate CLI sessions via loopback PKCE ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252)) or headless device flow ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)):
+
+```bash
+curl -fsS https://kb.acme.com/auth/providers
+kb auth login --gateway-url https://kb.acme.com --sso --provider corp-oidc
+kb auth login --gateway-url https://kb.acme.com --device --provider corp-oidc
+```
+
+Expected `/auth/providers` response returns HTTP `200` with `id`, `kinds`, and `displayName` descriptors and zero secrets.
+
+## JIT Provisioning & IdP Group Role Mapping
+
+- **Invite-only vs JIT:** `mode: "invite-only"` rejects uninvited SSO users with zero database writes; passwordless invites require `emailVerified === true` and revalidate `approvedPermissionsSnapshot`. `mode: "jit"` atomically creates one `User` + `(providerNamespaceId, externalId)` binding on first verified login matching `allowedDomains` and `requiredGroups` (never granting `system:owner` or `org-admin`).
+- **Collision-safe email updates:** Identities bind to immutable `(tenantId, providerNamespaceId, externalId)`. If an upstream email collides with another local user, Gateway never merges accounts; it records `conflictStatus: "email_collision"` and logs a security audit event.
+- **IdP group synchronization:** Map upstream groups to org or project roles (`iam:idp-mappings:manage`, bounded by the caller's Privilege Ceiling and never targeting `system:owner`):
+
+```bash
+curl -fsS -X POST https://kb.acme.com/auth/idp-mappings \
+  -H "Cookie: kb_access=$KB_ACCESS; kb_csrf=$KB_CSRF" \
+  -H "Origin: https://kb.acme.com" \
+  -H "X-CSRF-Token: $KB_CSRF" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "providerNamespaceId": "ns_corp_oidc",
+    "externalGroupId": "payments-leads",
+    "scopeType": "project",
+    "projectId": "prj_payments",
+    "roleId": "project-admin",
+    "requireFreshClaims": true
+  }'
+```
+
+Synced bindings carry `originType: "idp-sync"` and expire at `lastAuthoritativeGroupsAt + maxGroupClaimAgeMs` (24h default). Removing a group upstream or disabling the mapping revokes only that `originRef` grant and increments `policyRevision`.
+
+## Private Projects & Two-Tier Plugin Perimeter
+
+1. **Private project exclusions:** Switching a project to **Private** (`mode: "explicit"`) in `/projects/:projectId/access` blocks inherited organization access. Explicit exclusions set `blockIdpSync: true`, overriding both org defaults and IdP group mappings (`system:owner` and `org-admin` retain global administration).
+2. **Tier-1 binary plugin perimeter (`plugin:<pluginId>:access`):** Synthesized for every installed plugin and enforced across Studio navigation (`<ForbiddenPage />`), `/plugins/*/widgets/*` bundles, REST/SSE/WS routes, CLI execution, and MCP `tools/list` + `tools/call`. Manage per-role grants at `/admin/roles`.
+3. **Tier-2 granular plugin permissions (`plugin:<pluginId>:<slug>`):** Declared in `ManifestV3.rbac.permissions` and enforced via surface `requiredPermissions` or `ctx.caller.requirePermission('<slug>')`.
+
+## Unified Actor-Attributed Audit Trail
+
+Security audit events and operational logs share a single durable `logs` collection in `IDocumentDatabase`:
+
+- **Spoof-proof `origin: "platform"` provenance:** Auth, RBAC, Marketplace, MCP (`mcp.tool.call` confirmed before response), and Workflow workers record `actorType`, `actorId`, `actorLabel`, `credentialId`, `executorType`, `targetId`, `targetLabel`, `{ added, removed }` permission diffs, and `outcome` (`success | denied | failure`). Plugin code calling `ctx.platform.logger` is stamped `origin: "plugin"` and cannot forge `origin: "platform"` or `actorId`.
+- **Declarative retention rules:** Keep audit events longer than routine logs in `.kb/kb.config.jsonc`:
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "platform": {
+    "adapterOptions": {
+      "logPersistence": {
+        "retention": {
+          "defaultMaxAgeMs": 604800000,
+          "rules": [
+            { "event": "auth.*", "maxAgeMs": 7776000000 },
+            { "event": "rbac.*", "maxAgeMs": 7776000000 },
+            { "event": "mcp.*", "maxAgeMs": 7776000000 },
+            { "event": "plugin.*", "maxAgeMs": 7776000000 },
+            { "event": "workflow.*", "maxAgeMs": 2592000000 }
+          ]
+        }
+      }
+    }
+  }
+}
+```
+
+<StudioScreen
+  id="admin-audit"
+  route="/admin/audit"
+  title="Unified Security & Operations Audit"
+  layout="drawer"
+  highlights="Filter by actor, project, time range, and presets (Denials, Access & RBAC, Plugins & Tasks)|Drawer with RBAC permission diffs, credentialId, and pinned investigation link|Export JSON and jump to correlated technical logs (gated on logs:read)"
+  caption="Inspect actor-attributed events across Studio, CLI, MCP, and Workflows in Administration → Audit."
+/>
+
+Query or export persisted audit records via CLI or REST (`audit:read` required; `project-admin` callers see only their assigned `projectId`):
+
+```bash
+kb logs query --origin platform --event "rbac.*" --outcome success --limit 20 --json
+curl -fsS "https://kb.acme.com/api/v1/admin/logs?origin=platform&outcome=denied&limit=50" \
+  -H "Authorization: Bearer $ADMIN_CLI_JWT"
+```
+
+Expected output returns paginated `origin: "platform"` records ordered by `(timestamp DESC, logId DESC)` with zero secrets or MCP tool arguments.

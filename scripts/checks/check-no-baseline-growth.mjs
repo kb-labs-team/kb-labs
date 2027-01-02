@@ -14,6 +14,7 @@ export const GUARDED_BASELINES = [
   'plugins/qa/src/core/cases/release-claim-baseline.json',
   'scripts/checks/boundary-exceptions.json',
   'scripts/checks/e2e-mock-burnlist.json',
+  'scripts/checks/qa-missing-doc-targets-baseline.json',
   'scripts/checks/qa-release-false-baseline.json',
   'scripts/checks/studio-ui-kit-baseline.json',
   'scripts/checks/test-pyramid-baseline.json',
@@ -87,6 +88,19 @@ export function compareGuardedBaseline(relPath, beforeObj, afterObj) {
         if (!beforeSet.has(cmd)) {
           issues.push(issue(relPath, `New uncovered command "${cmd}" added to baseline for "${pluginKey}".`));
         }
+      }
+    }
+    return issues;
+  }
+
+  if (relPath === 'scripts/checks/qa-missing-doc-targets-baseline.json') {
+    const idOf = (entry) => (typeof entry === 'string' ? entry : entry?.id);
+    const beforeSet = new Set((beforeObj?.entries ?? []).map(idOf).filter(Boolean));
+    for (const entry of afterObj?.entries ?? []) {
+      const id = idOf(entry);
+      if (!id) continue;
+      if (!beforeSet.has(id)) {
+        issues.push(issue(relPath, `New scenario without doc_targets added to qa-missing-doc-targets-baseline.json (unconditionally shrink-only): "${id}".`));
       }
     }
     return issues;

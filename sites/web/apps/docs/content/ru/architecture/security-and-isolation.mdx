@@ -1,52 +1,64 @@
 ---
 title: "Безопасность и изоляция"
-description: "C3 схемы трёхосевого контроля прав, бэкендов исполнения и управления MCP, плюс C4 последовательность входящего и исходящего вызова MCP."
-updatedAt: "2026-12-26"
-sourceHash: "8642cc21381d"
-order: 4
+description: "C3 трёхосевая модель доверия, 4 платформенных гейта контроля, бэкенды исполнения, политика целей MCP и C4 последовательность вызовов MCP."
+updatedAt: "2027-01-02"
+sourceHash: "58bf896ff16f"
+order: 3
 caseRefs: ["S-270", "S-369", "S-428", "S-433"]
-keywords: ["kb.plugin/3", "kbl_pat", "режимы исполнения", "безопасность mcp", "c3 схема", "c4 последовательность"]
+keywords: ["kb.plugin/3", "гейты безопасности", "PermissionDiffGate", "dev-path", "режимы исполнения", "безопасность mcp"]
 ---
 
-Контейнер изолирует файловую систему, но не мешает валидному токену внутри него ударить по проду. В KB Labs работают три ортогональных оси контроля (**RBAC вызывающего**, **манифест прав плагина** и прозрачный **`ExecutionScope`**), а для недоверенного кода доступны усиленные OCI-контейнеры.
+Контейнер изолирует файловую систему, но не мешает валидному токену внутри него изменить продакшен. В KB Labs каждый вызов проходит пересечение трёх ортогональных осей рантайма (`Caller RBAC`, `Manifest Capability Governance` и прозрачного `ExecutionScope`), четырёх явных гейтов подтверждения человеком и усиленных OCI-контейнеров для недоверенного кода.
 
-## C3 — Исполнение плагинов и 3 оси доверия
+## C3: Исполнение плагинов и 3 оси доверия
 
 <C4Diagram id="c3-execution" />
 
-### Режимы исполнения
+Любой запуск обязан пройти все три оси независимо:
 
-`core/plugin-execution-factory/src/factory.ts` выбирает один из трёх активных бэкендов (`auto` берёт `worker-pool` в контейнерах/Kubernetes и `in-process` локально; отдельный `subprocess` заменён на `worker-pool`):
+1. **Ось B (`Caller RBAC`):** проверяет, что субъект (`browser-operator`, `cli-session`, `kbl_pat_*`, `kbl_app_*` или `AutomationGrant`) владеет правом `plugin:<id>:access` и гранулярными `requiredPermissions` на текущей `policyRevision`.
+2. **Ось A (`Manifest Capability Governance`):** оборачивает слоты `ADAPTER_REGISTRY` согласно `PermissionSpec` манифеста `kb.plugin/3`, подменяя неразрешённые адаптеры заглушками отказа (`createDeniedService`). Даже `system:owner` (`*`) никогда не обходит ось A.
+3. **Ось C (`ExecutionScope`):** прозрачно добавляет префикс `v1/t:<tenant>/p:<project>/pl:<plugin>/` к ключам кэша, файлам, пространствам векторов и SHA-256 коллекциям БД, блокируя системные префиксы `sys__*` и `auth:*`.
 
-| Режим | Изоляция | Для какого кода |
+### Бэкенды исполнения
+
+`core/plugin-execution-factory/src/factory.ts` распределяет вызовы по трём активным бэкендам (`auto` выбирает `worker-pool` в контейнерах/Kubernetes и `in-process` локально; устаревший режим `subprocess` удалён):
+
+| Режим | Граница изоляции | Назначение |
 | --- | --- | --- |
-| `in-process` | Тот же процесс Node.js с ALS `platformContext` | Доверенный код (быстрый CLI и локальные задачи) |
-| `worker-pool` | Пул дочерних воркеров через allowlist IPC | Параллельность и изоляция сбоев для доверенного кода |
-| `container` | Усиленная OCI-песочница (`kb-sandbox-runner`, UID `10001`, `--read-only`, `--cap-drop=ALL`, `--network=none`, защита `.git/hooks` и `.kb`) | Дополнительный рубеж для недоверенного или стороннего кода |
+| `in-process` | Тот же процесс Node.js с `AsyncLocalStorage` `platformContext` | Доверенные официальные или явно одобренные локальные плагины |
+| `worker-pool` | Пул дочерних процессов поверх белого списка `StdioPlatformServer` IPC | Параллельность и изоляция падений для доверенных плагинов |
+| `container` | Усиленная OCI-ячейка (`kb-sandbox-runner`, UID `10001`, `--read-only`, `--cap-drop=ALL`, `--network=none`, read-only оверлеи `.git/hooks` и `.kb`) | Изоляция стороннего или недоверенного кода |
 
 <Callout type="warning">
-Режимы `in-process` и `worker-pool` дают кооперативный контроль для доверенного кода. Недоверенные плагины запускайте только в режиме `container`.
+Режимы `in-process` и `worker-pool` дают кооперативный контроль возможностей для доверенных пакетов. Недоверенные пакеты запускайте строго в режиме `container`.
 </Callout>
 
-## C3 — Реестр MCP, права `useMcp()` и подтверждения
+## Четыре гейта платформенного контроля
+
+KB Labs разделяет доверие к локальной разработке, расширение прав манифеста, интерактивные действия агентов и асинхронные заявки на изменение конфигурации на четыре отдельных гейта:
+
+| Гейт | Триггер и поверхность | Сигнал блокировки / ожидания | Как подтверждается |
+| --- | --- | --- | --- |
+| **`Developer Trust Gate`** | Линковка локальной папки плагина (`kb marketplace link`) в топологии `local` для запуска в `in-process` / `worker-pool` | Исполнение поставлено на паузу (`403 KB_AUTH_FORBIDDEN`); в режиме `secured` линковка полностью запрещена (`403`) | Оператор выполняет `kb marketplace trust grant <pkg> --dev-path` (запись в `.kb/marketplace-trust.json` вне `marketplace.lock`; сбрасывается при смене пути или прав) |
+| **`PermissionDiffGate`** | Установка пакета из Marketplace или обновление с расширением `PermissionSpec` (`POST /api/v1/plugins/plan` или `/api/v1/marketplace/packages/plan`) | Отказ `409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED` со структурированным диффом прав | Администратор подтверждает дифф в Studio Marketplace или передаёт `--approve-permissions` в `kb marketplace install` / `update` |
+| **`Agent Tool Approval`** | Выполнение инструментов и команд в `@kb-labs/agents` (`Tool access: Ask \| Auto \| Full`; заблокированные `Read-only` чаты учитываются отдельно) | Ожидание подтверждения в треде (или отказ в headless CLI, где `--tool-policy=auto` запрещён) | **`Ask`**: разово (`Y`), на сессию (`This chat`) или привязанное к `userId` право `This project`. **`Auto`**: чтение, обычные правки и direct-argv (`shell: false`) read-only команды идут без вызова LLM; команды сборки/тестов требуют 1-клик доверия на чат и сбрасываются при правке манифестов сборки. **`Full`**: разрешает рабочие инструменты в рамках RBAC и манифеста |
+| **`Activity Center Proposals`** | Заявки агента, плагина или разработчика на изменение реестра MCP, заморозку потолков долга `@kb-labs/quality`, обновление кейсов `@kb-labs/qa` или шаги согласования Workflow | Заявка `operatorOnly: true` в очереди Studio **Activity → For you** (`403` для `kbl_pat_*`, CLI JWT и самоподтверждения в `secured`) | Живой оператор `browser-operator` проверяет дифф в Studio Activity Center и одобряет либо отклоняет запрос |
+
+## C3: Реестр MCP, права `useMcp()` и подтверждения
 
 <C4Diagram id="c3-mcp-governance" />
 
-- **Только ссылки на секреты:** в конфигах MCP допустимы `${KB_MCP_<NAME>}`, но не сырые токены и не секреты в query-строке URL.
-- **Политика целей и DNS pinning:** в режиме `secured` транспорты `stdio`, loopback, приватные, link-local, CGNAT, NAT64 и metadata-адреса блокируются до соединения, а разрешённые IP пинятся от DNS rebinding.
-- **Пересечение прав:** каждый вызов `useMcp()` проверяет `manifest grant ∩ caller RBAC / execution scope ∩ platform & project policy ∩ server tool allowlist`.
-- **Подтверждения и личные подключения:** запросы на изменение MCP требуют решения `operatorOnly` в Activity Center. Личные `user`-серверы аддитивны (перекрытие общего ID возвращает `409 KB_CONFIG_CONFLICT`) и не наследуются токенами `kbl_pat_*`, воркфлоу, cron и Webhook.
+- **Только ссылки на секреты:** описания MCP-серверов принимают плейсхолдеры `${KB_MCP_<NAME>}` в `envRefs` и `headerRefs` (префиксы `KB_MCP_VAULT_*` и `KB_MCP_OAUTH_*` зарезервированы за хостом; сырые токены и секреты в URL отклоняются).
+- **Защита от SSRF и DNS pinning:** в режиме `secured` транспорт `stdio`, а также loopback, приватные подсети RFC 1918, link-local, CGNAT, NAT64 и облачные metadata-адреса блокируются до открытия сокета, а разрешённые IP закрепляются против DNS rebinding.
+- **Четырёхстороннее пересечение прав:** вызов `useMcp()` проверяет `manifest grant ∩ caller RBAC / ExecutionScope ∩ platform & project MCP policy ∩ server allowedTools`.
+- **Аддитивные личные MCP-серверы:** пользовательские серверы не могут перекрыть ID проектного сервера (`409 KB_CONFIG_CONFLICT`) и не наследуются токенами `kbl_pat_*`, Workflow, cron и Webhook.
 
-## C4 — Последовательность входящего и исходящего вызова MCP
+## C4: Последовательность входящего и исходящего вызова MCP
 
 <C4Diagram id="c4-mcp-sequence" />
 
-## Доверие Marketplace и подтверждение прав
+## Ключи подписи и маскирование секретов
 
-- **Уровни доверия по ключу подписи:** Marketplace назначает уровни `Official`, `Verified Org`, `Community`, `Trusted (local)` и `Untrusted` по проверенным ключам подписи, а не по префиксу имени пакета. Явные локальные одобрения хранятся вне `.kb/marketplace.lock` в `.kb/marketplace-trust.json` и автоматически сбрасываются при изменении версии, дайджеста, ключа или прав.
-- **Блокировка исполнения:** недоверенные пакеты не запускаются в `in-process` и `worker-pool` (`403 KB_AUTH_FORBIDDEN`), пока администратор не выдаст доверие (`marketplace:trust`) или не будет подтверждена изоляция `container`.
-- **Подтверждение расширения прав:** установка из реестра и обновления с новыми правами сначала строят план по авторитетным метаданным сервера (`POST /api/v1/plugins/plan` для проекта, `/api/v1/marketplace/packages/plan` для платформы) и отклоняются с `409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED` до явного подтверждения.
-
-## Маскирование секретов
-
-`kb-create` пишет журнал в `<dataDir>/logs/kb-create.jsonl` с правами `0600` и скрытыми причинами ошибок. Конверты CLI, `kb-create doctor` и `kb logs query` маскируют секреты до сохранения и вывода.
+- **Доверие по криптографическим ключам:** уровни `Official`, `Verified Org`, `Community`, `Trusted (local)` и `Untrusted` определяются канонизированными публичными ключами Ed25519 SPKI и SRI-хешами, а не префиксом имени npm-пакета `@kb-labs/*`.
+- **Сквозная очистка логов:** `kb-create` пишет логи и диагностические досье с правами `0600` без секретных значений. Логгеры платформы маскируют `kbl_pat_*`, `kbl_app_*`, `kbl_host_*`, `kbl_enroll_*`, Bearer-токены и поля манифеста с `secret: true` во всех буферах, БД логов, конвертах CLI и потоках событий агентов.

@@ -1,25 +1,38 @@
 ---
 title: "Architecture"
-description: "C1–C4 architecture blueprint of KB Labs: system context, container topology, execution & MCP components, and critical runtime sequences."
-updatedAt: "2026-12-26"
-order: 1
-caseRefs: ["S-054", "S-193"]
-keywords: ["kb labs architecture", "c4 model", "capability gateway", "self-hosted", "technical evaluation"]
+description: "Why and when to use KB Labs, plus the C1-C4 blueprint across host-managed installs, 8 GHCR container images (Compose & Kubernetes), and optional kb-host-agent workers."
+updatedAt: "2027-01-02"
+order: 0
+caseRefs: ["S-054", "S-193", "S-267"]
+keywords: ["kb labs architecture", "c4 model", "ghcr containers", "kubernetes helm", "capability gateway", "self-hosted", "why kb labs"]
 ---
 
-KB Labs is self-hosted infrastructure for AI agents and developer automation, licensed under Apache-2.0. This section documents the real runtime architecture using interactive **C1–C4 diagrams** traced directly from the codebase.
+KB Labs is self-hosted infrastructure for AI agents, developer workflows, and internal platform tools, licensed under Apache-2.0. It runs from the same `kb.plugin/3` contracts across **both host-managed installs (`kb-create`) and an 8-container GHCR stack (`Docker Compose` / `Kubernetes Helm`)**, with optional outbound-only `kb-host-agent` worker nodes.
 
-## C1 — System Context
+## Why & When You Need KB Labs
+
+KB Labs solves four operational problems that appear as soon as coding agents move beyond a single ad-hoc terminal session:
+
+1. **Governed MCP & plugin catalog:** Exposes project-scoped Streamable HTTP MCP endpoints with `kbl_pat_*` tokens, `PermissionDiffGate` checks for Marketplace installs, and outbound MCP SSRF/DNS-pinning policies.
+2. **Zero-footprint repository automation:** Registers existing Git repos without polluting them with `.kb/` directories, runs YAML workflows, cron schedules, and Activity Center human approvals.
+3. **Flexible execution & container delivery:** Starts locally on SQLite/FS in minutes (`kb-create`), or deploys as **8 official OCI containers from `ghcr.io/kb-labs-team/*`** via Docker Compose or Helm (`deploy/helm/kb-labs-platform/`), optionally paired with remote `kb-host-agent` workers.
+4. **Unified Capability Gateway & cost control:** Authenticates external apps (`APP_ID` + `kbl_app_*`) through the same RBAC, `ExecutionScope`, swappable `IPlatformAdapters`, and `femto_usd` budget ledger as internal plugins.
+
+| Situation | Recommended Path | Why |
+| --- | --- | --- |
+| **Quick single-repo weekend prototype** | Skip KB Labs | Running Claude Code, Codex, or Cursor directly is simpler when no shared runtime, policies, or workflows are needed. |
+| **Solo developer across multiple repos** | Host-managed (`local`) | Zero-API-key startup on macOS/Linux SQLite, 1-click MCP connect, and local CLI runners without Docker. |
+| **Engineering team (single server)** | Host-managed VPS (`kb-create`) or **Docker Compose (`GHCR`)** | Shared `secured` Gateway, 7 RBAC roles, central provider keys, invites, and online backups. |
+| **Cloud / GitOps / Kubernetes platform** | **GHCR Containers (`Compose` or `Helm Beta`)** | Immutable versioned/digest-pinned images, read-only ConfigMap/override mounts, and `${VAR}` boot-time secret checks. |
+| **Regulated / multi-node org** | Containers + Enterprise axes + **`kb-host-agent` Fleet** | OIDC/Proxy SSO, `/admin/audit`, external MongoDB/Redis/Qdrant/S3, hardened `kb-sandbox-runner` cells, and quotas. |
+
+## C1: System Context
 
 <C4Diagram id="c1-context" />
 
-## Explore C2–C4 diagrams
+## C2-C4 Architecture Guides
 
-- [Runtime, Containers & Gateway](/en/architecture/runtime-and-gateway) — **C2** container topology (`kb-host`, lazy `kb-project-runtime` behind the FD-3 guard, local SQLite/FS defaults, and `kb-host-agent` / `kb-node` remote execution plane) plus the **C4** staged adapter config & two-phase async host restart sequence.
-- [Distributed Execution & Node Fleet](/en/architecture/distributed-nodes) — **C3** Control Plane vs Execution Plane split (`workspace: "none"` vs pull-leases) and **C4** node enrollment, Docker capsule execution, and epoch-fenced failover sequence.
-- [Security & Isolation](/en/architecture/security-and-isolation) — **C3** plugin execution & 3-axis trust boundary, **C3** platform MCP governance & approvals, and the **C4** inbound/outbound MCP call sequence.
-- [License & Roadmap](/en/architecture/licensing-and-roadmap) — Apache-2.0 licensing, `TRADEMARK.md`, and availability across Local, Team, and Enterprise deployments.
-
-## When you do not need KB Labs
-
-For a quick solo prototype, using Claude Code or Cursor directly is simpler. KB Labs fits when multiple agents, repositories, or teammates need shared tools, scoped credentials, approvals, and repeatable workflows.
+- [Runtime, Containers & Gateway](/en/architecture/runtime-and-gateway): **C2** topologies for **both** the **8-image GHCR Container Stack** (`Compose` / `Helm`, ADR-0037) and **Host-Managed Runtime** (`kb-host` + lazy `kb-project-runtime`), the full **8+2 GHCR image matrix**, runtime `${VAR}` config injection, cloud-swappable adapters, and the **C4** staged two-phase restart sequence.
+- [Distributed Execution & Node Fleet (`Beta`)](/en/architecture/distributed-nodes): **C3** Control Plane vs Execution Plane split (`workspace: "none"` vs durable pull-leases) and the **C4** enrollment, hardened Docker capsule execution, and epoch-fenced failover sequence.
+- [Security & Isolation](/en/architecture/security-and-isolation): **C3** 3-axis plugin trust boundary, the 4 platform governance gates (`Developer Trust Gate`, `PermissionDiffGate`, `Agent Tool Approval`, and `Activity Center Proposals`), **C3** platform MCP governance, and the **C4** inbound/outbound MCP tool sequence.
+- [Licensing & Maturity](/en/architecture/licensing-and-roadmap): Apache-2.0 source licensing, `KBPL-1.1` official adapter package metadata, `TRADEMARK.md` brand rules, the **Core 4 + Official 3** plugin lineup, and shipped `Stable` vs `Beta` maturity tiers across host and container deployments.

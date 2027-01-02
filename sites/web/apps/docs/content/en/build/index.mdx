@@ -1,19 +1,66 @@
 ---
 title: "Build on KB Labs"
-description: "Pick one of four extension entry points: YAML workflows, kb.plugin/3 plugins, typed adapters, or Studio UI pages."
-updatedAt: "2026-12-25"
-order: 1
+description: "Pick the right integration or extension contract: Gateway client SDK, YAML workflows, kb.plugin/3 plugins, Studio UI pages, custom adapters, or Marketplace publishing."
+updatedAt: "2027-01-02"
+order: 0
 caseRefs: ["S-002", "S-003", "S-346", "S-428"]
-keywords: ["kb labs sdk", "kb.plugin/3", "useConfig", "useMcp", "custom adapter"]
+keywords: ["kb labs sdk", "platform-client", "kb.plugin/3", "useConfig", "useMcp", "kb.adapter/1"]
 ---
 
-Extension points stay separate so you only learn the contract your task requires:
+KB Labs separates integration and extension contracts so you only adopt the surface your job requires. Use the table below to choose the smallest contract that solves your task.
 
-| Goal | Guide | Primary contract |
-| --- | --- | --- |
-| Automate repo steps in YAML | [First Workflow](/en/build/first-workflow) | Workflow YAML spec |
-| Ship CLI commands, REST routes, MCP tools, or call external MCP servers | [First Plugin](/en/build/first-plugin) | `@kb-labs/sdk` + `kb.plugin/3` |
-| Swap an LLM, cache, DB, or storage backend | [First Adapter](/en/build/first-adapter) | `@kb-labs/sdk/adapters` |
-| Build a UI page inside Studio | [Studio UI Kit](/en/build/studio-ui-kit) | `@kb-labs/sdk/studio` |
+## Choose an integration surface
 
-Consume `@kb-labs/sdk`, `@kb-labs/sdk/adapters`, and `@kb-labs/sdk/studio` instead of importing internal `core/*` packages directly. Browse all exported symbols in [SDK Exports](/en/reference/sdk-api).
+| What you want to do | Guide | Primary contract | Credentials & runtime |
+| --- | --- | --- | --- |
+| Call Gateway LLM, Cache, VectorStore, Activity, and Telemetry from your own Node.js or Next.js backend | [Call From Your App](/en/build/call-from-your-app) | `@kb-labs/platform-client` | Scoped `kbl_app_*` Platform App token over HTTPS/HTTP |
+| Automate repository checks, release verification, and human approvals in YAML | [First Workflow](/en/build/first-workflow) | `.kb/workflows/*.yaml` | Runs locally or on assigned nodes; zero API keys unless calling LLM steps |
+| Add CLI commands, REST routes, and unit-tested handlers to a project | [First Plugin](/en/build/first-plugin) | `@kb-labs/sdk` (`kb.plugin/3`) | Local dev link with explicit Developer Trust Gate |
+| Add execution-scoped settings, outbound MCP calls, durable domain events, and quota checks | [Plugin Capabilities](/en/build/plugin-capabilities) | `useConfig`, `useMcp`, `ctx.api.events`, `useQuotas` | Enforced by Gateway & host IPC across `in-process`, `worker-pool`, and `container` |
+| Render federated React 19 pages inside Studio V2 | [Studio UI Kit](/en/build/studio-ui-kit) | `@kb-labs/sdk/studio` & `@kb-labs/sdk/studio-build` | Module Federation remote loaded after version trust |
+| Swap an LLM, cache, KV, document database, vector store, or storage backend | [First Adapter](/en/build/first-adapter) | `@kb-labs/sdk/adapters` (`kb.adapter/1`) | Two-phase staged config activation with healthcheck rollback |
+| Distribute public or private plugins and adapters through a Registry | [Publish to Marketplace](/en/build/publish-to-marketplace) | `kb hub publish` | Separate Hub publisher account (`~/.kb/tokens.json`) |
+
+## Public SDK boundary
+
+User applications, plugins, Studio pages, and adapters import strictly from `@kb-labs/platform-client` or `@kb-labs/sdk` subpaths. Do not import internal `@kb-labs/core-*`, `@kb-labs/shared-*`, or Studio shell packages in extension code.
+
+```json title="package.json"
+{
+  "name": "@acme/release-notes",
+  "version": "0.1.0",
+  "type": "module",
+  "kb": {
+    "manifest": "./dist/manifest.js"
+  },
+  "peerDependencies": {
+    "@kb-labs/sdk": "^1.0.0"
+  },
+  "devDependencies": {
+    "@kb-labs/sdk": "^1.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}
+```
+
+| Import path | When to use it |
+| --- | --- |
+| `@kb-labs/platform-client` | External Node.js, Next.js, or worker services calling Gateway over HTTP (`KBPlatform`). |
+| `@kb-labs/sdk` | Plugin manifests, CLI commands, REST handlers, and runtime hooks (`defineManifest`, `defineCommand`, `defineHandler`, `useConfig`, `useMcp`, `useQuotas`, `isQuotaExceededError`). |
+| `@kb-labs/sdk/testing` | Zero-network plugin unit tests and storage adapter contract suites (`createTestContext`, `mockLLM`, `runKVStoreContract`, `runDocumentDatabaseContract`). |
+| `@kb-labs/sdk/studio` | Studio V2 React components, data hooks, and plugin i18n (`UIPage`, `UICard`, `useData`, `usePluginI18n`). |
+| `@kb-labs/sdk/studio-build` | Build-time Rspack Module Federation helper (`createStudioRemoteConfig`). Never import inside runtime components. |
+| `@kb-labs/sdk/adapters` | Typed provider adapter contracts (`defineAdapterManifest`, `ILLM`, `ICache`, `IDocumentDatabase`, `IKVStore`, `IStorage`). |
+| `@kb-labs/sdk/errors` | Typed platform error envelopes and catalog helpers (`ErrorEnvelope`, `createErrorEnvelope`, `isErrorCode`). |
+
+## Verify your local authoring tools
+
+Confirm that the `kb` CLI and scaffolding commands are available in your registered project before starting any guide:
+
+```bash
+kb --help
+kb scaffold --help
+```
+
+The CLI output lists `scaffold`, `workflow`, `marketplace`, and any commands contributed by installed plugins. Browse every public symbol in [SDK Exports](/en/reference/sdk-api) and all system commands in [CLI Reference](/en/reference/cli).

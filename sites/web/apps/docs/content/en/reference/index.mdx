@@ -1,24 +1,54 @@
 ---
 title: "Reference"
-description: "Complete catalogs for error codes, CLI commands, SDK exports, Studio UI Kit, kb-create errors, and Docs MCP."
-updatedAt: "2026-12-25"
-order: 1
+description: "Authoritative schemas and generated catalogs for kb.config.jsonc, environment variables, CLI commands, SDK exports, error codes, Studio UI Kit, and Docs MCP."
+updatedAt: "2027-01-02"
+order: 0
 caseRefs: []
-keywords: ["reference", "errors", "cli", "sdk", "ui kit", "docs mcp", "llms.txt"]
+keywords: ["reference", "kb.config.json", "environment variables", "errors", "cli", "sdk", "ui kit", "docs mcp", "llms.txt"]
 ---
 
-Technical identifiers, CLI flags, and error messages remain in English across both locales so they match terminal and API output directly.
+Reference pages combine source-generated catalogs (`cli-reference.json`, `sdk-exports.json`, `errors-catalog.json`) with canonical configuration and runtime layout specifications. Technical identifiers, CLI flags, and `KB_*` error codes stay in English across both locales so they match terminal and HTTP payloads verbatim.
 
-## Catalogs
+## Configuration & Generated Catalogs
 
-- [Error Catalog](/en/reference/errors) lists all 314 platform error codes with HTTP status, retryability, message, and hint.
-- [kb-create Error Codes](/en/errors) explains all 81 installer errors with causes and recovery commands.
-- [CLI Reference](/en/reference/cli) lists system CLI commands, marketplace commands, and workflow service commands with flags.
-- [SDK Exports](/en/reference/sdk-api) indexes public exports from `@kb-labs/sdk`, `@kb-labs/sdk/adapters`, and `@kb-labs/platform-client`.
-- [Studio UI Kit](/en/reference/ui-kit) documents UI Kit components with prop manifests and live previews.
+| Reference Page | What It Covers |
+| --- | --- |
+| [Configuration & Environment](/en/reference/configuration) | Annotated `.kb/kb.config.jsonc` schema, `.kb/mcp-servers.json` registry, the 8 precedence layers (`kb config show --trace`), environment variables, and `~/.kb` / `<platformRoot>` filesystem layout |
+| [Error Catalog](/en/reference/errors) | Source-generated platform `KB_*` error codes with HTTP status, `retryable` boolean, message template, and remediation hint |
+| [CLI Reference](/en/reference/cli) | System CLI groups (`auth`, `config`, `logs`, `marketplace`, `mcp`, `project`, `quotas`, `scaffold`, `workflow`, `workspace`), flags, and copyable examples |
+| [SDK Exports](/en/reference/sdk-api) | Public TypeScript entrypoints exported by `@kb-labs/sdk`, `@kb-labs/sdk/*` subpaths, and `@kb-labs/platform-client` |
+| [Studio UI Kit](/en/reference/ui-kit) | Component catalog, prop manifests, and live previews from `@kb-labs/sdk/studio` |
+| [kb-create Error Codes](/en/errors) | Installer, update, rollback, and `doctor` error codes with root causes and recovery commands |
 
-## Machine-readable endpoints
+## Machine-Readable & Agent Endpoints
 
-- `/mcp` serves the read-only Streamable HTTP **Docs MCP** server with `search_docs`, `get_doc`, and `lookup_error`.
-- `/llms.txt` lists every page and its Markdown URL.
-- Append `.md` to any documentation URL (for example `/en/use/quick-start.md`) to fetch clean Markdown.
+Coding agents and documentation crawlers can query this site directly without scraping HTML:
+
+- **`/llms.txt`:** Plain-text index of every canonical page title, description, and raw Markdown URL.
+- **`/*.md` routes:** Append `.md` to any localized doc route (for example, `/en/reference/configuration.md` or `/en/deploy/quotas-and-budgets.md`) to fetch clean Markdown with all `<CodeSnippet />`, `<CommandExamples />`, and generated catalogs expanded inline.
+- **`/mcp` (Read-Only Docs MCP Server):** Streamable HTTP JSON-RPC 2.0 endpoint (`protocolVersion: "2025-03-26"`, zero auth required) exposing three read-only tools:
+  - `search_docs` (`{ query, locale?: "en" | "ru", limit?: 1..10 }`): Ranked search across all documentation pages and `kb-create` error entries.
+  - `get_doc` (`{ slug, locale?: "en" | "ru", section?: string }`): Returns expanded page Markdown (bounded at `32,000` chars) plus an index of H2/H3 `sections`; pass `section` (heading slug or title substring) to fetch a single section cleanly.
+  - `lookup_error` (`{ code }`): Returns structured cause, fix steps, fix commands, and `<dataDir>/logs/kb-create.jsonl` guidance for a `KB_*` installer error code.
+
+Verify Docs MCP with `curl`:
+
+```bash
+curl -fsS -X POST https://docs.kblabs.ru/mcp \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "get_doc",
+      "arguments": {
+        "slug": "reference/configuration",
+        "locale": "en",
+        "section": "environment-variables"
+      }
+    }
+  }'
+```
+
+Expected response returns JSON-RPC `result.content[0].text` containing `"found": true`, the matched `section` metadata, and the expanded Markdown body.

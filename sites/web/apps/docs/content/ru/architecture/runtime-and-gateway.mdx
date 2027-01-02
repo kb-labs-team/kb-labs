@@ -1,50 +1,108 @@
 ---
 title: "Рантайм, контейнеры и шлюз"
-description: "C2 топология контейнеров, локальные адаптеры SQLite, удалённый контур kb-node, единый шлюз возможностей и C4 двухфазный рестарт хоста."
-updatedAt: "2026-12-26"
-sourceHash: "15cad6d3ef4f"
-order: 2
-caseRefs: ["S-054", "S-193"]
-keywords: ["c2 схема", "sqlite адаптеры", "единый шлюз", "APP_ID", "kbl_app", "kb-node", "host-agent"]
+description: "Две C2 топологии (8-образный контейнерный стек GHCR для Compose/Kubernetes и хостовый kb-host), каталог образов GHCR, runtime-инъекция конфигов ADR-0037, шлюз возможностей и C4 рестарт хоста."
+updatedAt: "2027-01-02"
+sourceHash: "f84c6c62f43c"
+order: 1
+caseRefs: ["S-054", "S-193", "S-267", "S-386"]
+keywords: ["схема c2", "образы ghcr", "docker compose", "helm", "adr-0037", "sqlite адаптеры", "шлюз возможностей", "kb-host", "staged config"]
 ---
 
-Платформа работает на одной машине с macOS или Linux поверх SQLite и файловой системы и одновременно включает единые контракты `IPlatformAdapters` и опциональный удалённый контур исполнения (`services/host-agent` / `kb-node`). В локальном режиме (`local`) удалённые ноды и очереди просто не запускаются, поэтому на ноутбуке нет лишнего оверхеда.
+KB Labs поставляет **две полноценные топологии рантайма** поверх единого контракта `kb.plugin/3`, Gateway RBAC, каталога MCP и сменных адаптеров `IPlatformAdapters`:
 
-## C2 — Топология контейнеров
+- **Контейнерные микросервисы (`Docker Compose` и `Kubernetes / Helm`, ADR-0037):** **8 официальных OCI-образов**, публикуемых в GitHub Container Registry (`ghcr.io/kb-labs-team/*`), за single-origin TLS с runtime-инъекцией конфигов и секретов.
+- **Хостовый рантайм (`kb-host` + `kb-project-runtime` через `kb-create`):** единый вход на `:4000` и ленивые процессы проектов поверх SQLite/FS для Solo Local (`local`) и одиночного Linux VPS (`team-gateway`).
 
-<C4Diagram id="c2-containers" />
+Обе топологии при необходимости подключают исходящие воркеры `kb-host-agent`. В локальном режиме `local` очереди удалённых нод выключены и не создают фоновой нагрузки на ноутбуке.
 
-## Локальные адаптеры по умолчанию
+| Критерий | Контейнерное облако (`GHCR · Compose · K8s`) | Хост (`kb-host` · `kb-create`) |
+| --- | --- | --- |
+| **Процессы** | Отдельные контейнеры (`kb-gateway`, `kb-studio`, `kb-rest-api`, `kb-workflow`, `kb-mcp`, `kb-state-daemon`, `kb-marketplace`, опц. `kb-marketplace-registry`) | Единый `kb-host` (`:4000`) + ленивый `kb-project-runtime` за FD-3 Guard |
+| **Конфиги и секреты** | Read-only `.kb/kb.config.override.json` / ConfigMap + `${VAR}` из env/Secrets (fail-fast в `NODE_ENV=production`) | Слоёный `.kb/kb.config.jsonc` + staged двухфазный рестарт из Studio |
+| **Обновление и откат** | Иммутабельные образы GHCR (версия или `@sha256` digest), Compose recreate, `helm upgrade` / `kubectl rollout undo` | Снапшоты `kb-create update` и офлайн `rollback` |
+| **Для чего подходит** | Командные серверы, GitOps, изоляция сервисов, кластеры Kubernetes | Ноутбуки без Docker и компактные одиночные VPS |
 
-| Слот | Локальный адаптер | Облачная замена | Нужен внешний сервис локально |
+## C2: Топологии контейнеров и процессов
+
+<Tabs syncKey="arch-topology">
+  <Tab label="Контейнеры (GHCR · Compose · K8s)">
+    <C4Diagram id="c2-cloud-containers" />
+  </Tab>
+  <Tab label="Хост (kb-host · kb-create)">
+    <C4Diagram id="c2-containers" />
+
+    - **`kb-host` (единый вход на `:4000`):** обслуживает Fastify Gateway, аутентификацию и движок RBAC (`UnifiedPolicyDecisionPoint`), контроль квот (`QuotaGovernanceEngine`), сервис Marketplace, `StateBroker` и статическую оболочку Studio.
+    - **`kb-project-runtime` (ленивый процесс проекта):** поднимается по требованию с одноразовым секретом в файловом дескрипторе 3 (`FD-3 Runtime Guard`). Исполняет REST/SSE/WS роуты плагинов, шаги и расписания Workflow, а также проектный Streamable HTTP MCP сервер (`McpDaemonServer`).
+  </Tab>
+</Tabs>
+
+## Официальные контейнерные образы в GHCR (`ghcr.io/kb-labs-team/*`)
+
+Релизные образы собираются workflow `.github/workflows/publish-platform-images.yml` из общих `pnpm deploy`-артефактов, проходят smoke-тест (`tools/release/smoke-test-platform-image.sh`) и защищены от перезаписи иммутабельных тегов (`tools/release/ghcr-digest-guard.mjs`). Каждый релиз выпускает закреплённые по дайджесту `platform-images.json` и `docker-compose.pinned.yml`. Ни `infra/docker-compose.backend.yml`, ни Helm-чарт не используют `:latest` по умолчанию — `:latest` сдвигается только атомарным промоушеном после прохождения Ring 0.
+
+### Образы сервисов платформы (8)
+
+| Образ (`ghcr.io/kb-labs-team/...`) | Порт | Dockerfile | По умолчанию | Инвариант рантайма |
+| --- | --- | --- | --- | --- |
+| `kb-gateway:<version>` | `:4000` | `services/gateway/app/Dockerfile` | Включён | Единая точка входа, `secured` auth/RBAC PDP, Capability Gateway, AI Gateway, квоты |
+| `kb-studio:<version>` | `:3000` (`:3002` на хосте Compose) | `studio/app/Dockerfile` | Включён | Stateless SPA, `read_only: true`, UID `1001`, `cap_drop: ALL`, `no-new-privileges:true` |
+| `kb-rest-api:<version>` | `:5050` | `services/rest-api/app/Dockerfile` | Включён | REST/SSE/WS роуты плагинов за `GATEWAY_INTERNAL_SECRET` |
+| `kb-workflow:<version>` | `:7778` | `services/workflow/daemon/Dockerfile` | Включён | **Строго `replicas: 1`** (in-process `JobBroker`/`CronScheduler` удваивает cron при > 1) |
+| `kb-mcp:<version>` | `:7779` | `services/mcp/app/Dockerfile` | Включён | Streamable HTTP MCP сервер с RBAC-фильтрацией инструментов |
+| `kb-state-daemon:<version>` | `:7777` | `services/state/daemon/Dockerfile` | Включён | StateBroker с эксклюзивным `flock` на `/app/.kb/data/state` |
+| `kb-marketplace:<version>` | `:5070` | `services/marketplace/app/Dockerfile` | Включён | Клиентские lock-файлы, проверка подписей Ed25519 и активация плагинов |
+| `kb-marketplace-registry:<version>` | `:5071` | `services/marketplace-registry/app/Dockerfile` | Опционально (`profiles: [registry]` / Helm `enabled: false`) | Сервер публикации и хранения пакетов; ждёт готовности `state-daemon` |
+
+### Эталонные образы исполнения (Golden Images, 2)
+
+Зафиксированы в `infra/docker/golden-images.json` с явными версиями (`node:24.18.1-bookworm-slim`, без `:latest`) и промоутятся строго по `@sha256` дайджесту:
+
+| Образ | Dockerfile | Пользователь и изоляция |
+| --- | --- | --- |
+| `kb-runtime-base` | `infra/docker/kb-runtime-base/Dockerfile` | Non-root `node` (UID `1000`); чистый базовый образ рантайма |
+| `kb-sandbox-runner` | `infra/docker/kb-sandbox-runner/Dockerfile` | UID `10001:10001`; удалены `npm`, `npx`, `corepack`, `yarn`, `yarnpkg`; запуск с `--read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=128 --network=none :ro` |
+
+## Инъекция конфигурации и секретов в контейнеры (ADR-0037)
+
+В контейнерной поставке код отделён от операторской композиции:
+
+- **Вшитые дефолты:** каждый образ содержит `*.default.json` / `*.default.lock` (`platform.deployment.topology: cloud`, `gateway.access.mode: secured`), которые `docker-entrypoint.sh` копирует на старте, только если файл `.kb/kb.config.json` / `.kb/marketplace.lock` не смонтирован оператором.
+- **Helm-оверлей:** чарт Kubernetes (`deploy/helm/kb-labs-platform/`) монтирует `.kb/kb.config.override.json` с жёсткой фиксацией `platform.deployment.topology: k8s` и `secured` аутентификации (попытка отключить auth падает с `KB_DEPLOYMENT_AUTH_REQUIRED`).
+- **Строгая интерполяция `${VAR}`:** `core/config/src/env-interpolation.ts` (вызывается из `core/runtime/src/config-loader.ts`) рекурсивно подставляет переменные из env контейнера или Kubernetes Secrets (`secretRefs`). В `NODE_ENV=production` отсутствие переменной аварийно останавливает запуск вместо подстановки литерала `${VAR}`.
+
+Готовые манифесты и конфиг nginx TLS приведены в разделе [Облако и VPS (Docker Compose · Helm · systemd)](/ru/deploy/cloud-and-vps).
+
+## Локальные адаптеры по умолчанию (заменяемые в облаке)
+
+| Слот | Локальный адаптер | Облачный / внешний адаптер | Нужен ли внешний сервис локально |
 | --- | --- | --- | --- |
 | `storage` | `@kb-labs/adapters-fs` | `@kb-labs/adapters-s3` | Нет |
 | `documentDatabase` | `@kb-labs/adapters-sqlite` | `@kb-labs/adapters-mongodb` | Нет |
-| `kvStore` | `@kb-labs/adapters-sqlite/kv` | `@kb-labs/adapters-redis` | Нет |
+| `kvStore` | `@kb-labs/adapters-sqlite/kv` | `@kb-labs/adapters-sqlite/kv` | Нет |
 | `vectorStore` | `@kb-labs/adapters-sqlite/vector-store` | `@kb-labs/adapters-qdrant` | Нет |
 | `analytics` | `@kb-labs/adapters-analytics-sqlite` | `@kb-labs/adapters-analytics-sqlite` | Нет |
-| `eventBus` | `@kb-labs/adapters-eventbus-cache` | `@kb-labs/adapters-redis` | Нет |
+| `eventBus` | `@kb-labs/adapters-eventbus-cache` | `@kb-labs/adapters-eventbus-cache` (поверх Redis `ICache`) | Нет |
 | `cache` | `@kb-labs/adapters-state-broker` | `@kb-labs/adapters-redis` | Нет |
-| `logger` | `@kb-labs/adapters-pino` | Pino + удалённые стоки | Нет |
-| `logs` | `HybridLogReader` | `HybridLogReader` | Нет |
-| `llm` | `@kb-labs/adapters-openai` | Любой `ILLM` адаптер | Только при вызове LLM |
-| `embeddings` | `@kb-labs/adapters-openai/embeddings` | Любой OpenAI-совместимый `IEmbeddings` endpoint | Только при расчёте эмбеддингов |
+| `logger` | `@kb-labs/adapters-pino` | Pino + внешние приёмники | Нет |
+| `logs` | `HybridLogReader` (ring buffer + БД) | `HybridLogReader` | Нет |
+| `llm` | `@kb-labs/adapters-openai` | Любой адаптер `ILLM` | Только при вызовах LLM |
+| `embeddings` | `@kb-labs/adapters-openai/embeddings` | Любой совместимый эндпоинт `IEmbeddings` | Только при расчёте эмбеддингов |
 
-## Единый шлюз возможностей
+## Единый шлюз возможностей (Capability Gateway)
 
-Выдайте каждому приложению `APP_ID` и скоупнутый токен `kbl_app_*`. Вызовы `/platform/v1/:adapter/:method`, `/api/v1/llm/chat/completions` и `/telemetry/v1/ingest` проходят через ту же проверку RBAC, ограничений манифеста и `ExecutionScope`, что и плагины. Замена SQLite на Qdrant или OpenAI на другого провайдера меняется одной строкой в конфиге.
+Внешние сервисы аутентифицируются как **Platform Apps** (`APP_ID` + секрет `kbl_app_*`, выпущенный через `POST /auth/apps`). Запросы к `/platform/v1/:adapter/:method`, `POST /api/v1/llm/chat/completions`, `/telemetry/v1/ingest` и `GET /platform/v1/quotas/self` проходят через те же проверки прав, прозрачный префикс `ExecutionScope` и журнал квот, что и внутренние плагины. Замена SQLite на Qdrant или OpenAI на корпоративный vLLM-шлюз выполняется правкой конфигурации без изменения кода сервисов.
 
-## C4 — Черновик адаптеров и двухфазный асинхронный рестарт
+## C4: Staged-конфиг адаптеров и двухфазный рестарт хоста
 
-Правка адаптеров на `/admin/platform/adapters` никогда не перезаписывает живой `kb.config.jsonc` напрямую. Изменение попадает в черновик, проверяется активная работа, хост успевает вернуть `202 Accepted` до остановки, а лаунчер проверяет новый `bootId`, `activeConfigRevision` и `/ready` — и автоматически откатывается на `last-known-good` при сбое.
+На **хостовых установках** правка платформенных адаптеров в Studio (`/admin/platform/adapters`) не меняет рабочий `.kb/kb.config.jsonc` на лету. Изменения сохраняются в staged-ревизию, хост проверяет активные задачи (`409 KB_RESTART_WORK_IN_FLIGHT`), отправляет `202 Accepted` до собственной остановки, а лаунчер сверяет новый `bootId`, `activeConfigRevision` и ответ `/ready`. При сбое запуска автоматически восстанавливается `last-known-good`. В контейнерных стеках используются иммутабельные монтирования конфигов и rolling-обновления (`docker compose up -d` или `helm upgrade` / `kubectl rollout undo`), а экран `/admin/platform/adapters` в Studio переходит в read-only.
 
 <C4Diagram id="c4-restart-sequence" />
 
-## Внешние сетевые обращения
+## Границы исходящего сетевого трафика
 
-Локальному режиму не нужен облачный аккаунт, но два сценария намеренно обращаются к сети:
+Установленная платформа не отправляет фоновую телеметрию. Внешние сетевые запросы выполняются только в двух явных сценариях:
 
-1. **Установка и Marketplace:** загрузка релизов, npm-адаптеров и плагинов из настроенных реестров.
-2. **Внешние адаптеры:** запросы к провайдерам вроде OpenAI, только если вы их подключили и вызываете.
+1. **Установка и Marketplace:** скачивание релизных артефактов, образов GHCR, метаданных Marketplace Registry (`api.kblabs.ru`) или npm-пакетов из настроенных источников.
+2. **Внешние адаптеры и цели MCP:** обращения к провайдерам LLM/эмбеддингов, внешним базам данных или разрешённым MCP-серверам при явном вызове пользователем, Workflow или плагином.
 
-Локальные операции (справка CLI, регистрация проектов, эвристическое ревью, SQLite, логи) работают без ключей LLM.
+Локальные операции (регистрация проектов, аудиты `@kb-labs/quality`, `@kb-labs/analytics`, YAML Workflow, хранилища SQLite и локальные CLI-раннеры агентов) работают без ключей API LLM.

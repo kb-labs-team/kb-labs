@@ -1,88 +1,159 @@
 ---
 title: "External Storage & Adapters"
-description: "Swap SQLite, StateBroker, and local filesystem defaults for MongoDB, Redis, Qdrant, and S3/MinIO right from Studio or config."
-updatedAt: "2026-12-28"
-order: 4
+description: "Replace built-in SQLite, StateBroker, and filesystem defaults with MongoDB, Redis, Qdrant, S3/MinIO, and corporate LLM endpoints using env-var references."
+updatedAt: "2027-01-02"
+order: 6
+maturity: "beta"
 caseRefs: ["S-183", "S-346", "S-419", "S-426", "S-427"]
-keywords: ["mongodb", "redis", "qdrant", "minio", "s3", "platform.adapters", "staged config"]
+keywords: ["mongodb", "redis", "qdrant", "s3", "minio", "corporate llm", "platform.adapters", "env references"]
 ---
 
-Out of the box, KB Labs needs zero external databases: documents, vectors, cache, analytics, and artifacts run on local SQLite, `StateBroker`, and disk. When you grow into a team server or multi-node setup, swap any slot without changing a single line of plugin code.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner / org-admin"
+  apiKey="Env-var references only"
+  prerequisites="Installed KB Labs host (/en/deploy/cloud-and-vps)"
+/>
+
+KB Labs ships with zero external database dependencies: documents, KV, vectors, analytics, cache, and artifacts run on local SQLite, `StateBroker`, and filesystem storage. Because plugins consume capabilities exclusively through `@kb-labs/sdk` and Gateway `/platform/v1/:adapter/:method`, swapping any backend slot updates configuration without changing plugin or service code.
 
 <StudioScreen
   id="admin-adapters"
   route="/admin/platform/adapters"
   title="Platform Adapters Editor"
   layout="drawer"
-  highlights="3 calm groups: AI & Models, Data & Storage, Observability|Side drawer with secret Set / Not set indicators (no plaintext secrets)|Pending Restart bar — changes stage safely with automatic rollback"
-  caption="Edit LLM, vector store, cache, storage, and analytics slots in Administration → Platform → Adapters."
+  highlights="Grouped into AI & Models, Data & Storage, and Observability & Notifications|Secret fields accept only ${ENV_VAR} references with Set / Missing indicators|Stages candidate revisions and applies via two-phase host restart with auto-rollback"
+  caption="Bind installed adapters and validate ${ENV_VAR} references in Administration → Platform → Adapters."
 />
 
-## Swap a storage adapter
+## External Storage & Data Config (`MongoDB`, `Redis`, `Qdrant`, `S3/MinIO`)
 
-<Tabs syncKey="interface">
-  <Tab label="Studio">
-    <Steps>
-      <Step title="Open Adapters">
-        Go to **Administration → Platform → Adapters** (`/admin/platform/adapters`).
-      </Step>
-      <Step title="Pick a capability slot">
-        Click any row under **AI & Models**, **Data & Storage**, or **Observability & Notifications** (for example **Cache** or **File Storage**).
-      </Step>
-      <Step title="Choose the provider and env references">
-        Select `@kb-labs/adapters-redis`, `@kb-labs/adapters-qdrant`, or `@kb-labs/adapters-s3`. Enter credentials strictly as `${ENV_VAR}` references—old provider options clear automatically when you switch.
-      </Step>
-      <Step title="Apply with safe restart">
-        Changes save to a staged config file first. Click **Restart** in the bottom bar; if the new host fails readiness checks, KB Labs rolls back automatically to the last working config.
-      </Step>
-    </Steps>
+Install external adapter packages into platform scope first if they are not already part of your image:
 
-    <Callout type="info">
-    When running in Docker with `/app/.kb/kb.config.override.json:ro` mounted, this screen automatically becomes read-only. Edit the override file and redeploy instead.
-    </Callout>
-  </Tab>
-  <Tab label="Config file">
-    Use `kb.config.jsonc` (or `kb.config.override.json`). Switching `documentDatabase` to MongoDB is always done here:
+```bash
+kb marketplace install \
+  @kb-labs/adapters-mongodb \
+  @kb-labs/adapters-redis \
+  @kb-labs/adapters-qdrant \
+  @kb-labs/adapters-s3 \
+  --scope platform
+```
 
-    ```jsonc
-    {
-      "platform": {
-        "adapters": {
-          "documentDatabase": "@kb-labs/adapters-mongodb",
-          "cache": "@kb-labs/adapters-redis",
-          "vectorStore": "@kb-labs/adapters-qdrant",
-          "storage": "@kb-labs/adapters-s3",
-          "analytics": "@kb-labs/adapters-analytics-sqlite"
-        },
-        "adapterOptions": {
-          "documentDatabase": { "uri": "${KB_MONGODB_DSN}", "database": "kblabs" },
-          "cache": { "url": "${KB_REDIS_URL}", "password": "${REDIS_PASSWORD}" },
-          "vectorStore": { "url": "${QDRANT_URL}", "apiKey": "${QDRANT_API_KEY}" },
-          "storage": {
-            "endpoint": "http://kb-minio:9000",
-            "bucket": "kblabs-artifacts",
-            "forcePathStyle": true,
-            "accessKeyId": "${KB_S3_ACCESS_KEY}",
-            "secretAccessKey": "${S3_SECRET_ACCESS_KEY}"
-          }
-        }
+Bind the slots in `.kb/kb.config.jsonc` (or `/app/.kb/kb.config.override.json` in Docker Compose). Every credential uses an `${ENV_VAR}` placeholder resolved from the host environment at startup:
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "platform": {
+    "adapters": {
+      "documentDatabase": "@kb-labs/adapters-mongodb",
+      "cache": "@kb-labs/adapters-redis",
+      "eventBus": "@kb-labs/adapters-eventbus-cache",
+      "vectorStore": "@kb-labs/adapters-qdrant",
+      "storage": "@kb-labs/adapters-s3",
+      "analytics": "@kb-labs/adapters-analytics-sqlite"
+    },
+    "adapterOptions": {
+      "documentDatabase": {
+        "uri": "${KB_MONGODB_DSN}",
+        "database": "kblabs"
+      },
+      "cache": {
+        "url": "${KB_REDIS_URL}",
+        "password": "${REDIS_PASSWORD}",
+        "keyPrefix": "kblabs:"
+      },
+      "vectorStore": {
+        "url": "${KB_QDRANT_URL}",
+        "apiKey": "${QDRANT_API_KEY}"
+      },
+      "storage": {
+        "region": "us-east-1",
+        "endpoint": "https://s3.internal.acme.com",
+        "bucket": "kblabs-artifacts",
+        "forcePathStyle": true,
+        "accessKeyId": "${KB_S3_ACCESS_KEY}",
+        "secretAccessKey": "${S3_SECRET_ACCESS_KEY}"
       }
     }
+  }
+}
+```
+
+### Slot Capabilities & Operational Notes
+
+| Slot | Built-in Default | External Adapter | Studio Editable | Production Requirements |
+| --- | --- | --- | --- | --- |
+| `documentDatabase` | `@kb-labs/adapters-sqlite` | `@kb-labs/adapters-mongodb` | Config file only | **Replica set required** for multi-document transactions (`AccountResolver`, `QuotaGovernanceEngine`) |
+| `cache` | `@kb-labs/adapters-state-broker` | `@kb-labs/adapters-redis` | Yes | Shared cache and `CacheEventBusAdapter` coordination across Compose replicas |
+| `vectorStore` | `@kb-labs/adapters-sqlite/vector-store` | `@kb-labs/adapters-qdrant` | Yes | Isolated per-project vector namespaces for `@kb-labs/mind` |
+| `storage` | `@kb-labs/adapters-fs` | `@kb-labs/adapters-s3` | Yes | Enable bucket versioning for automatic S3 fallback `move` quota recovery; set `forcePathStyle: true` on MinIO |
+
+## Corporate LLM & Embeddings Gateways
+
+Point `llm` and `embeddings` at internal OpenAI-compatible gateways, Azure/vLLM proxies, or multi-tier model routers without storing API keys in JSONC:
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "platform": {
+    "adapters": {
+      "llm": "@kb-labs/adapters-openai",
+      "embeddings": "@kb-labs/adapters-openai/embeddings"
+    },
+    "adapterOptions": {
+      "llm": {
+        "baseURL": "https://llm-gateway.internal.acme.com/v1",
+        "apiKey": "${KB_LLM_API_KEY}",
+        "defaultTier": "medium",
+        "tierMapping": {
+          "small": [{ "model": "gpt-4o-mini", "priority": 1 }],
+          "medium": [{ "model": "gpt-4.1", "priority": 1 }],
+          "large": [{ "model": "o3", "priority": 1 }]
+        }
+      },
+      "embeddings": {
+        "baseURL": "https://llm-gateway.internal.acme.com/v1",
+        "apiKey": "${KB_EMBEDDINGS_API_KEY}",
+        "model": "text-embedding-3-small"
+      }
+    }
+  }
+}
+```
+
+When routing to custom model IDs not in the built-in tariff table, define their rates (or mark internal self-hosted models `--free`) in [Quotas & Budgets](/en/deploy/quotas-and-budgets) so `mode: "hard"` cost policies can admit calls.
+
+## Staged Studio Edits vs Read-Only Container Mode
+
+<Tabs syncKey="apply-mode">
+  <Tab label="Studio Staged Apply (kb-create)">
+    1. Open **Administration → Platform → Adapters** (`/admin/platform/adapters`) as a `browser-operator` holding `platform-settings:write` (`system:owner` or `org-admin`).
+    2. Select a slot, pick the installed provider package, and supply `${ENV_VAR}` references. Switching providers clears previous provider options so credentials never leak to a new endpoint.
+    3. Click **Save** to write a staged candidate config, then click **Restart** in the pending-restart bar. `kb-create` runs a two-phase restart and automatically rolls back to `last-known-good` if `/ready` fails.
+  </Tab>
+  <Tab label="GitOps Override (Docker Compose)">
+    When `/app/.kb/kb.config.override.json:ro` is mounted in Docker Compose, `GET /api/v1/admin/platform/config` reports `adapters.writable: false` and `restartMode: "external"`. Studio disables inline editing so container config never drifts from Git. Update `kb.config.override.json` and `/etc/kb-labs/compose.env`, then apply:
+
+    ```bash
+    docker compose -f infra/docker-compose.backend.yml --env-file /etc/kb-labs/compose.env up -d
     ```
   </Tab>
 </Tabs>
 
-## External adapter options at a glance
+## Secret Reference Hygiene
 
-| Slot | Default | External package | Studio UI? | Good to know |
-| --- | --- | --- | --- | --- |
-| `documentDatabase` | SQLite | `@kb-labs/adapters-mongodb` | No | **Replica set required** for transactions |
-| `cache` | `StateBroker` | `@kb-labs/adapters-redis` | Yes | `url` overrides `host`/`port` |
-| `vectorStore` | SQLite | `@kb-labs/adapters-qdrant` | Yes | Falls back to `QDRANT_URL` / `QDRANT_API_KEY` |
-| `storage` | Local FS | `@kb-labs/adapters-s3` | Yes | Set `endpoint` + `forcePathStyle: true` for MinIO |
+Config validation rejects raw API keys, passwords, connection strings with inline credentials, and arbitrary host environment probing:
 
-## Secret hygiene
+- **Allowed `${ENV_VAR}` names:** Variables starting with `KB_*` or ending with `_API_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_ACCESS_KEY`, or `_DSN` (plus adapter-manifest-declared `env` names such as `OPENAI_API_KEY`).
+- **Blocked system variables:** `HOME`, `PATH`, `GATEWAY_JWT_SECRET`, `GATEWAY_INTERNAL_SECRET`, and `KB_MCP_VAULT_*` cannot be referenced from adapter options (`400 KB_CONFIG_INVALID`).
 
-Never paste raw API keys or passwords into config files. Use `${ENV_VAR}` references starting with `KB_*` or ending in `_API_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_ACCESS_KEY`, or `_DSN`. System variables like `HOME`, `PATH`, and `GATEWAY_JWT_SECRET` are blocked.
+## Verify Active Adapter Bindings
 
-For the two-phase restart and rollback diagram, see [Runtime, Containers & Gateway](/en/architecture/runtime-and-gateway).
+Inspect effective slot bindings, provenance layers, and adapter readiness:
+
+```bash
+kb marketplace slots --json
+kb config get platform.adapters --trace --json
+curl -fsS http://127.0.0.1:4000/ready
+```
+
+Expected `kb marketplace slots --json` output lists each bound package ID, slot contract, and `"status": "bound"`, while `/ready` returns `"ok": true`.

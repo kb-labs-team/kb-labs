@@ -1,0 +1,149 @@
+---
+title: "SSO, приватный периметр и аудит"
+description: "Настройка OIDC и Trusted Proxy SSO, JIT-провижининга, синхронизации групп IdP с ролями, периметра плагинов Tier-1 и журнала аудита действий."
+updatedAt: "2027-01-02"
+sourceHash: "a8a81378d77c"
+order: 4
+maturity: "beta"
+caseRefs: ["S-398", "S-399", "S-401", "S-402", "S-403", "S-479"]
+keywords: ["oidc", "sso", "trusted proxy", "jit провижининг", "группы idp", "журнал аудита", "rbac плагинов"]
+---
+
+<ContextPassport
+  appliesTo="Team · Enterprise"
+  role="system:owner"
+  apiKey="Не требуется (секрет IdP в env)"
+  prerequisites="Шлюз в режиме secured (/ru/deploy/team-access)"
+/>
+
+KB Labs отделяет внешнюю **идентификацию** (OIDC, внешние пакеты `IAuthAdapter` для SAML/LDAP или заголовки доверенного прокси) от платформенного **связывания аккаунтов, проектного RBAC и неизменяемого аудита**. Изменение `gateway.auth.providers` требует уровня `owner-reauthenticated` (`409 KB_AUTH_OWNER_PROTECTED` для обычных `org-admin`).
+
+## Настройка OIDC и Trusted Proxy
+
+Опишите встроенный провайдер `oidc` или внешний пакет `IAuthAdapter` в секции `gateway.auth` файла `.kb/kb.config.jsonc` (или `/app/.kb/kb.config.override.json`):
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "gateway": {
+    "access": { "mode": "secured" },
+    "auth": {
+      "trustedProxyCidrs": ["10.20.0.10/32", "fd00:10:20::10/128"],
+      "provisioning": {
+        "mode": "jit",
+        "allowedDomains": ["acme.com"],
+        "requiredGroups": ["engineering"],
+        "defaultOrgRoleId": "org-member"
+      },
+      "providers": {
+        "corp-oidc": {
+          "type": "oidc",
+          "id": "corp-oidc",
+          "issuer": "https://idp.acme.com",
+          "clientId": "kb-labs-studio",
+          "clientSecretEnv": "OIDC_CLIENT_SECRET",
+          "scopes": ["openid", "email", "profile"],
+          "pkce": true,
+          "assurance": { "allowVerifiedEmailLinking": false }
+        },
+        "corp-proxy": {
+          "type": "@acme/kb-auth-trusted-proxy",
+          "headerName": "x-amzn-oidc-data",
+          "upstreamLogoutUrl": "https://sso.acme.com/logout"
+        }
+      }
+    }
+  }
+}
+```
+
+Гарантии безопасности на периметре Gateway:
+
+- **Проверка OIDC и пакетов `IAuthAdapter`:** встроенный `oidc` принимает только `https://` `issuer`, проверяет подписи `RS256` / `ES256` и флаг `email_verified === true`, а секрет читает из `clientSecretEnv`. Внешние пакеты `IAuthAdapter` до загрузки кода проходят 7-дневный карантин релиза (`minimumReleaseAgeMinutes: 10080`), сверку Subresource Integrity и блокировку install-скриптов. Каждый провайдер получает неизменяемый `providerNamespaceId`, поэтому смена `issuer` не унаследует старые привязки `externalId`.
+- **Проверка Trusted Proxy по IP сокета (`request` flow):** Gateway сверяет `gateway.auth.trustedProxyCidrs` строго с `request.raw.socket.remoteAddress` (игнорируя `X-Forwarded-For`). Запросы с недоверенных узлов или с конфликтующими куками и прокси-заголовками отклоняются с `401 KB_AUTH_REQUIRED`. Изменяющие запросы из браузера в `proxy-session` требуют `Origin` + `X-CSRF-Token`, а операции IAM требуют step-up подтверждения.
+
+Проверьте список провайдеров и войдите из CLI через loopback PKCE ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252)) или device-flow ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)):
+
+```bash
+curl -fsS https://kb.acme.com/auth/providers
+kb auth login --gateway-url https://kb.acme.com --sso --provider corp-oidc
+kb auth login --gateway-url https://kb.acme.com --device --provider corp-oidc
+```
+
+Ответ `/auth/providers` возвращает HTTP `200` с публичными полями `id`, `kinds`, `displayName` без секретов.
+
+## JIT-провижининг и маппинг групп IdP в роли
+
+- **Режимы `invite-only` и `jit`:** при `mode: "invite-only"` вход неприглашённых пользователей отклоняется без создания записей в БД, а инвайты без пароля требуют `emailVerified === true` и сверяют `approvedPermissionsSnapshot`. В режиме `mode: "jit"` при первом подтверждённом входе из разрешённых `allowedDomains` и `requiredGroups` атомарно создаётся `User` и связка `(providerNamespaceId, externalId)` (JIT никогда не выдаёт `system:owner` или `org-admin`).
+- **Защита от коллизий email:** аккаунты привязаны к `(tenantId, providerNamespaceId, externalId)`. Если новый email в IdP уже занят другим локальным пользователем, Gateway не объединяет аккаунты, а пишет `conflictStatus: "email_collision"` и событие аудита.
+- **Синхронизация групп IdP:** привяжите внешние группы к ролям организации или проекта (`iam:idp-mappings:manage`, в пределах потолка привилегий администратора и без права назначать `system:owner`):
+
+```bash
+curl -fsS -X POST https://kb.acme.com/auth/idp-mappings \
+  -H "Cookie: kb_access=$KB_ACCESS; kb_csrf=$KB_CSRF" \
+  -H "Origin: https://kb.acme.com" \
+  -H "X-CSRF-Token: $KB_CSRF" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "providerNamespaceId": "ns_corp_oidc",
+    "externalGroupId": "payments-leads",
+    "scopeType": "project",
+    "projectId": "prj_payments",
+    "roleId": "project-admin",
+    "requireFreshClaims": true
+  }'
+```
+
+Синхронизированные роли получают метку `originType: "idp-sync"` и ограничены сроком `lastAuthoritativeGroupsAt + maxGroupClaimAgeMs` (24 часа по умолчанию). Удаление группы в IdP или отключение правила сразу снимает только привязку `originRef` и обновляет `policyRevision`.
+
+## Приватные проекты и двухуровневый периметр плагинов
+
+1. **Исключения в приватных проектах:** перевод проекта в **Private** (`mode: "explicit"`) на экране `/projects/:projectId/access` отключает наследование роли организации. Явное исключение ставит `blockIdpSync: true` и обнуляет доступ к проекту даже при наличии пользователя в группах IdP (`system:owner` и `org-admin` сохраняют глобальное управление).
+2. **Бинарный периметр Tier-1 (`plugin:<pluginId>:access`):** создаётся для каждого установленного плагина и проверяется в навигации Studio (`<ForbiddenPage />`), бандлах `/plugins/*/widgets/*`, роутах REST/SSE/WS, командах CLI и MCP `tools/list` + `tools/call`. Управляется по ролям на экране `/admin/roles`.
+3. **Гранулярные права Tier-2 (`plugin:<pluginId>:<slug>`):** объявляются в `ManifestV3.rbac.permissions` и проверяются через `requiredPermissions` или `ctx.caller.requirePermission('<slug>')`.
+
+## Единый журнал аудита с атрибуцией актора
+
+События безопасности и рабочие логи пишутся в единую коллекцию `logs` в `IDocumentDatabase`:
+
+- **Защищённый источник `origin: "platform"`:** подсистемы входа, RBAC, Marketplace, MCP (`mcp.tool.call` фиксируется до возврата ответа) и воркеры Workflow записывают `actorType`, `actorId`, `actorLabel`, `credentialId`, `executorType`, `targetId`, `targetLabel`, дифф прав `{ added, removed }` и `outcome` (`success | denied | failure`). Логи самого плагина через `ctx.platform.logger` получают `origin: "plugin"` и не могут подделать `origin: "platform"` или `actorId`.
+- **Декларативные сроки хранения:** задайте длительное хранение событий аудита в `.kb/kb.config.jsonc`:
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "platform": {
+    "adapterOptions": {
+      "logPersistence": {
+        "retention": {
+          "defaultMaxAgeMs": 604800000,
+          "rules": [
+            { "event": "auth.*", "maxAgeMs": 7776000000 },
+            { "event": "rbac.*", "maxAgeMs": 7776000000 },
+            { "event": "mcp.*", "maxAgeMs": 7776000000 },
+            { "event": "plugin.*", "maxAgeMs": 7776000000 },
+            { "event": "workflow.*", "maxAgeMs": 2592000000 }
+          ]
+        }
+      }
+    }
+  }
+}
+```
+
+<StudioScreen
+  id="admin-audit"
+  route="/admin/audit"
+  title="Журнал аудита безопасности и операций"
+  layout="drawer"
+  highlights="Фильтры по актору, проекту, интервалу и пресетам (Отказы, Доступ и RBAC, Плагины и задачи)|Боковая панель с диффом прав RBAC, credentialId и закреплённой ссылкой расследования|Экспорт JSON и переход к связанным техническим логам (при наличии logs:read)"
+  caption="Расследование действий в Studio, CLI, MCP и Workflow на экране Администрирование → Аудит."
+/>
+
+Запрашивайте и выгружайте записи аудита через CLI или REST (требуется `audit:read`; `project-admin` видит только свой `projectId`):
+
+```bash
+kb logs query --origin platform --event "rbac.*" --outcome success --limit 20 --json
+curl -fsS "https://kb.acme.com/api/v1/admin/logs?origin=platform&outcome=denied&limit=50" \
+  -H "Authorization: Bearer $ADMIN_CLI_JWT"
+```
+
+Ожидаемый вывод возвращает страницы событий `origin: "platform"` по `(timestamp DESC, logId DESC)` без секретов и аргументов MCP.

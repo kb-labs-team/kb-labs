@@ -191,7 +191,23 @@ test('get_doc returns valid markdown with canonical URL and truncates long docs'
   assert.equal(payload.slug, 'use/quick-start');
   assert.equal(payload.url, 'https://docs.kblabs.ru/en/use/quick-start');
   assert.equal(payload.truncated, false);
+  assert.ok(Array.isArray(payload.sections) && payload.sections.length >= 2);
+  assert.ok(!payload.content.includes('<NodePolicy />'), 'get_doc should expand <NodePolicy /> directives');
   assert.ok(payload.content.length > 0 && payload.content.length <= MAX_DOC_CHARS);
+
+  // Verify section-scoped get_doc extraction
+  const secRes = callRpc({
+    jsonrpc: '2.0',
+    id: 81,
+    method: 'tools/call',
+    params: { name: 'get_doc', arguments: { slug: 'use/quick-start', locale: 'en', section: 'What you need' } },
+  });
+  const secPayload = parseToolPayload(secRes);
+  assert.equal(secPayload.found, true);
+  assert.equal(secPayload.section.id, 'what-you-need');
+  assert.ok(secPayload.url.endsWith('#what-you-need'));
+  assert.match(secPayload.content, /^## What you need/);
+  assert.ok(!secPayload.content.includes('## Next steps'));
 
   // Verify truncation and symlink escape protection using a temp content root.
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-docs-mcp-test-'));

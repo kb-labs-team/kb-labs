@@ -1159,6 +1159,12 @@ custom_checks:
     on: [check]
     scope: workspace
 
+  - name: docs-case-check
+    run: node sites/web/apps/docs/scripts/docs-case-sync.mjs 1>&2
+    on: [check]
+    scope: workspace
+    fast: true
+
   - name: product-invariants-document
     run: node scripts/checks/check-product-invariants.mjs
     on: [check]
@@ -1325,10 +1331,10 @@ custom_checks:
   # Runs at the declared @kb-labs/docs-site anchor.
   # Standalone:   node sites/web/apps/docs/scripts/docs-audit.mjs
   - name: docs-audit
-    run: node sites/web/apps/docs/scripts/docs-audit.mjs
+    run: node sites/web/apps/docs/scripts/docs-audit.mjs 1>&2
     on: [check]
-    language: typescript
-    anchor_packages: ["@kb-labs/docs-site"]
+    scope: workspace
+    fast: true
 
   # Port allocation policy (ADR-0024).
   # Blocks CI on: port outside all ranges (UNKNOWN_RANGE), two services sharing a

@@ -9,7 +9,7 @@ Once captured from a clean, seeded demo stand (never from a private instance wit
 | `studio-dashboard` | `/` | `use/quick-start.mdx` | `local`, healthy Gateway, 1 sample registered repo | `public/images/studio/studio-dashboard-{dark,light}.png` |
 | `platform-mcp` | `/admin/platform/mcp` | `use/plugins-and-mcp.mdx` | `local`, `Connect external agent` or `MCP servers` with 2–3 sample servers | `public/images/studio/platform-mcp-{dark,light}.png` |
 | `studio-agent-activity` | `/activity` | `use/studio-agent.mdx` | `local`, sample project chat + 1 pending Activity Center confirmation | `public/images/studio/studio-agent-activity-{dark,light}.png` |
-| `workflows-runs` | `/workflows` | `use/workflows-and-releases.mdx` | `local`, `@kb-labs/release` templates + 2–3 completed/paused runs | `public/images/studio/workflows-runs-{dark,light}.png` |
+| `workflows-runs` | `/workflows` | `use/workflows.mdx` | `local`, `@kb-labs/release` templates + 2–3 completed/paused runs | `public/images/studio/workflows-runs-{dark,light}.png` |
 | `admin-nodes` | `/admin/platform/nodes` | `deploy/node-fleet.mdx` | `secured`, 2 mock `kb-host-agent` nodes (`online`, `draining`) with hardware passport | `public/images/studio/admin-nodes-{dark,light}.png` |
 | `admin-users` | `/admin/users` | `deploy/team-access.mdx` | `secured`, 4–5 synthetic team users with varied roles (`owner`, `org-admin`, `developer`, `viewer`) | `public/images/studio/admin-users-{dark,light}.png` |
 | `project-access` | `/projects/:projectId/access` | `deploy/team-access.mdx` | `secured`, 1 project switched to `Private` / `Explicit` with 2 members | `public/images/studio/project-access-{dark,light}.png` |

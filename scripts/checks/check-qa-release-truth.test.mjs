@@ -135,6 +135,38 @@ test('fails when filename prefix disagrees with frontmatter id', () => {
   );
 });
 
+test('fails when two scenario files declare the same S-### id', () => {
+  withTempWorkspace(
+    {
+      'docs/qa/scenarios/S-910-feature-a.md': '---\nid: S-910\npriority: P1\nrelease: true\nstatus: planned\n---\n# Feature A\n',
+      'docs/qa/scenarios/S-910-feature-b.md': '---\nid: S-910\npriority: P1\nrelease: true\nstatus: planned\n---\n# Feature B\n',
+      'scripts/checks/qa-release-false-baseline.json': JSON.stringify({ entries: [] }),
+    },
+    (dir) => {
+      const issues = checkQaReleaseTruth(dir);
+      assert.equal(issues.length, 1);
+      assert.match(issues[0].message, /Duplicate scenario id "S-910"/);
+      assert.match(issues[0].message, /S-910-feature-a\.md/);
+    },
+  );
+});
+
+test('strips unquoted inline YAML comments and enforces shrink-only doc_targets baseline', () => {
+  withTempWorkspace(
+    {
+      'docs/qa/scenarios/S-911-commented.md': '---\n# leading comment\nid: S-911 # inline note\npriority: P0 # critical\nrelease: false # bad\nstatus: planned\ndoc_targets: [use/quick-start]\n---\n# Commented\n',
+      'docs/qa/scenarios/S-912-no-targets.md': '---\nid: S-912\npriority: P1\nrelease: false\nstatus: planned\n---\n# Missing targets\n',
+      'scripts/checks/qa-release-false-baseline.json': JSON.stringify({ entries: [] }),
+    },
+    (dir) => {
+      const issues = checkQaReleaseTruth(dir, undefined, { entries: [] });
+      assert.equal(issues.length, 2);
+      assert.ok(issues.some((i) => /S-911/.test(i.message) && /release: false/.test(i.message)));
+      assert.ok(issues.some((i) => /S-912/.test(i.message) && /missing frontmatter "doc_targets"/.test(i.message)));
+    },
+  );
+});
+
 test('passes on real workspace root', () => {
   const repoRoot = resolve(import.meta.dirname, '../..');
   assert.deepEqual(checkQaReleaseTruth(repoRoot), []);

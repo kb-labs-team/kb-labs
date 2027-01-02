@@ -1,55 +1,59 @@
 ---
 title: "Distributed Execution & Node Fleet"
-description: "C3 component split between Control Plane (kb-gateway) and outbound-only kb-host-agent nodes, plus the C4 enrollment, pull-lease, Docker capsule, and epoch-fencing failover sequence."
-updatedAt: "2026-12-26"
-order: 3
+description: "C3 Control Plane vs outbound-only kb-host-agent Execution Plane split, plus C4 enrollment, pull-lease, Docker capsule, and epoch-fenced failover sequence."
+updatedAt: "2027-01-02"
+order: 2
+maturity: "beta"
 caseRefs: ["S-420", "S-421", "S-422", "S-424", "S-425"]
 keywords: ["kb-host-agent", "kb-node", "pull-lease", "epoch fencing", "docker capsule", "c3 diagram", "c4 sequence"]
 ---
 
-KB Labs separates the **Control Plane** (`kb-gateway`) from the **Execution Plane** (`kb-host-agent`, referred to conceptually as `kb-node`). Whether you run a solo cloud gateway with one GPU box or a team cluster with many workers, nodes only open outbound connections—no inbound SSH or exposed worker ports are required.
+KB Labs separates the **Control Plane** (`kb-gateway`) from the **Execution Plane** (`kb-host-agent`, shown as `kb-node` in architecture diagrams). Worker nodes open outbound HTTPS and WebSocket connections only, eliminating inbound SSH tunnels or exposed worker ports across NAT, office hardware, and cloud VPCs.
 
-In default single-machine `local` mode, the distributed pull-lease queue stays disabled (`KB_DISTRIBUTED_EXECUTION` is unset), so local setups carry zero background polling or queue overhead.
+In default single-machine `local` mode, `KB_DISTRIBUTED_EXECUTION` remains unset so solo laptops incur zero lease-queue polling or snapshot overhead.
 
-## C3 — Node Fleet & Pull-Lease Split
+## C3: Node Fleet & Pull-Lease Split
 
 <C4Diagram id="c3-node-fleet" />
 
-### Control Plane vs Execution Plane
+### Control Plane vs Execution Plane Routing
 
-Every plugin handler declares a workspace mode (`'none' | 'read' | 'write'`):
+Each `kb.plugin/3` handler declares its workspace requirement (`'none' | 'read' | 'write'`):
 
-- **`workspace: 'none'`** handlers execute directly inside `kb-gateway`'s isolated subprocess over an empty `0o500` temp directory—never waking a remote node.
-- **`workspace: 'read' | 'write'`** handlers route either over direct WSS (`HostCallDispatcher`) or, when `KB_DISTRIBUTED_EXECUTION=true`, through the durable `ExecutionLeaseQueue` backed by four `IDocumentDatabase` collections (`execution_lease_tasks`, `execution_lease_project_state`, `execution_lease_draining_hosts`, `execution_lease_history`).
+- **`workspace: 'none'`:** Runs inside an isolated Control Plane worker over an empty `0o500` temporary directory without waking a remote node.
+- **`workspace: 'read' | 'write'`:** Dispatches over direct WSS (`HostCallDispatcher`) or, when `KB_DISTRIBUTED_EXECUTION=true`, through the durable `ExecutionLeaseQueue` backed by four `IDocumentDatabase` collections (`execution_lease_tasks`, `execution_lease_project_state`, `execution_lease_draining_hosts`, and `execution_lease_history`).
 
-## C4 — Node Enrollment, Lease Execution & Failover
+### Two-Stage Pairing (`kbl_enroll_*` to `kbl_host_*`)
+
+1. An administrator mints a 15-minute single-use `kbl_enroll_*` token bound to explicit `projectIds`.
+2. `kb-host-agent enroll` reads `KB_ENROLL_TOKEN` from its environment and calls `POST /hosts/register`, receiving a persistent `kbl_host_*` machine credential (`~/.kb/agent.json`, `0600`) restricted strictly to host-runner lease, heartbeat, and snapshot endpoints.
+
+## C4: Node Enrollment, Lease Execution & Failover
 
 <C4Diagram id="c4-node-lease-sequence" />
 
-## Provenance & Capsule Containment
+## Provenance & OCI Capsule Containment
 
-Cloud execution nodes (`hostType: 'cloud'`) enforce strict fail-closed verification before starting any plugin cell:
+Cloud execution nodes (`hostType: 'cloud'`) enforce fail-closed verification before launching any plugin cell:
 
-- **Execution mode:** `container` is mandatory; `in-process` and `subprocess` are refused.
-- **Image & runtime provenance:** container images must be pinned by `@sha256:<64-hex>` digest, verified alongside an Ed25519 signature (`kb.runner-provenance/1`), `runtimeBootstrapIntegrity`, and a verified `marketplace.lock` (`kb.marketplace/3`).
-- **Hardened Docker cells:** `DockerEnvironmentAdapter` mounts `/kb-runtime` and `/kb-plugin` read-only (`0o444`/`0o555`, zero symlinks), blocks leading-wildcard globs and traversal in mount projections, applies read-only overlays on `.git`, `.git/config`, `.git/hooks`, and `.kb`, and runs with `--network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --user=10001:10001 --pids-limit=256 --memory=512m --cpus=1`.
+- **Mandatory container mode:** `in-process` and `subprocess` execution modes are rejected at startup.
+- **Artifact provenance:** Container images must be pinned by `@sha256:<64-hex>` digest and verified against an Ed25519 signature (`kb.runner-provenance/1`), `runtimeBootstrapIntegrity`, and a verified `marketplace.lock` (`kb.marketplace/3`).
+- **Hardened Docker cells:** `DockerEnvironmentAdapter` mounts `/kb-runtime` and `/kb-plugin` read-only (`0o444`/`0o555`, zero symlinks), blocks leading-wildcard globs and path traversal in mount projections, places read-only overlays over `.git`, `.git/config`, `.git/hooks`, and `.kb`, and executes with `--network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --user=10001:10001 --pids-limit=256 --memory=512m --cpus=1`.
 
-## Honest Current-State Boundaries
+## Shipped Capabilities vs Post-Release-1 Roadmap
 
-To keep architecture decisions grounded in the code that ships today:
-
-| Capability | Current Implementation | Roadmap |
-|---|---|---|
-| Worker binary | `kb-host-agent` (`@kb-labs/host-agent-app`) | Unified installer packaging |
-| Capsule runtime | Per-invocation `--rm` Docker cells (`DockerEnvironmentAdapter`) | Sysbox, Firecracker, and Kata engines (schema literals exist today) and persistent writable Project Command Runtime |
-| Workspace snapshots | Deterministic `rev_<sha256>` manifests (50 MiB limit) synced via Gateway `execution_workspace_snapshots` collection | Direct S3 / object-storage bucket backend |
-| Pull-lease queue | Opt-in via `KB_DISTRIBUTED_EXECUTION=true` with persistent `IDocumentDatabase` | Enabled by default in managed cloud presets |
+| Subsystem | Shipped Implementation (`Beta`) | Post-Release-1 Direction |
+| --- | --- | --- |
+| Worker daemon | `kb-host-agent` (`@kb-labs/host-agent-app`) with `kbl_enroll_*` / `kbl_host_*` handshake | Single-command OS package bundling inside `kb-create` |
+| Capsule runtime | Ephemeral `--rm` hardened OCI Docker cells (`DockerEnvironmentAdapter`) | Sysbox, Firecracker, and Kata microVM engines + persistent Project Command Runtime |
+| Workspace snapshots | Deterministic `rev_<sha256>` manifests (50 MiB ceiling) synced via Gateway `execution_workspace_snapshots` | Direct S3 / MinIO object-storage snapshot transport |
+| Pull-lease queue | Enabled via `KB_DISTRIBUTED_EXECUTION=true` on SQLite or MongoDB with epoch fencing | Default-on in managed multi-node cloud topologies |
 
 ## Residency Guards
 
-Execution residency (`local-only`, `prefer-local`, `prefer-cloud`) is enforced on both sides of the wire:
+Execution residency (`local-only`, `prefer-local`, `prefer-cloud`) is enforced on both Gateway and runtime persistence boundaries:
 
-- **`local-only`** blocks remote execution, snapshot uploads (`PUT/GET /hosts/:hostId/snapshots/...`), and host log shipping with HTTP `409`, and fails closed inside `persistWorkspaceSnapshot()`.
-- **`prefer-cloud`** never silently falls back to local execution when nodes are unreachable—it returns HTTP `409` asking for explicit operator confirmation (`localFallbackConfirmed: true`).
+- **`local-only`:** Blocks remote lease dispatch, snapshot transfers (`PUT/GET /hosts/:hostId/snapshots/...`), and remote host log shipping with HTTP `409`, and fails closed inside `persistWorkspaceSnapshot()`.
+- **`prefer-cloud`:** Never silently downgrades to local execution when assigned nodes are offline; returns HTTP `409` requiring explicit operator confirmation (`localFallbackConfirmed: true`).
 
-For operational setup, token issuance, and project assignments, see [Node Fleet (kb-host-agent)](/en/deploy/node-fleet).
+For enrollment commands, project assignment, and node draining, see [Node Fleet (kb-host-agent)](/en/deploy/node-fleet).

@@ -1,6 +1,7 @@
 export type GeneratedDocSources = {
   commands: Record<string, { source: string; examples: string[] }>;
   nodePolicy: { source: string; requiredMajor: number };
+  codeSnippets?: Record<string, string>;
 };
 
 export type ErrorsCatalogSnapshot = {
@@ -54,7 +55,15 @@ export type DocSnapshots = {
   errorsCatalog?: ErrorsCatalogSnapshot;
   cliReference?: CliReferenceSnapshot;
   sdkExports?: SdkExportsSnapshot;
+  snippetsDir?: string;
 };
+
+export function renderCodeSnippet(
+  src: string,
+  title?: string,
+  snippetsDir?: string,
+  preloadedSnippets?: Record<string, string>,
+): string;
 
 export function renderGeneratedDocSource(
   command: string,

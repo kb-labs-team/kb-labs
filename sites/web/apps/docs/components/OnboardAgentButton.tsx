@@ -33,12 +33,12 @@ export function OnboardAgentButton(_props: Props) {
 
   return (
     <button type="button" className={s.secondaryBtn} onClick={onCopy}>
-      <Terminal size={14} className={s.btnIcon} aria-hidden="true" />
+      <Terminal size={14} strokeWidth={1.75} className={s.btnIcon} aria-hidden="true" />
       <span>{copied ? t('onboardCopied') : t('onboardAgent')}</span>
       {copied ? (
-        <Check size={14} className={s.btnIcon} aria-hidden="true" />
+        <Check size={14} strokeWidth={1.75} className={s.btnIcon} aria-hidden="true" />
       ) : (
-        <Copy size={14} className={s.btnIcon} aria-hidden="true" />
+        <Copy size={14} strokeWidth={1.75} className={s.btnIcon} aria-hidden="true" />
       )}
     </button>
   );

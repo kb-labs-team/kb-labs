@@ -1,46 +1,85 @@
 ---
-title: "Проекты и изоляция"
-description: "Регистрация нескольких Git-репозиториев в одной установке, определение проекта в CLI, Studio и MCP и изоляция данных."
-updatedAt: "2026-12-25"
-sourceHash: "2c0f64cd013b"
+title: "Проекты и worktree"
+description: "Регистрация нескольких репозиториев Git без создания папки .kb/, разрешение контекста в CLI, Studio и Git worktree и изоляция состояния каждого проекта."
+updatedAt: "2027-01-02"
+sourceHash: "7576db49aeee"
 order: 4
 caseRefs: ["S-336", "S-196", "S-043"]
-keywords: ["kb project add", "несколько проектов", "реестр проектов", "worktree"]
+keywords: ["kb project add", "kb project list", "kb project show", "git worktree", "изоляция проектов"]
 ---
 
-Одна локальная установка обслуживает несколько репозиториев. Каждый интерфейс определяет текущий проект из своего контекста и никогда не подставляет соседний проект молча.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Не требуется"
+  prerequisites="Запущенный хост KB Labs (/ru/use/quick-start)"
+/>
 
-| Интерфейс | Откуда берётся проект |
+Один хост KB Labs обслуживает сразу несколько репозиториев, не добавляя папки `.kb/` и служебные конфиги внутрь ваших рабочих деревьев Git. Каждый интерфейс определяет активный проект по собственному контексту и никогда не переключается на соседний репозиторий неявно.
+
+| Интерфейс | Как определяется активный проект |
 | --- | --- |
-| **CLI** | Ближайший зарегистрированный проект, содержащий `cwd` |
-| **Studio** | Общий переключатель в боковом меню (сохраняется после перезагрузки) |
-| **MCP** | Проектный URL `/api/v1/projects/<projectId>/mcp` |
+| **CLI** | Ближайший зарегистрированный репозиторий (или Git worktree), содержащий `cwd` |
+| **Studio** | Переключатель проектов на верхней панели (маршруты `/p/*`, сохраняется при перезагрузке) |
+| **MCP** | Выделенный эндпоинт Streamable HTTP `/api/v1/projects/<projectId>/mcp` |
 
-## Регистрация и проверка
+## Регистрация и проверка репозиториев
+
+Добавьте существующие репозитории из терминала или через **Projects → Add project** в Studio (`S-336`):
 
 ```bash
-kb project add /path/to/project-a --json
-kb project add /path/to/project-b --json
+kb project add /path/to/payments-api --json
+kb project add /path/to/web-checkout --name checkout --json
 kb project list --json
 ```
 
-Из корня проекта или любой подпапки:
+Из корня или любой вложенной папки зарегистрированного репозитория проверьте активную привязку:
 
 ```bash
-kb project show
-kb config show --json
+cd /path/to/payments-api/src
+kb project show --json
 ```
 
-`kb project add` записывает канонический путь в `KB_HOME/projects.json` (по умолчанию `~/.kb`). Файлы самого репозитория остаются нетронутыми.
+Ожидаемый ответ проверки:
 
-## Вне зарегистрированного каталога
+```json
+{
+  "ok": true,
+  "data": {
+    "id": "prj_payments_a1b2c3d4",
+    "name": "payments-api",
+    "rootPath": "/path/to/payments-api"
+  }
+}
+```
 
-Если запустить проектную команду из неизвестной папки, CLI вернёт `KB_PROJECT_UNKNOWN` и подскажет точную команду (`kb project add <path>` или `cd` в нужный проект). Команды, которым проект не нужен, продолжают работать.
+Отвязать репозиторий без удаления исходного кода на диске:
 
-## Worktree и адреса MCP
+```bash
+kb project remove prj_payments_a1b2c3d4 --yes --json
+```
 
-Команда `kb mcp config codex --json` из подпапки или git worktree проекта A всё равно вернёт **ID проекта A** и адрес `/api/v1/projects/<project-a-id>/mcp`. Переключение селектора в Studio не меняет цель уже открытого MCP-подключения.
+## Привязка Git worktree к родительскому проекту
 
-<AgentTask title="Зарегистрировать два изолированных проекта" verify="kb project list --json">
-Добавь два репозитория через `kb project add <path> --json`, проверь разные ID, выполни `kb project show` внутри каждого и убедись, что проектная команда вне зарегистрированной папки возвращает `KB_PROJECT_UNKNOWN`.
+Когда вы или агенты Studio создаёте дополнительные рабочие деревья Git (`git worktree add ../payments-wt feature/retry`), KB Labs определяет их родительский зарегистрированный проект (`S-196`):
+
+```bash
+git worktree add ../payments-wt -b feature/retry
+cd ../payments-wt
+kb project show --json
+kb mcp config codex --json
+```
+
+Обе команды вернут `projectId` проекта **payments-api** и эндпоинт `/api/v1/projects/prj_payments_a1b2c3d4/mcp`. Смена активного проекта во вкладке браузера Studio не перенаправляет запущенные команды CLI и уже открытые сессии MCP.
+
+## Изоляция рантайм-состояния проектов
+
+Метаданные и изменяемые данные проектов хранятся за пределами ваших репозиториев (`S-043`):
+
+- **Реестр проектов:** `KB_HOME/projects.json` (локально по умолчанию `~/.kb/projects.json`).
+- **Плагины и настройки:** проектные lock-файлы плагинов, переопределения настроек `plugins.<id>`, векторные индексы SQLite для Mind, история запусков Workflow и чаты агентов изолированы в хранилище платформы по ключу `projectId`.
+- **Запуск вне зарегистрированных папок:** вызов проектной команды в постороннем каталоге завершается кодом `KB_PROJECT_UNKNOWN` и подсказкой (`kb project add <path>` или переход `cd` в зарегистрированный репозиторий). Общеплатформенные команды (`kb project list`, `kb auth status`, `kb diag`) работают из любой директории.
+
+<AgentTask title="Проверить регистрацию проекта без следов в репозитории" verify="kb project list --json">
+Зарегистрируй текущий репозиторий через `kb project add . --json`, проверь `id` и `rootPath` командой `kb project show --json`, убедись по `git status --short`, что в репозитории не появилось файлов `.kb/`, и проверь, что вызов `kb project show --json` из `/tmp` возвращает `KB_PROJECT_UNKNOWN`.
 </AgentTask>

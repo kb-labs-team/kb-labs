@@ -1,108 +1,221 @@
 {
-  "version": "2.0",
-  "wave": "solo",
-  "description": "Canonical Wave 1 (Solo) docs sitemap aligned with origin/master and PR #1097/#1098 (ADR-0069).",
+  "version": "2.2",
+  "wave": "unified",
+  "description": "Canonical JTBD & Case-First docs sitemap covering Solo (Stable), Team Self-Hosted (Stable), and Enterprise Scale-out (Beta).",
   "contentRoot": "content/en",
   "siteUrl": "https://docs.kblabs.ru",
-
   "tabs": [
     {
       "id": "use",
       "order": 10,
-      "label": { "en": "Use", "ru": "Использование" },
+      "label": {
+        "en": "Use",
+        "ru": "Использование"
+      },
       "description": {
-        "en": "Install KB Labs with kb-create presets, connect repos, configure plugins, MCP, Mind RAG, Studio agents, workflows, and diagnostics.",
-        "ru": "Установка KB Labs по пресетам, подключение репозиториев, плагины, MCP, Mind RAG, агенты в Studio, воркфлоу и диагностика."
+        "en": "Start locally in 3–5 minutes with zero API keys, join a Team server in 2 minutes, connect MCP & Studio agents, run workflows, Mind search, quality checks, and diagnostics.",
+        "ru": "Локальный старт за 3–5 минут без ключей API, вход на сервер команды за 2 минуты, MCP и агенты Studio, воркфлоу, поиск Mind, аудит качества и диагностика."
       },
       "defaultHref": "/use"
     },
     {
       "id": "deploy",
       "order": 15,
-      "label": { "en": "Deploy & Scale", "ru": "Развёртывание и масштаб" },
+      "label": {
+        "en": "Deploy & Scale",
+        "ru": "Развёртывание и масштаб"
+      },
       "description": {
-        "en": "Self-host KB Labs on a VPS or Docker, connect kb-host-agent nodes for Solo or Team workloads, enable secured RBAC/IdP, and swap SQLite/FS for external stores.",
-        "ru": "Развёртывание KB Labs на VPS и в Docker, подключение флота нод kb-host-agent для Solo и команд, командный режим secured/RBAC/IdP и внешние хранилища."
+        "en": "Manual-first Team server setup with TLS & RBAC (Stable), Day-2 upgrades & backups (Stable), and Enterprise scale-out axes (Beta: SSO & Audit, Node Fleet, External Storage, Quotas).",
+        "ru": "Детерминированное развёртывание сервера команды с TLS и RBAC (Stable), обновления и бэкапы (Stable) и оси масштабирования Enterprise (Beta: SSO и аудит, флот нод, хранилища, квоты)."
       },
       "defaultHref": "/deploy"
     },
     {
       "id": "build",
       "order": 20,
-      "label": { "en": "Build", "ru": "Разработка" },
+      "label": {
+        "en": "Build",
+        "ru": "Разработка"
+      },
       "description": {
-        "en": "Author workflows, kb.plugin/3 plugins with useConfig and useMcp, typed adapters, and Studio pages.",
-        "ru": "Создание воркфлоу, плагинов kb.plugin/3 с useConfig и useMcp, типизированных адаптеров и страниц Studio."
+        "en": "Call KB Labs from your app with @kb-labs/platform-client, author YAML workflows, build kb.plugin/3 plugins, Studio UI pages, custom adapters, and publish to Marketplace.",
+        "ru": "Интеграция @kb-labs/platform-client в свой бэкенд, YAML-воркфлоу, плагины kb.plugin/3, страницы Studio, адаптеры и публикация в Marketplace."
       },
       "defaultHref": "/build"
     },
     {
       "id": "architecture",
       "order": 30,
-      "label": { "en": "Architecture", "ru": "Архитектура" },
+      "label": {
+        "en": "Architecture",
+        "ru": "Архитектура"
+      },
       "description": {
-        "en": "SQLite defaults, Unified Capability Gateway, trust boundaries, Apache-2.0 licensing, and maturity waves.",
-        "ru": "Локальные адаптеры SQLite, единый шлюз, границы доверия, лицензия Apache-2.0 и план развития."
+        "en": "Unified Capability Gateway, SQLite defaults, execution isolation, 4 governance gates, distributed Node Fleet (Beta), Apache-2.0 licensing, and maturity tiers.",
+        "ru": "Единый шлюз возможностей, SQLite-адаптеры, изоляция исполнения, 4 гейта безопасности, распределённый флот нод (Beta), лицензия Apache-2.0 и уровни зрелости."
       },
       "defaultHref": "/architecture"
     },
     {
       "id": "reference",
       "order": 40,
-      "label": { "en": "Reference", "ru": "Справочник" },
+      "label": {
+        "en": "Reference",
+        "ru": "Справочник"
+      },
       "description": {
-        "en": "Generated references for error codes, CLI commands, SDK exports, Studio UI Kit, kb-create errors, and read-only Docs MCP.",
-        "ru": "Справочники из кода: коды ошибок, команды CLI, экспорты SDK, Studio UI Kit, ошибки kb-create и read-only Docs MCP."
+        "en": "kb.config.json & environment variables, generated platform error codes, CLI commands, SDK exports, Studio UI Kit, kb-create errors, and read-only Docs MCP.",
+        "ru": "Схема kb.config.json и переменных окружения, коды ошибок, команды CLI, экспорты SDK, Studio UI Kit, ошибки kb-create и read-only Docs MCP."
       },
       "defaultHref": "/reference"
     }
   ],
-
   "types": {
     "auto": "Generated from repository sources via docs:source-sync",
-    "hybrid": "Prose written by hand; code/command fragments generated from source",
+    "hybrid": "Prose written by hand; code/command fragments generated or compiled from source",
     "manual": "Hand-written conceptual or scenario guidance linked to QA cases"
   },
-
   "sections": [
     {
       "id": "use",
       "tab": "use",
       "tier": 1,
-      "label": { "en": "Use", "ru": "Использование" },
+      "label": {
+        "en": "Use",
+        "ru": "Использование"
+      },
       "stalenessRisk": "high",
       "pages": [
         {
           "slug": "use/index",
+          "navGroup": "start",
           "type": "manual",
           "translation": "required",
           "priority": 0.9,
-          "owners": ["docs/product/stable-release-plan.md", "README.md"],
-          "caseRefs": ["S-348", "S-350", "S-016", "S-364", "S-351"]
+          "owners": [
+            "docs/product/decisions.md",
+            "README.md"
+          ],
+          "caseRefs": [
+            "S-348",
+            "S-413",
+            "S-492",
+            "S-364",
+            "S-351"
+          ]
         },
         {
           "slug": "use/quick-start",
+          "navGroup": "start",
           "type": "hybrid",
           "translation": "required",
           "priority": 0.95,
-          "owners": ["tools/kb-create/**", "package.json", "README.md"],
-          "caseRefs": ["S-348", "S-349", "S-336"]
+          "owners": [
+            "tools/kb-create/**",
+            "package.json",
+            "README.md"
+          ],
+          "caseRefs": [
+            "S-348",
+            "S-349",
+            "S-336",
+            "S-413",
+            "S-492"
+          ]
+        },
+        {
+          "slug": "use/join-team-server",
+          "navGroup": "start",
+          "type": "manual",
+          "translation": "required",
+          "priority": 0.93,
+          "owners": [
+            "services/gateway/auth/**",
+            "services/host/app/src/platform-mcp-routes.ts"
+          ],
+          "caseRefs": [
+            "S-103",
+            "S-362",
+            "S-413"
+          ]
         },
         {
           "slug": "use/installation",
+          "navGroup": "start",
           "type": "hybrid",
           "translation": "required",
           "priority": 0.9,
-          "owners": ["tools/kb-create/**", "package.json", "sites/web/apps/docs/lib/kb-create-errors.ts"],
-          "caseRefs": ["S-348", "S-023", "S-050"]
+          "owners": [
+            "tools/kb-create/**",
+            "package.json",
+            "sites/web/apps/docs/lib/kb-create-errors.ts"
+          ],
+          "caseRefs": [
+            "S-348",
+            "S-023",
+            "S-050"
+          ]
         },
         {
           "slug": "use/projects",
+          "navGroup": "start",
           "type": "manual",
           "translation": "required",
-          "priority": 0.85,
-          "owners": ["core/project-registry/**", "cli/commands/src/commands/system/project/**"],
-          "caseRefs": ["S-336", "S-196", "S-043"]
+          "priority": 0.88,
+          "owners": [
+            "core/project-registry/**",
+            "cli/commands/src/commands/system/project/**"
+          ],
+          "caseRefs": [
+            "S-336",
+            "S-196",
+            "S-043"
+          ]
+        },
+        {
+          "slug": "use/studio-agent",
+          "type": "manual",
+          "translation": "required",
+          "priority": 0.9,
+          "owners": [
+            "plugins/agents/**"
+          ],
+          "caseRefs": [
+            "S-364",
+            "S-369",
+            "S-374",
+            "S-492"
+          ]
+        },
+        {
+          "slug": "use/workflows",
+          "type": "hybrid",
+          "translation": "required",
+          "priority": 0.88,
+          "owners": [
+            "services/workflow/contracts/src/service-commands.ts",
+            "services/workflow/studio/**"
+          ],
+          "caseRefs": [
+            "S-322",
+            "S-351",
+            "S-354",
+            "S-361"
+          ]
+        },
+        {
+          "slug": "use/semantic-code-search",
+          "type": "manual",
+          "translation": "required",
+          "priority": 0.86,
+          "owners": [
+            "plugins/mind/**"
+          ],
+          "caseRefs": [
+            "S-016",
+            "S-199"
+          ]
         },
         {
           "slug": "use/plugins-and-mcp",
@@ -118,45 +231,66 @@
             "services/host/app/src/platform-mcp-routes.ts",
             "services/host/app/src/mcp-server-proposals.ts"
           ],
-          "caseRefs": ["S-350", "S-045", "S-199", "S-374", "S-413", "S-429", "S-430", "S-431", "S-432", "S-433", "S-434", "S-435"]
+          "caseRefs": [
+            "S-350",
+            "S-045",
+            "S-199",
+            "S-374",
+            "S-413",
+            "S-429",
+            "S-430",
+            "S-431",
+            "S-432",
+            "S-433",
+            "S-434",
+            "S-435"
+          ]
         },
         {
-          "slug": "use/mind-and-review",
+          "slug": "use/code-quality",
           "type": "manual",
           "translation": "required",
-          "priority": 0.85,
-          "owners": ["plugins/mind/**"],
-          "caseRefs": ["S-016", "S-199"]
+          "priority": 0.86,
+          "owners": [
+            "plugins/quality/**"
+          ],
+          "caseRefs": [
+            "S-475"
+          ]
         },
         {
-          "slug": "use/studio-agent",
+          "slug": "use/release-automation",
           "type": "manual",
           "translation": "required",
-          "priority": 0.85,
-          "owners": ["plugins/agents/**"],
-          "caseRefs": ["S-364", "S-369", "S-374"]
-        },
-        {
-          "slug": "use/workflows-and-releases",
-          "type": "hybrid",
-          "translation": "required",
-          "priority": 0.85,
-          "owners": ["plugins/commit/**", "plugins/release/**", "services/workflow/contracts/src/service-commands.ts"],
-          "caseRefs": ["S-123", "S-322", "S-351", "S-354", "S-361"]
+          "priority": 0.84,
+          "owners": [
+            "plugins/release/**"
+          ],
+          "caseRefs": [
+            "S-462"
+          ]
         },
         {
           "slug": "use/settings-and-diagnostics",
+          "navGroup": "start",
           "type": "manual",
           "translation": "required",
           "priority": 0.85,
           "owners": [
+            "plugins/analytics/**",
             "cli/commands/src/commands/system/logs/**",
             "cli/commands/src/commands/system/diag.ts",
-            "core/platform/src/error-envelope/errors.catalog.json",
-            "docs/adr/0065-execution-scoped-plugin-settings-and-user-preferences.md",
-            "docs/adr/0066-staged-adapter-config-and-async-host-restart.md"
+            "core/platform/src/error-envelope/errors.catalog.json"
           ],
-          "caseRefs": ["S-349", "S-270", "S-347", "S-417", "S-418", "S-419", "S-426", "S-427"]
+          "caseRefs": [
+            "S-349",
+            "S-270",
+            "S-347",
+            "S-417",
+            "S-418",
+            "S-419",
+            "S-499"
+          ]
         }
       ]
     },
@@ -164,7 +298,10 @@
       "id": "deploy",
       "tab": "deploy",
       "tier": 2,
-      "label": { "en": "Deploy & Scale", "ru": "Развёртывание и масштаб" },
+      "label": {
+        "en": "Deploy & Scale",
+        "ru": "Развёртывание и масштаб"
+      },
       "stalenessRisk": "high",
       "pages": [
         {
@@ -177,7 +314,13 @@
             "docs/adr/0063-pluggable-auth-adapters-and-project-rbac.md",
             "docs/adr/0064-distributed-execution-plane-and-project-nodes.md"
           ],
-          "caseRefs": ["S-362", "S-380", "S-420"]
+          "caseRefs": [
+            "S-362",
+            "S-380",
+            "S-420",
+            "S-501",
+            "S-267"
+          ]
         },
         {
           "slug": "deploy/cloud-and-vps",
@@ -187,22 +330,17 @@
           "owners": [
             "infra/docker-compose.backend.yml",
             "infra/nginx/**",
-            "tools/kb-create/v2/**"
+            "tools/kb-create/v2/**",
+            "plugins/ops/**"
           ],
-          "caseRefs": ["S-380", "S-426", "S-427"]
-        },
-        {
-          "slug": "deploy/node-fleet",
-          "type": "manual",
-          "translation": "required",
-          "priority": 0.9,
-          "owners": [
-            "services/host-agent/**",
-            "services/gateway-host-agent/**",
-            "core/plugin-execution-factory/src/container-spec.ts",
-            "docs/adr/0064-distributed-execution-plane-and-project-nodes.md"
-          ],
-          "caseRefs": ["S-420", "S-421", "S-422", "S-423", "S-424", "S-425"]
+          "caseRefs": [
+            "S-380",
+            "S-426",
+            "S-427",
+            "S-379",
+            "S-267",
+            "S-386"
+          ]
         },
         {
           "slug": "deploy/team-access",
@@ -214,10 +352,76 @@
             "services/gateway/app/src/access.ts",
             "docs/adr/0063-pluggable-auth-adapters-and-project-rbac.md"
           ],
-          "caseRefs": ["S-103", "S-362", "S-400", "S-406", "S-413", "S-430", "S-431", "S-433"]
+          "caseRefs": [
+            "S-103",
+            "S-362",
+            "S-400",
+            "S-406",
+            "S-413",
+            "S-430",
+            "S-431",
+            "S-433"
+          ]
+        },
+        {
+          "slug": "deploy/upgrade-and-recovery",
+          "type": "manual",
+          "translation": "required",
+          "priority": 0.88,
+          "owners": [
+            "tools/kb-create/v2/**",
+            "docs/adr/0066-staged-adapter-config-and-async-host-restart.md"
+          ],
+          "caseRefs": [
+            "S-023",
+            "S-400",
+            "S-426",
+            "S-427"
+          ]
+        },
+        {
+          "slug": "deploy/sso-and-audit",
+          "maturity": "beta",
+          "type": "manual",
+          "translation": "required",
+          "priority": 0.87,
+          "owners": [
+            "services/gateway/auth/**",
+            "docs/adr/0063-pluggable-auth-adapters-and-project-rbac.md"
+          ],
+          "caseRefs": [
+            "S-398",
+            "S-399",
+            "S-401",
+            "S-402",
+            "S-403",
+            "S-479"
+          ]
+        },
+        {
+          "slug": "deploy/node-fleet",
+          "maturity": "beta",
+          "type": "manual",
+          "translation": "required",
+          "priority": 0.9,
+          "owners": [
+            "services/host-agent/**",
+            "services/gateway-host-agent/**",
+            "core/plugin-execution-factory/src/container-spec.ts",
+            "docs/adr/0064-distributed-execution-plane-and-project-nodes.md"
+          ],
+          "caseRefs": [
+            "S-420",
+            "S-421",
+            "S-422",
+            "S-423",
+            "S-424",
+            "S-425"
+          ]
         },
         {
           "slug": "deploy/storage-and-adapters",
+          "maturity": "beta",
           "type": "manual",
           "translation": "required",
           "priority": 0.85,
@@ -228,7 +432,33 @@
             "adapters/s3/**",
             "core/config/src/platform-adapter-config.ts"
           ],
-          "caseRefs": ["S-183", "S-346", "S-419", "S-426", "S-427"]
+          "caseRefs": [
+            "S-183",
+            "S-346",
+            "S-419",
+            "S-426",
+            "S-427"
+          ]
+        },
+        {
+          "slug": "deploy/quotas-and-budgets",
+          "maturity": "beta",
+          "type": "manual",
+          "translation": "required",
+          "priority": 0.87,
+          "owners": [
+            "core/platform/src/**",
+            "plugins/finops/**",
+            "docs/adr/0076-hierarchical-adapter-quotas-budgets-and-metering.md"
+          ],
+          "caseRefs": [
+            "S-499",
+            "S-500",
+            "S-501",
+            "S-502",
+            "S-503",
+            "S-505"
+          ]
         }
       ]
     },
@@ -236,7 +466,10 @@
       "id": "build",
       "tab": "build",
       "tier": 2,
-      "label": { "en": "Build", "ru": "Разработка" },
+      "label": {
+        "en": "Build",
+        "ru": "Разработка"
+      },
       "stalenessRisk": "high",
       "pages": [
         {
@@ -244,8 +477,29 @@
           "type": "manual",
           "translation": "required",
           "priority": 0.85,
-          "owners": ["sdk/sdk/src/**"],
-          "caseRefs": ["S-002", "S-003", "S-346", "S-428"]
+          "owners": [
+            "sdk/sdk/src/**"
+          ],
+          "caseRefs": [
+            "S-002",
+            "S-003",
+            "S-346",
+            "S-428"
+          ]
+        },
+        {
+          "slug": "build/call-from-your-app",
+          "type": "hybrid",
+          "translation": "required",
+          "priority": 0.88,
+          "owners": [
+            "sdk/platform-client/src/**"
+          ],
+          "caseRefs": [
+            "S-383",
+            "S-414",
+            "S-501"
+          ]
         },
         {
           "slug": "build/first-workflow",
@@ -258,25 +512,62 @@
             "services/workflow/steps/**",
             "services/workflow/contracts/src/service-commands.ts"
           ],
-          "caseRefs": ["S-002", "S-006", "S-009", "S-351"]
+          "caseRefs": [
+            "S-002",
+            "S-006",
+            "S-009",
+            "S-351"
+          ]
         },
         {
           "slug": "build/first-plugin",
-          "type": "manual",
+          "type": "hybrid",
           "translation": "required",
           "priority": 0.9,
           "owners": [
             "sdk/sdk/src/**",
+            "sdk/testing/src/**",
             "cli/commands/src/commands/system/marketplace/**",
-            "core/plugin-contracts/**",
+            "core/plugin-contracts/**"
+          ],
+          "caseRefs": [
+            "S-003"
+          ]
+        },
+        {
+          "slug": "build/plugin-capabilities",
+          "type": "hybrid",
+          "translation": "required",
+          "priority": 0.9,
+          "owners": [
+            "sdk/sdk/src/**",
             "docs/adr/0065-execution-scoped-plugin-settings-and-user-preferences.md",
             "docs/adr/0068-governed-outbound-mcp-capabilities-and-proposals.md"
           ],
-          "caseRefs": ["S-003", "S-049", "S-417", "S-428"]
+          "caseRefs": [
+            "S-417",
+            "S-428",
+            "S-461",
+            "S-502"
+          ]
+        },
+        {
+          "slug": "build/studio-ui-kit",
+          "type": "hybrid",
+          "translation": "required",
+          "priority": 0.82,
+          "owners": [
+            "studio/ui-kit/src/catalog.generated.ts",
+            "sdk/sdk/src/studio/**"
+          ],
+          "caseRefs": [
+            "S-003",
+            "S-352"
+          ]
         },
         {
           "slug": "build/first-adapter",
-          "type": "manual",
+          "type": "hybrid",
           "translation": "required",
           "priority": 0.85,
           "owners": [
@@ -284,15 +575,26 @@
             "cli/commands/src/commands/system/marketplace/**",
             "docs/adr/0066-staged-adapter-config-and-async-host-restart.md"
           ],
-          "caseRefs": ["S-346", "S-048", "S-292", "S-419"]
+          "caseRefs": [
+            "S-346",
+            "S-048",
+            "S-292",
+            "S-419"
+          ]
         },
         {
-          "slug": "build/studio-ui-kit",
-          "type": "hybrid",
+          "slug": "build/publish-to-marketplace",
+          "type": "manual",
           "translation": "required",
-          "priority": 0.75,
-          "owners": ["studio/ui-kit/src/catalog.generated.ts"],
-          "caseRefs": ["S-003"]
+          "priority": 0.82,
+          "owners": [
+            "plugins/marketplace-registry/**",
+            "services/marketplace/**"
+          ],
+          "caseRefs": [
+            "S-434",
+            "S-478"
+          ]
         }
       ]
     },
@@ -300,7 +602,10 @@
       "id": "architecture",
       "tab": "architecture",
       "tier": 3,
-      "label": { "en": "Architecture", "ru": "Архитектура" },
+      "label": {
+        "en": "Architecture",
+        "ru": "Архитектура"
+      },
       "stalenessRisk": "medium",
       "pages": [
         {
@@ -308,8 +613,15 @@
           "type": "manual",
           "translation": "required",
           "priority": 0.8,
-          "owners": ["README.md", "docs/product/stable-release-plan.md"],
-          "caseRefs": ["S-054", "S-193"]
+          "owners": [
+            "README.md",
+            "docs/product/decisions.md"
+          ],
+          "caseRefs": [
+            "S-054",
+            "S-193",
+            "S-267"
+          ]
         },
         {
           "slug": "architecture/runtime-and-gateway",
@@ -321,10 +633,16 @@
             "core/project-registry/**",
             "docs/adr/0064-distributed-execution-plane-and-project-nodes.md"
           ],
-          "caseRefs": ["S-054", "S-193"]
+          "caseRefs": [
+            "S-054",
+            "S-193",
+            "S-267",
+            "S-386"
+          ]
         },
         {
           "slug": "architecture/distributed-nodes",
+          "maturity": "beta",
           "type": "manual",
           "translation": "required",
           "priority": 0.85,
@@ -335,7 +653,13 @@
             "core/plugin-execution-factory/src/container-spec.ts",
             "docs/adr/0064-distributed-execution-plane-and-project-nodes.md"
           ],
-          "caseRefs": ["S-420", "S-421", "S-422", "S-424", "S-425"]
+          "caseRefs": [
+            "S-420",
+            "S-421",
+            "S-422",
+            "S-424",
+            "S-425"
+          ]
         },
         {
           "slug": "architecture/security-and-isolation",
@@ -350,14 +674,24 @@
             "docs/adr/0067-platform-owned-mcp-registry-and-external-connect.md",
             "docs/adr/0068-governed-outbound-mcp-capabilities-and-proposals.md"
           ],
-          "caseRefs": ["S-270", "S-369", "S-428", "S-433"]
+          "caseRefs": [
+            "S-270",
+            "S-369",
+            "S-428",
+            "S-433"
+          ]
         },
         {
           "slug": "architecture/licensing-and-roadmap",
           "type": "manual",
           "translation": "required",
           "priority": 0.75,
-          "owners": ["LICENSE", "TRADEMARK.md", "README.md", "docs/product/stable-release-plan.md"],
+          "owners": [
+            "LICENSE",
+            "TRADEMARK.md",
+            "README.md",
+            "docs/product/decisions.md"
+          ],
           "caseRefs": []
         }
       ]
@@ -366,7 +700,10 @@
       "id": "reference",
       "tab": "reference",
       "tier": 4,
-      "label": { "en": "Reference", "ru": "Справочник" },
+      "label": {
+        "en": "Reference",
+        "ru": "Справочник"
+      },
       "stalenessRisk": "high",
       "pages": [
         {
@@ -374,8 +711,25 @@
           "type": "manual",
           "translation": "required",
           "priority": 0.8,
-          "owners": ["sites/web/apps/docs/generated/**", "sites/web/apps/docs/lib/docs-mcp.ts"],
+          "owners": [
+            "sites/web/apps/docs/generated/**",
+            "sites/web/apps/docs/lib/docs-mcp.ts"
+          ],
           "caseRefs": []
+        },
+        {
+          "slug": "reference/configuration",
+          "type": "manual",
+          "translation": "required",
+          "priority": 0.85,
+          "owners": [
+            "core/config/src/**",
+            "docs/adr/0065-execution-scoped-plugin-settings-and-user-preferences.md"
+          ],
+          "caseRefs": [
+            "S-417",
+            "S-419"
+          ]
         },
         {
           "slug": "reference/errors",
@@ -383,7 +737,9 @@
           "translation": "shared",
           "priority": 0.7,
           "source": "core/platform/src/error-envelope/errors.catalog.json",
-          "owners": ["core/platform/src/error-envelope/errors.catalog.json"],
+          "owners": [
+            "core/platform/src/error-envelope/errors.catalog.json"
+          ],
           "caseRefs": []
         },
         {
@@ -392,7 +748,11 @@
           "translation": "shared",
           "priority": 0.7,
           "source": "cli/commands/src/commands/system/**",
-          "owners": ["cli/commands/src/commands/system/**", "services/workflow/contracts/src/service-commands.ts"],
+          "owners": [
+            "cli/commands/src/commands/system/**",
+            "cli/scaffold/entry/src/commands/**",
+            "services/workflow/contracts/src/service-commands.ts"
+          ],
           "caseRefs": []
         },
         {
@@ -401,7 +761,11 @@
           "translation": "shared",
           "priority": 0.7,
           "source": "sdk/sdk/package.json",
-          "owners": ["sdk/sdk/src/index.ts", "sdk/sdk/src/adapters/index.ts", "sdk/platform-client/src/index.ts"],
+          "owners": [
+            "sdk/sdk/src/index.ts",
+            "sdk/sdk/src/adapters/index.ts",
+            "sdk/platform-client/src/index.ts"
+          ],
           "caseRefs": []
         },
         {
@@ -410,7 +774,9 @@
           "translation": "shared",
           "priority": 0.65,
           "source": "studio/ui-kit/src/catalog.generated.ts",
-          "owners": ["studio/ui-kit/src/catalog.generated.ts"],
+          "owners": [
+            "studio/ui-kit/src/catalog.generated.ts"
+          ],
           "caseRefs": []
         }
       ]

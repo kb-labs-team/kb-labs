@@ -1,76 +1,119 @@
 ---
 title: "Installation & Presets"
-description: "Choose a kb-create preset or individual modules, run declarative installs, upgrade safely, and roll back."
-updatedAt: "2026-12-25"
+description: "Install KB Labs with kb-create presets or declarative config files, apply zero-downtime updates, roll back snapshots, and uninstall cleanly."
+updatedAt: "2027-01-02"
 order: 3
 caseRefs: ["S-348", "S-023", "S-050"]
-keywords: ["kb-create install", "presets", "upgrade", "rollback", "kb-create.jsonl"]
+keywords: ["kb-create", "presets", "kb-create update", "kb-create rollback", "kb-create doctor", "uninstall"]
 ---
 
-`kb-create` builds a single immutable installation plan from a signed release manifest and records the result in `.kb/v2/receipt.json`. Every component you leave out stays off — no extra listeners, endpoints, or UI panels are started.
+<ContextPassport
+  appliesTo="Solo · Team"
+  role="local owner"
+  apiKey="Not required"
+  prerequisites="macOS or Linux · curl · Git"
+/>
 
-Supported runtime: **Node.js <NodePolicy />.x**.
+`kb-create` resolves a sealed, checksum-verified release manifest into an immutable installation plan under `~/kb-platform` (configurable via `--platform-root` or `KB_PLATFORM_ROOT`) and records the active state in `.kb/v2/receipt.json`. Supported runtime: **Node.js <NodePolicy />.x**.
 
-## Choosing a preset
+## Install with a preset or declarative config
 
-Running `kb-create` interactively in a terminal lets you pick one of five starting presets:
-
-| Preset | Best for | What it enables |
-| --- | --- | --- |
-| `ai-control-plane` | Daily solo development with Studio and coding agents | CLI, Workflow, Project MCP, Studio |
-| `custom-plugins` | Building and testing your own plugins and adapters | CLI and plugin development workflow |
-| `git-release` | Automating commit plans and release pipelines | CLI and Workflow tooling for Git releases |
-| `team-gateway` | Preparing a shared server or multi-user gateway layout | Gateway-ready configuration baseline |
-| `minimal` | Smallest local footprint with CLI only | Core `kb` CLI runtime |
-
-## Optional components
-
-If you prefer composing your own profile instead of using a preset, toggle modules individually:
-
-| Component | Included | Role |
-| --- | --- | --- |
-| **CLI** | Always | Core runtime and `kb` command |
-| **Workflow** | Optional | `kb workflow *` commands and workflow execution |
-| **Project MCP** | Optional | Streamable HTTP endpoint `/api/v1/projects/<projectId>/mcp` |
-| **Studio** | Optional | Web interface for projects, agents, workflows, logs, and settings |
-
-In local mode, internal services pick free loopback ports automatically, so an occupied port from an unrelated tool will not block startup.
-
-## CI and scripted installs
-
-When run without a TTY, bare `kb-create` prints help instead of blocking on prompts. Pass an explicit preset or combine `--scenario`, `--components`, `--config`, `--index`, and `--json`:
+Install the `kb-create` launcher and choose one of the five built-in presets:
 
 ```bash
+curl -fsSL https://kblabs.ru/install.sh | sh
 kb-create install --preset ai-control-plane
 ```
 
-You can also pass a JSON or YAML config file with `--config <file>`. Precedence flows from least to most specific:
+| Preset | Best for | Enabled components |
+| --- | --- | --- |
+| `ai-control-plane` | Daily solo development with Studio, coding agents, and workflows | CLI, Workflow, Project MCP, Studio |
+| `custom-plugins` | Authoring and testing `kb.plugin/3` plugins and adapters | CLI, plugin development tooling |
+| `git-release` | Automating release checks, changelogs, and workflow pipelines | CLI, Workflow |
+| `team-gateway` | Baseline layout for a shared multi-user Gateway | CLI, Gateway-ready baseline |
+| `minimal` | Smallest local footprint | Core `kb` CLI runtime only |
 
-`--input` (or the active plan during `update`) → `--config` → explicit CLI flags
+Every optional component you omit stays off with zero background listeners or UI routes (`S-348`). In `local` mode, internal modules bind ephemeral loopback ports automatically so occupied ports on your machine do not block startup.
 
-```yaml
+For reproducible scripted setups, pass a YAML or JSON file via `--config` (`--input` < `--config` < explicit CLI flags). Reference secret environment variable names in `secretEnv`; raw inline secrets and unknown fields are rejected before staging:
+
+```yaml title="install.yaml"
+platformRoot: ~/kb-platform
 access:
   mode: local
 components:
   workflow: true
   mcp: true
   studio: true
+secretEnv:
+  OPENAI_API_KEY: OPENAI_API_KEY
 ```
 
-Reference environment variable names via `secretEnv` rather than embedding raw secret values. Inline secrets and unknown keys are rejected before installation begins.
+```bash
+kb-create plan --config install.yaml --json
+kb-create install --config install.yaml --no-open
+```
 
-## How the platform root is resolved
+## Verify health with `kb-create doctor`
 
-When `--platform-root` is omitted, `kb-create` checks in order:
+Check active service health, receipt integrity, retained versions, and missing optional credentials at any time:
 
-1. The `--platform-root` flag
-2. The `KB_PLATFORM_ROOT` environment variable
-3. A single registered entry in `gateway-roots.json` (if multiple roots exist, the command stops with `KB_INSTALL_INPUT_REQUIRED`)
-4. The default path `~/kb-platform`
+```bash
+kb-create status --json
+kb-create doctor --json
+```
 
-## Logs, upgrades, and rollbacks
+When `OPENAI_API_KEY` is unset on a local install, `kb-create doctor --json` still exits `0` (`"ok": true`) and reports warning-level credential hints only for capabilities that need external providers.
 
-- Every significant installer action appends a secret-redacted JSON line to `<dataDir>/logs/kb-create.jsonl` (mode `0600`).
-- Upgrade an existing installation with `kb-create update` (pass `--platform-root` if using a custom path).
-- Before activating a new version or rollback, `kb-create` validates native dependencies (`better-sqlite3`) against your Node.js, OS, and libc. A failed install leaves no active receipt behind, and a failed rollback keeps the previous working version active.
-- Look up any installer error code and its recovery commands in [kb-create Error Codes](/en/errors).
+## Day-2 updates and zero-downtime staging
+
+`kb-create update` stages and verifies the target release alongside the running version (`versions/<version>`) without interrupting active workflows or copying mutable `state/` data (`S-023`):
+
+```bash
+kb-create update --json
+kb-create restart
+```
+
+If services are currently serving requests, `update` switches the `current` symlink atomically and returns a `pendingRestart` summary. Running `kb-create restart` while a workflow run or job is active refuses non-interactively with `KB_RESTART_WORK_IN_FLIGHT` unless you wait for completion or pass `--interrupt`.
+
+## Roll back to a saved snapshot
+
+Every update preserves up to two recovery snapshots and validates native SQLite modules (`better-sqlite3`) against your Node.js, OS, and libc before switching. Restore the previous snapshot with:
+
+```bash
+kb-create rollback --platform-root ~/kb-platform
+kb-create doctor --json
+```
+
+If a staged update or rollback fails native verification, the outgoing working version remains active.
+
+## Clean uninstall
+
+Remove an installation while keeping all external Git repositories and user files untouched (`S-050`):
+
+```bash
+kb-create uninstall --platform-root ~/kb-platform
+```
+
+In non-interactive scripts or agent runs, pass `--yes --json`:
+
+```bash
+kb-create uninstall --platform-root ~/kb-platform --yes --json
+```
+
+`uninstall` removes `current`, `versions/`, and installer-owned state entries declared in `platform-layout.json`. Any user-created files inside the directory are preserved and listed in the summary.
+
+<Details summary="Platform root resolution and troubleshooting installer errors">
+When `--platform-root` is omitted, `kb-create` resolves the target directory in strict order:
+
+1. `--platform-root <path>` CLI flag
+2. `KB_PLATFORM_ROOT` environment variable
+3. Single registered root in `gateway-roots.json` (if multiple roots exist, `kb-create` stops with `KB_INSTALL_INPUT_REQUIRED`)
+4. Default `~/kb-platform`
+
+Every installer operation writes secret-redacted JSON lines to `<dataDir>/logs/kb-create.jsonl` (permissions `0600`). Look up any `KB_INSTALL_*` or `KB_UPDATE_*` code in [kb-create Error Codes](/en/errors):
+
+- `KB_UPDATE_DOWNGRADE_REFUSED`: `kb-create update` is forward-only; use `kb-create rollback` to return to a saved snapshot.
+- `KB_INSTALL_CONFIRMATION_REQUIRED`: `kb-create uninstall` was invoked without a TTY and without `--yes`.
+- `KB_MARKETPLACE_INSTALL_FAILED`: native dependency probe failed on the current runtime before receipt activation.
+</Details>

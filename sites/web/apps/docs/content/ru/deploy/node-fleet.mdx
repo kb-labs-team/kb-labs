@@ -1,119 +1,170 @@
 ---
 title: "Флот нод (kb-host-agent)"
-description: "Подключение исходящих воркер-нод к Solo Cloud или командному шлюзу KB Labs для параллельных агентов и сборок без открытых входящих портов."
-updatedAt: "2026-12-26"
-sourceHash: "8a8cb4fc7e5f"
-order: 2
+description: "Подключение исходящих воркер-нод kb-host-agent, изоляция рабочих каталогов в усиленных контейнерах Docker, привязка к проектам и блокировки резидентности."
+updatedAt: "2027-01-02"
+sourceHash: "c2efef6f67fc"
+order: 5
+maturity: "beta"
 caseRefs: ["S-420", "S-421", "S-422", "S-423", "S-424", "S-425"]
-keywords: ["kb-host-agent", "kb-node", "флот нод", "KB_ENROLL_TOKEN", "drain", "резидентность"]
+keywords: ["kb-host-agent", "kb-node", "флот нод", "kbl_enroll", "kbl_host", "KB_ENROLL_TOKEN", "резидентность"]
 ---
 
-Флот нод полезен, даже если вы работаете один. Держите `kb-gateway` на компактном VPS и подключайте свою GPU-машину, билд-VM или дополнительные облачные воркеры через **`kb-host-agent`**. Ноды сами держат исходящий WebSocket — открывать SSH или входящие порты не нужно.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner / org-admin"
+  apiKey="Не требуется"
+  prerequisites="Шлюз KB Labs (/ru/deploy/cloud-and-vps), Docker на воркер-нодах"
+/>
 
-<Callout type="info">
-**Что работает сейчас:** бинарник `kb-host-agent`, одноразовые токены подключения, исходящий WSS, очередь pull-leases (`KB_DISTRIBUTED_EXECUTION=true`), снапшоты через Gateway (до 50 МиБ) и усиленные read-only Docker-ячейки. Sysbox/Firecracker/Kata и прямой S3-бэкенд снапшотов — в дорожной карте.
-</Callout>
+Держите `kb-gateway` на компактном VPS и подключайте сборочные машины, GPU-серверы или облачные VM через **`kb-host-agent`**. Воркеры открывают только исходящие HTTPS и WebSocket соединения, поэтому входящие порты и SSH на вычислительных узлах открывать не нужно.
 
 <StudioScreen
   id="admin-nodes"
   route="/admin/platform/nodes"
   title="Ноды и подключение воркеров"
   layout="table"
-  highlights="Список нод с фильтрами online / draining / offline|Модалка добавления ноды: готовый промпт для агента или CLI-команда|Назначение проектам, безопасный drain и панель живых логов"
-  caption="Управление воркерами kb-host-agent в Studio: Администрирование → Платформа → Ноды."
+  highlights="Таблица нод с фильтрами online, draining и offline|Модальное окно добавления ноды с одноразовой командой на 15 минут|Назначение проектам, безопасный drain перед обслуживанием и живые логи"
+  caption="Подключение, привязка к проектам и обслуживание воркеров kb-host-agent: Администрирование → Платформа → Ноды."
 />
 
-## Как подключить ноду
+## Включение очереди Pull-Leases и регистрация ноды
 
-Сначала включите очередь pull-leases на `kb-gateway` (нужна SQLite или MongoDB):
+Включите распределённую очередь задач и обязательную регистрацию на `kb-gateway` (поверх SQLite или MongoDB):
 
 ```bash
 export KB_DISTRIBUTED_EXECUTION=true
 export KB_REQUIRE_HOST_ENROLLMENT=true
 ```
 
-Затем добавьте машину:
+Подключение воркера использует двухшаговый обмен токенами, чтобы секрет регистрации не оседал в чатах и истории шелла:
 
-<Tabs syncKey="interface">
+1. Gateway выпускает одноразовый токен привязки **`kbl_enroll_*`** (TTL `15m`), ограниченный списком `projectIds`.
+2. `kb-host-agent enroll` читает `KB_ENROLL_TOKEN` из окружения процесса (передача `--token` в аргументах запрещена) и вызывает `POST /hosts/register`, обменивая одноразовый токен на постоянный машинный токен **`kbl_host_*`** в `~/.kb/agent.json` (`0600`). Токен `kbl_host_*` действует только на роутах лизов, снапшотов и heartbeat (`403` на API админки, проектов и LLM).
+
+<Tabs syncKey="enroll-surface">
   <Tab label="Studio">
     <Steps>
       <Step title="Откройте раздел Ноды">
         Перейдите в **Администрирование → Платформа → Ноды** (`/admin/platform/nodes`) и нажмите **Добавить ноду**.
       </Step>
-      <Step title="Выберите проекты и скопируйте команду">
-        Отметьте проекты, с которыми будет работать машина, и выберите **Промпт для агента** (можно сразу отдать агенту на сервере) или **CLI-команду**. Studio выпустит одноразовый токен `kbl_enroll_*` на 15 минут.
+      <Step title="Выберите проекты и скопируйте пакет подключения">
+        Отметьте проекты, которые разрешено обслуживать воркеру, и скопируйте **CLI-команду** или **Промпт для агента** (ссылается на `$KB_ENROLL_TOKEN` без вставки сырого секрета).
       </Step>
-      <Step title="Запустите на воркер-машине">
-        Экспортируйте `KB_ENROLL_TOKEN` и выполните `kb-host-agent enroll ... --connect`. Флаг `--token` намеренно запрещён, чтобы секрет не оседал в истории шелла.
+      <Step title="Запустите регистрацию на воркере">
+        Экспортируйте `KB_ENROLL_TOKEN` в терминале воркера и выполните `kb-host-agent enroll ... --connect`.
       </Step>
-      <Step title="Следите и обслуживайте из таблицы">
-        Нода появится со статусом **online** и паспортом CPU/RAM/GPU. Из строки можно менять привязанные проекты, открывать логи или запускать **Drain** перед перезагрузкой.
+      <Step title="Проверьте паспорт ноды">
+        Узел перейдёт в статус **online** и покажет характеристики CPU, RAM, GPU и контейнерного рантайма.
       </Step>
     </Steps>
   </Tab>
-  <Tab label="CLI">
-    1. Выпустите одноразовый токен подключения (TTL `15m`):
+  <Tab label="CLI и REST">
+    1. Выпустите одноразовый токен `kbl_enroll_*` для нужных проектов:
 
-       ```bash
-       curl -fsS -X POST https://kb.example.com/hosts/enrollments \
-         -H "Authorization: Bearer $ADMIN_TOKEN" \
-         -H "Content-Type: application/json" \
-         -d '{"projectIds":["prj_example"]}'
-       ```
+    ```bash
+    curl -fsS -X POST https://kb.acme.com/hosts/enrollments \
+      -H "Authorization: Bearer $ADMIN_CLI_JWT" \
+      -H "Content-Type: application/json" \
+      -d '{"projectIds":["prj_payments"]}'
+    ```
 
-    2. Экспортируйте токен и запустите агента:
+    2. На воркер-машине экспортируйте `KB_ENROLL_TOKEN` и зарегистрируйте узел в режиме `container`:
 
-       ```bash
-       export KB_ENROLL_TOKEN="kbl_enroll_..."
+    ```bash
+    export KB_ENROLL_TOKEN="kbl_enroll_..."
 
-       kb-host-agent enroll \
-         --gateway-url https://kb.example.com \
-         --namespace acme \
-         --name gpu-worker-01 \
-         --host-type cloud \
-         --execution-mode container \
-         --container-image ghcr.io/org/kb-sandbox-runner@sha256:<64-hex> \
-         --connect
-       ```
+    kb-host-agent enroll \
+      --gateway-url https://kb.acme.com \
+      --namespace acme \
+      --name gpu-worker-01 \
+      --host-type cloud \
+      --execution-mode container \
+      --container-image ghcr.io/acme/kb-sandbox-runner@sha256:<64-hex> \
+      --connect
+    ```
 
-       Токен ноды сохраняется в `~/.kb/agent.json` (`0600`). Для повторных запусков достаточно `kb-host-agent start`.
+    После перезагрузки сервер запускает уже зарегистрированного агента из `~/.kb/agent.json`:
 
-    3. Перед обслуживанием выведите ноду через `drain`, чтобы активные задачи безопасно переехали:
-
-       ```bash
-       curl -fsS -X POST https://kb.example.com/hosts/host_<id>/drain \
-         -H "Authorization: Bearer $ADMIN_TOKEN"
-       ```
+    ```bash
+    kb-host-agent start
+    ```
   </Tab>
 </Tabs>
 
-## Подключение своего ноутбука
-
-Для локальной машины разработчика (через OAuth, без токенов подключения):
+Проверьте список подключённых нод через API шлюза:
 
 ```bash
-kb workspace register --gateway https://kb.example.com --name my-laptop --workspace ~/code/app
+curl -fsS https://kb.acme.com/hosts \
+  -H "Authorization: Bearer $ADMIN_CLI_JWT"
+```
+
+Ожидаемый JSON-ответ содержит `gpu-worker-01` со статусом `status: "online"`, `hostType: "cloud"`, `executionMode: "container"` и `assignedProjectIds: ["prj_payments"]`.
+
+### Подключение личного ноутбука разработчика
+
+Для привязки рабочей машины разработчика к командному шлюзу по интерактивному OAuth (без токена `kbl_enroll_*`) используйте группу `kb workspace`:
+
+```bash
+kb workspace register \
+  --gateway https://kb.acme.com \
+  --name dev-macbook \
+  --workspace ~/code/payments
+
 kb workspace status --json
 ```
 
-## Где запускать проект (резидентность)
+## Изоляция рабочих каталогов в Docker
 
-| Политика | Что происходит |
+Облачные ноды (`--host-type cloud`) отказываются стартовать в режимах `in-process` и `subprocess`. Каждый вызов плагина выполняется в одноразовой OCI-капсуле Docker (`DockerEnvironmentAdapter`):
+
+- **Флаги контейнера:** `--rm --read-only --network=none --cap-drop=ALL --security-opt=no-new-privileges:true --user=10001:10001 --pids-limit=256 --memory=512m --cpus=1`.
+- **Защита монтирования:** `/kb-runtime` и `/kb-plugin` монтируются только для чтения (`0o444`/`0o555`, симлинки запрещены). Поверх `.git`, `.git/config`, `.git/hooks` и `.kb` накладываются read-only оверлеи, чтобы код внутри песочницы не мог подменить хуки Git или конфиг платформы.
+- **Детерминированные снапшоты:** ревизии рабочей копии (`rev_<sha256>`, лимит 50 МиБ) синхронизируются через `execution_workspace_snapshots` с контролем эпох (epoch fencing), исключая перезапись свежих файлов отставшим воркером.
+
+<Details summary="Переменные проверки целостности на облачных нодах (hostType: cloud)">
+
+Перед запуском контейнера облачная нода проверяет дайджест образа и криптографические подписи артефактов:
+
+- `KB_PLUGIN_CONTAINER_IMAGE`: OCI-образ, закреплённый по дайджесту `@sha256:<64-hex>`.
+- `KB_RUNTIME_BOOTSTRAP_INTEGRITY`: ожидаемый SRI-хеш `sha256-<base64>`.
+- `KB_TRUSTED_ARTIFACT_PUBLIC_KEY` и `KB_RUNTIME_PROVENANCE_SIGNATURE`: проверка подписи Ed25519 (`kb.runner-provenance/1`).
+- `KB_MARKETPLACE_LOCK_PATH` и `KB_EXTENSION_STORE_ROOT`: проверенный lock-файл `kb.marketplace/3` и read-only CAS-хранилище пакетов.
+
+</Details>
+
+## Назначение проектам и вывод в Drain
+
+Нода обслуживает только те проекты, которые были зашиты в `kbl_enroll_*` или назначены администратором в `/admin/platform/nodes`. Передача чужих `projectIds` от самого клиента при `POST /hosts/register` игнорируется.
+
+Перед обновлением или перезагрузкой воркера переведите его в режим `draining`, чтобы Gateway перестал выдавать новые лизы, а текущие задачи завершились штатно:
+
+```bash
+curl -fsS -X POST https://kb.acme.com/hosts/host_01j8.../drain \
+  -H "Authorization: Bearer $ADMIN_CLI_JWT"
+```
+
+Ожидаемый ответ возвращает `"status": "draining"`.
+
+## Политики резидентности исполнения
+
+Закрепите за проектом правило выбора вычислительного контура:
+
+| Политика | Поведение рантайма |
 | --- | --- |
-| `local-only` | Всё остаётся локально — удалённый запуск, снапшоты и экспорт логов заблокированы. |
-| `prefer-local` | Запускается локально, а при необходимости уходит на ноды проекта. |
-| `prefer-cloud` | Всегда целится в удалённые ноды. Если они офлайн, сначала спросит подтверждение. |
+| `local-only` | Исполнение строго на локальном хосте; удалённые лизы, передача снапшотов `/hosts/:hostId/snapshots/*` и пересылка логов блокируются с HTTP `409` |
+| `prefer-local` | Запускается локально при наличии ресурсов и переходит на назначенные ноды `kb-host-agent` при перегрузке |
+| `prefer-cloud` | Всегда направляет задачи на удалённые ноды `kb-host-agent`; если все ноды офлайн, возвращает HTTP `409` до явного подтверждения `localFallbackConfirmed: true` |
 
-<details>
-  <summary>Переменные проверки целостности (обязательны для hostType: "cloud")</summary>
+Задайте политику в настройках проекта:
 
-Облачная нода не стартует в `in-process`/`subprocess` и требует:
+```jsonc title="$KB_HOME/state/prj_payments/config.jsonc"
+{
+  "platform": {
+    "execution": {
+      "residency": "local-only"
+    }
+  }
+}
+```
 
-- `KB_PLUGIN_CONTAINER_IMAGE` — образ с дайджестом `@sha256:<64-hex>`
-- `KB_RUNTIME_BOOTSTRAP_INTEGRITY` — ожидаемый SRI `sha256-<base64>`
-- `KB_TRUSTED_ARTIFACT_PUBLIC_KEY` и `KB_RUNTIME_PROVENANCE_SIGNATURE` — подпись Ed25519
-- `KB_MARKETPLACE_LOCK_PATH` и `KB_EXTENSION_STORE_ROOT`
-
-</details>
-
-Подробная схема pull-leases и фейловера — на странице [Распределённое исполнение и флот нод](/ru/architecture/distributed-nodes).
+Схема компонентов C3 и диаграмма фейловера C4 приведены на странице [Распределённое исполнение и флот нод](/ru/architecture/distributed-nodes).

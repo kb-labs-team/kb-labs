@@ -8,6 +8,7 @@ status: active
 release: false
 modes: [local]
 surfaces: [cli, api, studio, agent]
+doc_targets: [deploy/cloud-and-vps, plugins/ops/README.md]
 ---
 
 ## Goal

@@ -517,7 +517,7 @@ function InspectorPanel({
                 aria-label={t('close')}
                 title={t('close')}
               >
-                <X size={14} aria-hidden="true" />
+                <X size={14} strokeWidth={1.75} aria-hidden="true" />
               </button>
             )}
           </div>
@@ -854,7 +854,7 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
                       aria-label={t('zoomOut')}
                       title={t('zoomOut')}
                     >
-                      <ZoomOut size={14} aria-hidden="true" />
+                      <ZoomOut size={14} strokeWidth={1.75} aria-hidden="true" />
                     </button>
                     <button
                       type="button"
@@ -873,7 +873,7 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
                       aria-label={t('zoomIn')}
                       title={t('zoomIn')}
                     >
-                      <ZoomIn size={14} aria-hidden="true" />
+                      <ZoomIn size={14} strokeWidth={1.75} aria-hidden="true" />
                     </button>
                     <button
                       type="button"
@@ -882,7 +882,7 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
                       aria-label={t('resetZoom')}
                       title={t('resetZoom')}
                     >
-                      <RotateCcw size={13} aria-hidden="true" />
+                      <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
                     </button>
                   </div>
 
@@ -892,7 +892,7 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
                     onClick={onCopyMermaid}
                     aria-label={copied ? t('copiedMermaid') : t('copyMermaid')}
                   >
-                    {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                    {copied ? <Check size={14} strokeWidth={1.75} aria-hidden="true" /> : <Copy size={14} strokeWidth={1.75} aria-hidden="true" />}
                     <span className={s.btnLabel}>{copied ? t('copiedMermaid') : t('copyMermaid')}</span>
                   </button>
 
@@ -903,7 +903,7 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
                     aria-label={t('closeModal')}
                     title={t('closeModal')}
                   >
-                    <X size={15} aria-hidden="true" />
+                    <X size={16} strokeWidth={1.75} aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -981,7 +981,7 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
               aria-label={t('expand')}
               title={t('expand')}
             >
-              <Maximize2 size={13} aria-hidden="true" />
+              <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>{t('expand')}</span>
             </button>
             <button
@@ -990,7 +990,7 @@ export function C4Diagram({ id }: { id: C4DiagramId }) {
               onClick={onCopyMermaid}
               aria-label={copied ? t('copiedMermaid') : t('copyMermaid')}
             >
-              {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+              {copied ? <Check size={14} strokeWidth={1.75} aria-hidden="true" /> : <Copy size={14} strokeWidth={1.75} aria-hidden="true" />}
               <span>{copied ? t('copiedMermaid') : t('copyMermaid')}</span>
             </button>
           </div>

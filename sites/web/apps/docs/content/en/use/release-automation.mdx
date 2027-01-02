@@ -1,0 +1,101 @@
+---
+title: "Release Automation"
+description: "Install @kb-labs/release from Marketplace to plan version bumps, run pre-release checks, preview changelogs, and execute verified Release Trains."
+updatedAt: "2027-01-02"
+order: 10
+caseRefs: ["S-462"]
+keywords: ["release automation", "@kb-labs/release", "kb release plan", "release train", "release.promoted", "verified rollback"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Not required for plans & checks (optional LLM for changelog narrative)"
+  prerequisites="Registered project (/en/use/projects)"
+/>
+
+`@kb-labs/release` is an official 1-click Marketplace add-on that manages monorepo and single-package versioning, pre-release gates, changelogs, multi-track Release Trains, and verified registry rollbacks (`S-462`).
+
+## Plan, validate, and dry-run a release
+
+<Steps>
+  <Step title="Install @kb-labs/release from Marketplace">
+    Install the package into your project from Studio **Marketplace** or the CLI:
+
+    ```bash
+    kb marketplace install @kb-labs/release --scope project --approve-permissions --json
+    ```
+
+    Configure named flows and pre-release checks in `kb.config.json` under `"release"` (for example `checks` running `pnpm typecheck` and `pnpm test`, and `versioningStrategy` set to `"independent"` or `"lockstep"`).
+  </Step>
+
+  <Step title="Check baseline status and compute a release plan">
+    Cross-check your latest stable Git tag against live registry `dist-tags` to spot baseline drift, then compute planned version bumps from conventional commits:
+
+    ```bash
+    kb release status --flow platform --json
+    kb release plan --json
+    kb release validate --fail-if-empty --json
+    ```
+
+    Expected verification fields from `kb release plan --json`:
+
+    ```json
+    {
+      "ok": true,
+      "data": {
+        "packages": [
+          {
+            "name": "@acme/sdk",
+            "currentVersion": "1.4.1",
+            "nextVersion": "1.5.0",
+            "bump": "minor"
+          }
+        ]
+      }
+    }
+    ```
+  </Step>
+
+  <Step title="Run pre-release checks and preview the changelog">
+    Execute your configured pre-release gates and render the release changelog before mutating any `package.json` files or tags:
+
+    ```bash
+    kb release checks run --json
+    kb release changelog show --format md --template technical
+    ```
+
+    When an LLM adapter is bound, `--template corporate-ai` groups low-level commits into human-readable highlights; deterministic templates (`technical`, `corporate`, `compact`) require zero API keys.
+
+    Simulate the entire build, artifact pack validation, and publish pipeline without pushing tags or publishing packages:
+
+    ```bash
+    kb release run --dry-run --json
+    ```
+  </Step>
+
+  <Step title="Run a sealed Release Train with approvals and verified events">
+    For multi-artifact deliveries, build a sealed `kb.release-train/1` plan (`planSha256` + compatibility matrix), dry-run it, or manage promotion from Studio **Releases** (`/p/release` and `/p/release/prepare`):
+
+    ```bash
+    kb release train plan --channel canary --version 1.5.0-canary.1 --json
+    kb release train dry run --plan <train-id> --json
+    kb release train status --json
+    ```
+
+    Human approval gates pause in **Activity Center** (`/activity`) before production promotion.
+  </Step>
+</Steps>
+
+## Durable domain events and verified rollbacks
+
+`@kb-labs/release` separates Activity feed updates from durable SQLite WAL event obligations (`S-462`) so downstream deployment workflows never act on phantom state:
+
+- **`release.promoted` & `release.published`:** committed to the durable `EventInboxStore` only after independent registry pointer read-back confirms the target `dist-tag`, version, and artifact integrity. Failed checks, missing approvals, or stale CAS revisions emit **zero** events. Even if the process receives `SIGKILL` or drops its HTTP connection post-mutation, recovery converges onto **exactly one** event per `operationId`.
+- **`release.rolled_back`:** rolling back (`kb release rollback --json` or `kb release train rollback`) independently reads back every affected registry pointer before emitting `release.rolled_back`. Partial or unconfirmed pointer restores report per-pointer status honestly in Studio (`/p/release/reliability`) and trigger zero false rollback workflows.
+
+Connect downstream workflows to these events on `/p/workflows/triggers` (see [Workflows](/en/use/workflows)).
+
+<AgentTask title="Preview a dry-run release plan and pre-release checks" verify="kb release plan --json">
+Confirm `@kb-labs/release` is installed, run `kb release plan --json` and `kb release checks run --json`, generate a markdown preview with `kb release changelog show --format md --template technical`, and report any failing checks without publishing or pushing Git tags.
+</AgentTask>

@@ -19,6 +19,13 @@ export default [
     rules: reactHooks.configs.recommended.rules,
   },
   {
+    // Backend @kb-labs/sdk execution-context hooks (useConfig, useMcp, useLLM) are not React hooks.
+    files: ['snippets/**/*.ts'],
+    rules: {
+      'react-hooks/rules-of-hooks': 'off',
+    },
+  },
+  {
     files: ['**/*.{js,mjs}'],
     languageOptions: {
       ecmaVersion: 'latest',

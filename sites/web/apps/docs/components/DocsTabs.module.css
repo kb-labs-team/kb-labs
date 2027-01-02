@@ -1,19 +1,36 @@
+/* Studio UITabs anatomy: single bottom hairline + 2px monochrome ink bar, zero outer box */
 .root {
   margin: 1.25rem 0 1.5rem;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  overflow: hidden;
+}
+
+.barWrap {
+  position: relative;
+  border-bottom: 1px solid var(--line);
+}
+
+.barWrapFade::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 32px;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--bg));
 }
 
 .bar {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.45rem 0.65rem 0;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in oklab, var(--bg) 55%, var(--surface));
+  gap: 1.15rem;
+  padding: 0;
+  background: transparent;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bar::-webkit-scrollbar {
+  display: none;
 }
 
 .tab {
@@ -24,21 +41,20 @@
   font-family: inherit;
   font-size: 0.8125rem;
   font-weight: 500;
-  padding: 0.42rem 0.72rem 0.56rem;
+  padding: 0.5rem 0.1rem 0.62rem;
   cursor: pointer;
   white-space: nowrap;
-  border-radius: 6px 6px 0 0;
-  transition: color 0.14s ease, background 0.14s ease;
+  transition: color 0.14s ease;
 }
 
 .tab:hover {
   color: var(--fg);
-  background: color-mix(in oklab, var(--fg) 4%, transparent);
 }
 
 .tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .tabActive {
@@ -49,16 +65,21 @@
 .tabActive::after {
   content: '';
   position: absolute;
-  left: 0.5rem;
-  right: 0.5rem;
+  left: 0;
+  right: 0;
   bottom: 0;
   height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
+  background: var(--fg);
+}
+
+@media (max-width: 640px) {
+  .bar {
+    padding-right: 1rem;
+  }
 }
 
 .panel {
-  padding: 1rem 1.15rem;
+  padding: 1rem 0 0.25rem;
   font-size: 0.9rem;
   line-height: 1.65;
   color: var(--fg-muted);
@@ -83,7 +104,7 @@
 }
 
 .panel li {
-  margin: 0.35rem 0;
+  margin: 0.32rem 0;
 }
 
 .panel pre {

@@ -1,19 +1,134 @@
 ---
 title: "Studio UI Kit"
-description: "Общие компоненты для страниц плагинов внутри Studio через публичный экспорт @kb-labs/sdk/studio."
-updatedAt: "2026-12-25"
-sourceHash: "0c44ef3869f4"
+description: "Сборка экранов Studio V2 на React 19 через @kb-labs/sdk/studio, словари локализации, регистрацию studio.pages в манифесте и бандлинг @kb-labs/sdk/studio-build."
+updatedAt: "2027-01-02"
+sourceHash: "c249143fe85c"
 order: 5
-caseRefs: ["S-003"]
-keywords: ["studio ui kit", "react компоненты", "интерфейс плагинов"]
+caseRefs: ["S-003", "S-352"]
+keywords: ["@kb-labs/sdk/studio", "@kb-labs/sdk/studio-build", "UIPage", "useData", "usePluginI18n", "Module Federation"]
 ---
 
-Страницы плагинов в Studio импортируют общие компоненты из `@kb-labs/sdk/studio`, не затрагивая внутренние модули Studio.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Не требуется"
+  prerequisites="Standalone-пакет kb.plugin/3 (/ru/build/first-plugin)"
+/>
 
-## Категории
+Плагины встраивают собственные экраны в KB Labs Studio V2 в виде Module Federation remote-модулей на React 19. Компоненты, хуки данных и локализация импортируются строго из `@kb-labs/sdk/studio`: страница наследует токены темы, плотность сетки и границы RBAC Studio без зависимости от внутренних модулей оболочки.
+
+## 1. Соберите компонент страницы на `@kb-labs/sdk/studio`
+
+Создайте компонент на React 19 с использованием `UIPage`, `UIPageHeader`, `UICard`, `UIEmptyState`, `UIButton`, `useData` и `usePluginI18n`:
+
+<CodeSnippet src="studio-ui/release-notes-page.tsx" title="src/studio/pages/ReleaseNotesPage.tsx" />
+
+Роль каждого элемента в `ReleaseNotesPage.tsx`:
+
+- `UIPage` и `UIPageHeader` задают стандартные отступы, иерархию заголовка и слот действий `actions` по визуальной системе Studio (`S-352`). Оставляйте в шапке страницы не более одного основного действия.
+- `useData<ReleaseNotesStatus>('/v1/plugins/@acme/release-notes/status')` обращается к REST-маршруту вашего плагина через активную сессию Gateway и предоставляет `data`, состояние загрузки/ошибки и метод `refetch()`.
+- `usePluginI18n('@acme/release-notes')` подставляет переводы (`t('page.title')`) из проверенного словаря плагина с безопасным откатом при отсутствии ключа.
+- `UIEmptyState` честно объясняет отсутствие данных и следующий шаг вместо пустой карточки или сырого кода ошибки.
+
+## 2. Добавьте словари `locales/en.json` и `locales/ru.json`
+
+Положите в каталог `locales/` JSON-словари со всеми ключами, которые передаются в `t(...)`:
+
+```json title="locales/en.json"
+{
+  "page.title": "Release Notes",
+  "page.subtitle": "Inspect tag prefix rules and recently generated changelogs.",
+  "actions.refresh": "Refresh",
+  "recent.heading": "Recent tags",
+  "recent.emptyTitle": "No tags generated yet",
+  "recent.emptyDesc": "Run kb release-notes generate to create the first release summary."
+}
+```
+
+```json title="locales/ru.json"
+{
+  "page.title": "Список изменений",
+  "page.subtitle": "Префиксы тегов и недавно собранные релизные сводки.",
+  "actions.refresh": "Обновить",
+  "recent.heading": "Последние теги",
+  "recent.emptyTitle": "Тегов пока нет",
+  "recent.emptyDesc": "Запустите kb release-notes generate, чтобы собрать первую сводку."
+}
+```
+
+## 3. Зарегистрируйте `studio.pages` в манифесте `kb.plugin/3`
+
+Добавьте `i18n.locales` и секцию `studio` версии 2 (`version: 2`, `remoteName`, `pages`, `menus`) в `defineManifest`:
+
+```ts title="src/manifest.ts (регистрация Studio V2)"
+import { defineManifest } from '@kb-labs/sdk';
+
+export const manifest = defineManifest({
+  schema: 'kb.plugin/3',
+  id: '@acme/release-notes',
+  version: '0.1.0',
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+  studio: {
+    version: 2,
+    remoteName: 'releaseNotesPlugin',
+    pages: [
+      {
+        id: 'release-notes.overview',
+        title: 'Release Notes',
+        icon: 'FileTextOutlined',
+        route: '/release-notes',
+        entry: './ReleaseNotesPage',
+        order: 10,
+      },
+    ],
+    menus: [
+      {
+        id: 'release-notes.nav',
+        label: 'Release Notes',
+        icon: 'FileTextOutlined',
+        target: 'release-notes.overview',
+        order: 10,
+      },
+    ],
+  },
+});
+```
+
+Каждое поле `entry` в `studio.pages` (`'./ReleaseNotesPage'`) должно совпадать с ключом в `exposes` конфигурации Module Federation. Если этот же экран отвечает за настройки плагина, добавьте `settings: { pageId: 'release-notes.overview', query: { view: 'settings' } }` внутри `studio`.
+
+## 4. Настройте сборку remote-бандла через `@kb-labs/sdk/studio-build`
+
+Создайте в корне пакета конфиг Rspack Module Federation с помощью `createStudioRemoteConfig` из `@kb-labs/sdk/studio-build`. Импортируйте `@kb-labs/sdk/studio-build` **только** в сборочных скриптах, а не внутри React-компонентов:
+
+```js title="rspack.studio.config.mjs"
+import { createStudioRemoteConfig } from '@kb-labs/sdk/studio-build';
+
+export default await createStudioRemoteConfig({
+  name: 'releaseNotesPlugin',
+  exposes: {
+    './ReleaseNotesPage': './src/studio/pages/ReleaseNotesPage.tsx',
+  },
+});
+```
+
+Помощник `createStudioRemoteConfig` разделяет синглтоны React 19, React Router и `@kb-labs/sdk/studio` (`STUDIO_SHARED_DEPS`) с оболочкой Studio и выпускает remote-бандл, который проверяется командой `pnpm run verify`.
+
+## 5. Проверьте загрузку экрана в Studio
+
+Запустите проверку пакета (она завершается ошибкой, если `dist/manifest.json` или Studio remote отсутствуют либо пусты), синхронизируйте Marketplace и проверьте реестр Studio:
+
+```bash
+pnpm run verify
+kb marketplace sync --scope project
+curl -sS http://127.0.0.1:4000/api/v1/studio/registry | grep releaseNotesPlugin
+```
+
+Studio не загружает UI-бандлы неподтверждённых сторонних пакетов до явной выдачи доверия оператором (`kb marketplace trust grant <pkg> --dev-path` для локального пути или кнопка **Доверять этой версии** в Studio Marketplace для неподписанных пакетов из Registry).
+
+## Категории компонентов UI Kit
+
+Описания всех компонентов, таблицы пропсов и интерактивные превью собраны в разделе [Справочник Studio UI Kit](/ru/reference/ui-kit):
 
 <UiKitCategories />
-
-## Пропсы и живые превью
-
-Полный каталог с описаниями пропсов и превью из `@kb-labs/sdk/studio/catalog` открывается в разделе [Studio UI Kit](/ru/reference/ui-kit).

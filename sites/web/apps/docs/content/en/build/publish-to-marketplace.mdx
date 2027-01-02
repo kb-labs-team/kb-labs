@@ -1,0 +1,158 @@
+---
+title: "Publish to Marketplace"
+description: "Register a Hub publisher handle, pass the standalone packaging checklist, publish plugins or adapters, share private packages, and manage yanked or deprecated versions."
+updatedAt: "2027-01-02"
+order: 7
+caseRefs: ["S-434", "S-478"]
+keywords: ["kb hub auth", "kb hub publish", "kb hub access add", "kb hub version remove", "kb hub disable", "marketplace registry"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="publisher / org-admin"
+  apiKey="Marketplace Hub credentials"
+  prerequisites="Built plugin or adapter (/en/build/first-plugin)"
+/>
+
+The `@kb-labs/marketplace-registry` CLI (`kb hub ...`) packs standalone `kb.plugin/3` plugins and `kb.adapter/1` adapters with a declarative descriptor and uploads them to the public KB Labs Registry or a private Corporate Registry.
+
+## 1. Onboard as a Hub publisher (`kb hub auth`)
+
+Hub publisher accounts are separate from your local or Team Gateway login. Credentials are stored per Registry origin in `~/.kb/tokens.json`.
+
+Register a unique lowercase handle (`2-32` characters, `a-z0-9-`, starting with a letter; reserved handles such as `kb-labs`, `core`, `sdk`, `official`, `system`, and `admin` are blocked) and save your 8 single-use recovery codes to a `0600` file:
+
+```bash
+printf '%s\n' "$HUB_PASSWORD" | kb hub auth register \
+  --handle acme \
+  --password-stdin \
+  --recovery-codes-out ~/.kb/acme-recovery-codes.txt \
+  --name "acme-laptop"
+```
+
+On CI runners or secondary machines, sign in with an existing token via stdin and verify stored authentication metadata (raw secrets are never printed):
+
+```bash
+printf '%s\n' "$KB_REGISTRY_TOKEN" | kb hub auth login \
+  --handle acme \
+  --token-stdin \
+  --name "acme-ci"
+
+kb hub auth status --json
+```
+
+If you lose your password or need to rotate all active publisher sessions at once, run `kb hub auth recover --handle acme --code-stdin --password-stdin --recovery-codes-out ~/.kb/acme-recovery-next.txt`.
+
+## 2. Pre-publish packaging checklist
+
+The Registry inspects tarballs server-side without executing arbitrary `postinstall` scripts and rejects packages with local monorepo links. Verify four items before running `kb hub publish`:
+
+1. **Clean `package.json` metadata & manifest pointer:**
+   - Zero `workspace:*`, `link:`, or `file:` entries in `dependencies`, `optionalDependencies`, or `peerDependencies`. Declare `@kb-labs/sdk` in `peerDependencies` and `devDependencies`.
+   - Set `"author": "acme"` matching your handle (`@acme/release-notes`).
+   - Declare `"kb": { "manifest": "./dist/manifest.js" }` for a plugin, or `"kb": { "adapter": { "manifest": "./dist/manifest.js" } }` for an adapter:
+
+   ```json title="package.json"
+   {
+     "name": "@acme/release-notes",
+     "version": "0.1.0",
+     "type": "module",
+     "author": "acme",
+     "kb": {
+       "manifest": "./dist/manifest.js"
+     },
+     "peerDependencies": {
+       "@kb-labs/sdk": "^1.0.0"
+     }
+   }
+   ```
+2. **Compiled `dist/` output and canonical `id`:** Run `pnpm run verify` (or `pnpm build`) so the compiled manifest exists at `./dist/manifest.js` and exports `id: "@acme/release-notes"`.
+3. **Least-privilege permissions & verified i18n/media:** Request only the `permissions` your handlers use. If you declare `i18n.locales: ['en', 'ru']` or `display.screenshots`, ship static translation JSON files and CSP-safe SVG/PNG assets (zero inline scripts).
+4. **Six-section `README.md`:** Studio Marketplace renders your package `README.md` on the detail page. Include these six concise sections:
+   - **What it solves** (1-2 sentences + `local` / `secured` applicability)
+   - **Install & trust** (`kb marketplace install @acme/release-notes` or adapter slot binding)
+   - **Configuration** (`manifest.settings` or `configSchema` shape + required API keys, or `"No API keys required"`)
+   - **Commands / tools / Studio pages** (copyable `kb ...` examples or UI route)
+   - **Permissions & security** (manifest grants, RBAC roles, outbound MCP or network scope)
+   - **Troubleshooting** (common error codes and recovery commands)
+
+## 3. Publish and cut over from a local link (`kb hub publish`)
+
+From your built package directory, publish to a release channel (`stable`, `canary`, or `candidate`) with release notes:
+
+```bash
+kb hub publish \
+  --channel stable \
+  --notes "Add execution-scoped tagPrefix settings and Studio status page" \
+  --json
+```
+
+Expected JSON fields returned on publish:
+
+```json
+{
+  "handle": "acme",
+  "name": "@acme/release-notes",
+  "version": "0.1.0",
+  "visibility": "public",
+  "trust": "community",
+  "installCommand": "kb marketplace install @acme/release-notes"
+}
+```
+
+To refresh descriptive metadata (`README.md`, `description`, `keywords`, `homepage`) without uploading a new tarball or bumping SemVer, pass `--meta-only`:
+
+```bash
+kb hub publish --meta-only
+```
+
+### Replacing a local dev link with the published release
+
+To switch a project from a local `kb marketplace link` directory to the Registry artifact atomically (preserving your local source folder on disk), pass `--replace-link`:
+
+```bash
+kb marketplace install @acme/release-notes@0.1.0 --replace-link
+```
+
+Trust badges in Studio Marketplace reflect cryptographic provenance rather than package name prefixes:
+
+- `Official` (`KB Labs Team`) and `Verified Org` (Corporate Registries added via `kb marketplace sources add <url> --name acme`) require verified Ed25519 registry signatures.
+- Unsigned community packages install with verified SHA/SRI integrity in `Untrusted` status; Studio withholds federated UI remotes until an operator clicks **Trust this version** (and re-prompts on version changes).
+
+## 4. Private packages and restricted access (`kb hub access add`)
+
+Publish internal plugins or adapters privately so they stay hidden from public Discover results:
+
+```bash
+kb hub publish --private
+```
+
+Grant install permissions either to another Registry handle or via a time-bounded share token (default TTL: 7 days):
+
+```bash
+# Allowlist another publisher/organization handle
+kb hub access add kb:acme/release-notes --with partner-team
+
+# Or mint a 14-day install token for collaborators without a handle allowlist
+kb hub access add kb:acme/release-notes --link --ttl 14
+```
+
+Collaborators install token-shared packages with:
+
+```bash
+kb marketplace install kb:acme/release-notes --token <share-token>
+```
+
+## 5. Version removal and deprecation
+
+When a release ships a regression, soft-remove (yank) that exact version so existing installations keep running while fresh installs (including `--replace-link`) fail closed with `VERSION_YANKED`:
+
+```bash
+kb hub version remove kb:acme/release-notes 0.1.0
+```
+
+To retire an entire package from Marketplace catalog search while displaying a deprecation notice on existing installations, run:
+
+```bash
+kb hub disable kb:acme/release-notes
+```

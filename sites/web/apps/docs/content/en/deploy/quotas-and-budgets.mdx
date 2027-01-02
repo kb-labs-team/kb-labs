@@ -1,0 +1,132 @@
+---
+title: "Quotas & Budgets"
+description: "Enforce hierarchical tightening-only quotas across 10 governed resources, apply presets, configure custom model pricing and free tiers, and manage budgets via Studio or kb quotas."
+updatedAt: "2027-01-02"
+order: 7
+maturity: "beta"
+caseRefs: ["S-499", "S-500", "S-501", "S-502", "S-503", "S-505"]
+keywords: ["quotas", "budgets", "femto_usd", "model pricing", "free tier", "kb quotas", "finops"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner / org-admin / project-admin"
+  apiKey="Not required"
+  prerequisites="Running KB Labs host (/en/deploy/cloud-and-vps)"
+/>
+
+KB Labs enforces resource limits inside the platform (`QuotaGovernanceEngine`) across Gateway HTTP routes, plugins (`@kb-labs/agents`, `@kb-labs/mind`), workflows, MCP tools, and CLI commands:
+
+- **`local` mode:** Ships unlimited with zero setup and zero I/O overhead when no policies exist; personal guardrails remain opt-in.
+- **`secured` mode:** Enforces a **tightening-only shared-pool hierarchy** backed by exact `bigint` `femto_usd` (`10^-15` USD) and byte/count transactions in `IDocumentDatabase`.
+
+## Tightening-Only Hierarchy (`installation ∩ tenant ∩ project ∩ subject`)
+
+Every governed call must pass **all** active ceilings along its attribution chain simultaneously:
+
+```text
+effectiveAdmission = installation ∩ tenant ∩ (project_default | project) ∩ (user_default | subject)
+```
+
+- **`subject` principals:** Project-scoped `user`, cron/webhook `automation` (`AutomationGrant`), or `app` (`kbl_app_*` Platform App; org-wide `_platform` apps evaluate `app ∩ tenant ∩ installation`).
+- **Child limits never widen parent pools:** A `$50/day` project cap still blocks at `$4` if the `tenant` daily pool has `$4` left. Delegated `project-admin` operators manage project/member caps (`quotas:write`) while company dollar ceilings are redacted to qualitative `parentHealth` (`healthy | approaching | exhausted`).
+- **Modes:** `hard` rejects calls when `availableFemto < requestedHoldFemto` (`429 KB_QUOTA_EXCEEDED`, `retryable: false`, zero ledger rows written). `warn` admits calls, records `policyOverageNano`, and fires `50/80/100%` alerts.
+
+## The 10 Governed Resource Surfaces
+
+Core control surfaces (`logger`, `audit`, `auth`, `config`, `policy`) are permanently exempt, and cleanup actions (`delete` plus size-shrinking storage overwrites `<= 64 MiB`) never `429`.
+
+| Resource | Canonical Metrics | Windows | Enforcement Notes |
+| --- | --- | --- | --- |
+| `llm` | `ai.cost_nano_usd`, `llm.tokens`, `llm.rpm`, `llm.max_tokens_per_request` | `hour`, `day`, `calendar_month`, `minute`, `per_call` | 3-commit `reserved → dispatched → settled` fencing across 6 token buckets |
+| `embeddings` | `ai.cost_nano_usd`, `embeddings.tokens`, `embeddings.rpm`, `embeddings.max_batch_items` | `hour`, `day`, `calendar_month`, `minute`, `per_call` | Chunk-fenced (`512` items/chunk); shares `ai.cost_nano_usd` with `llm` |
+| `vectorStore` | `vectorStore.stored_vectors`, `vectorStore.write_ops`, `vectorStore.write_ops_per_min`, `vectorStore.max_upsert_batch` | `gauge`, `day`, `minute`, `per_call` | Namespace-prefixed live vector counts |
+| `storage` | `storage.stored_bytes`, `storage.write_bytes`, `storage.max_object_bytes` | `gauge`, `day`, `per_call` | Pre-commit byte gauges on FS and S3 (`64 MiB` max object cap) |
+| `runtime.fs` | `fs.run_write_bytes`, `fs.max_single_write_bytes` | `per_execution`, `per_call` | Bounds per-execution workspace writes |
+| `documentDatabase` | `documentDatabase.stored_bytes`, `documentDatabase.write_ops`, `documentDatabase.write_ops_per_min`, `documentDatabase.max_doc_bytes` | `gauge`, `day`, `minute`, `per_call` | SQLite `BEGIN IMMEDIATE` `hard` gauge (`monitored_reconciled` on MongoDB) |
+| `kvStore` | `kvStore.stored_bytes`, `kvStore.write_ops`, `kvStore.write_ops_per_min`, `kvStore.max_value_bytes` | `gauge`, `day`, `minute`, `per_call` | Co-located SQLite handle + TTL sweeper decrements |
+| `notifier` | `notifier.deliveries` | `hour`, `day` | Enforced over host `NotifierProxy` IPC |
+| `eventBus` | `eventBus.publishes_per_min`, `eventBus.max_payload_bytes` | `minute`, `per_call` | `256 KiB` payload bound + minute burst limiter |
+| `cache` | `cache.max_value_bytes` | `per_call` | `1 MiB` value bound across `set` and `zadd` |
+
+## Apply Built-In Presets
+
+Preview policy diffs with `--dry-run` before applying (`Undo` restores the previous snapshot at `policyRevision + 1`):
+
+| Preset ID | Studio Label | Behavior |
+| --- | --- | --- |
+| `monitor-only` | **Monitor only** | `mode: "warn"` telemetry and `50/80/100%` alerts with zero `429` blocks |
+| `balanced-team` | **Balanced Team** | `mode: "hard"` tenant/project AI budgets, storage gauges, and RPM guards |
+| `strict-sandbox` | **Strict Sandbox** | Tight `hard` project, user, and `per_call` caps for trials or untrusted repos |
+
+```bash
+kb quotas preset apply balanced-team --dry-run
+kb quotas preset apply balanced-team --json
+```
+
+Expected JSON output returns `"presetId": "balanced-team"`, `"policyRevision"`, and the applied policy list.
+
+## Custom Model Pricing & Explicit Free-Tier Overrides
+
+Under `mode: "hard"` `ai.cost_nano_usd`, unpriced models fail closed (`429 KB_QUOTA_UNPRICED_MODEL`). Tariffs resolve in strict order across all execution planes:
+
+```text
+override > config (platform.core.pricing) > trusted provider costUsd > builtin > fallback_max > unknown
+```
+
+- **Custom paid tariffs:** USD rates per `1M` tokens (up to 9 fractional digits, exact integer `femto_usd/token`) across `input`, `cachedInput`, `cacheWrite5m`, `cacheWrite1h`, `output`, and `reasoningOutput`.
+- **Explicit free-tier overrides (`--free` / `isFree: true`):** Self-hosted Ollama/vLLM or zero-cost tiers reserve `0n` monetary hold and **pass exhausted `ai.cost_nano_usd` budgets** while `llm.tokens`, `llm.rpm`, and `per_call` caps continue enforcing independently.
+
+Seed baseline rates in `.kb/kb.config.jsonc` or apply live overrides (`If-Match` / `expectedRevision` CAS) via CLI:
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "platform": {
+    "core": {
+      "pricing": {
+        "llm": {
+          "corp-gateway/qwen-coder-32b": { "free": true },
+          "openai/gpt-4.1-mini": { "input": "0.40", "cachedInput": "0.10", "output": "1.60" }
+        }
+      }
+    }
+  }
+}
+```
+
+```bash
+kb quotas pricing set --resource llm --provider openai --model gpt-4o-mini --input 0.15 --cached-input 0.075 --output 0.60
+kb quotas pricing set --resource llm --provider ollama --pattern "ollama/*" --free --yes
+kb quotas pricing explain --resource llm --provider ollama --model ollama/qwen2.5-coder --json
+```
+
+Expected `explain` output shows `"source": "override"`, `"isPriced": true`, `"isFree": true`, and `"catalogRevision"`.
+
+## Studio Surfaces & `kb quotas` CLI
+
+<StudioScreen
+  id="admin-quotas"
+  route="/admin/platform/quotas"
+  title="Platform Quotas, Presets & Pricing Hub"
+  layout="cards"
+  highlights="Shared-pool cards showing settled vs held headroom|Preset diff preview, temporary boosts, and monotonic Undo|Model & Embedding Pricing catalog with unpriced observations and free overrides"
+  caption="Manage organization pools and pricing in Administration → Platform → Quotas."
+/>
+
+- **Admin Hub (`/admin/platform/quotas`):** Tenant ceilings, presets, `project_default` / `user_default` templates, and model pricing catalog.
+- **Project Spoke (`/projects/:projectId/access?tab=quotas`):** Project and member caps, temporary boosts, window resets, storage cleanup drawer, and gauge reconciliation.
+- **Personal Account (`/account/quotas`):** Developer's own remaining limits, reset times, and qualitative `parentHealth` (plus resumable `'quota_exceeded'` checkpoints in `@kb-labs/agents` chat).
+
+Manage policies and balances from the CLI:
+
+```bash
+kb quotas set --metric ai.cost_nano_usd --limit "$25" --window day --mode hard
+kb quotas set --metric storage.stored_bytes --limit 10GiB --window gauge --project prj_payments
+kb quotas list --project prj_payments --json
+kb quotas boost pol_01j8... --percent 25 --reason "release burst" --project prj_payments
+kb quotas reset-window pol_01j8... --project prj_payments
+kb quotas reconcile --scope project --project prj_payments --resource storage --json
+kb quotas status --project prj_payments --json
+```
+
+Expected `kb quotas status --json` output lists `effectiveLimit`, `settled`, `held`, `available`, UTC `resetsAt`, and `parentHealth`.

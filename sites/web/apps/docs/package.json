@@ -5,6 +5,9 @@
   "scripts": {
     "build": "node scripts/optimize-images.mjs && next build",
     "dev": "next dev -p 3001",
+    "docs:ack-ru": "node scripts/docs-case-sync.mjs --ack-ru",
+    "docs:case-check": "node scripts/docs-case-sync.mjs",
+    "docs:case-sync": "node scripts/docs-case-sync.mjs --write",
     "docs:images": "node scripts/optimize-images.mjs",
     "docs:source-check": "node scripts/docs-source-check.mjs",
     "docs:source-sync": "node scripts/docs-source-check.mjs --write",
@@ -12,7 +15,7 @@
     "lint": "eslint .",
     "start": "next start -p 3001",
     "test": "node --test scripts/*.test.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.snippets.json"
   },
   "dependencies": {
     "@kb-labs/sdk": "workspace:*",

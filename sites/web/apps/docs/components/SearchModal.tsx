@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { Search } from 'lucide-react';
 import Fuse from 'fuse.js';
 import type { SearchRecord } from '@/app/api/search-index/route';
 import { isSafeRelativeSlug, splitHighlightedSegments } from '@/lib/search-safety';
@@ -133,10 +134,7 @@ export function SearchModal({ onClose, locale }: Props) {
 
       <div className={s.modal} role="dialog" aria-modal="true" aria-label={t('ariaLabel')}>
         <div className={s.inputWrap}>
-          <svg className={s.searchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-            <circle cx="6.5" cy="6.5" r="4.5" />
-            <path d="M10.5 10.5L14 14" strokeLinecap="round" />
-          </svg>
+          <Search size={16} strokeWidth={1.75} className={s.searchIcon} aria-hidden="true" />
           <input
             ref={inputRef}
             className={s.input}

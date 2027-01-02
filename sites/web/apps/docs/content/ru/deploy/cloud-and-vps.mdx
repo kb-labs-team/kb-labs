@@ -1,73 +1,186 @@
 ---
 title: "Облако и VPS (Self-Host)"
-description: "Запуск KB Labs на Linux VPS через kb-create team-gateway или Docker Compose за nginx: бэкапы, проверки здоровья и безопасный откат."
-updatedAt: "2026-12-26"
-sourceHash: "8bef6c28f5f3"
+description: "Развёртывание KB Labs из официальных контейнерных образов GHCR (Docker Compose или Kubernetes Helm Beta) либо через kb-create team-gateway за single-origin nginx TLS."
+updatedAt: "2027-01-02"
+sourceHash: "d4ec0e46b10f"
 order: 1
-caseRefs: ["S-380", "S-426", "S-427"]
-keywords: ["vps", "docker compose", "nginx", "kb-create team-gateway", "self-hosted", "бэкапы", "откат"]
+caseRefs: ["S-380", "S-426", "S-427", "S-379", "S-267", "S-386"]
+keywords: ["vps", "ubuntu 24.04", "ghcr", "docker compose", "kubernetes", "helm", "nginx", "kb-create team-gateway", "self-hosted", "ops"]
 ---
 
-Выберите способ под свой сервер:
+<ContextPassport
+  appliesTo="Team · Enterprise"
+  role="system:owner"
+  apiKey="Опционально (ключи провайдеров в env)"
+  prerequisites="Linux VPS или кластер Kubernetes, Docker/Helm и домен с TLS"
+/>
 
-- **`kb-create` (один VPS)** — самый быстрый путь для solo-облака или небольшой команды: встроенные обновления, откаты и правка адаптеров прямо из Studio.
-- **Docker Compose** — если инфраструктура уже в контейнерах, нужен read-only override или соседние сервисы (Redis, MinIO, приватный Registry).
+Выберите схему развёртывания под вашу инфраструктуру (для одиночного сервера рекомендуется от 4 vCPU / 8 ГБ RAM):
 
-При выходе за пределы localhost оба варианта автоматически включают вход (`secured`).
+- **Docker Compose (`GHCR`):** запуск **8 официальных образов `ghcr.io/kb-labs-team/*`** (`infra/docker-compose.backend.yml`) вместе с `kb-redis`, `kb-minio`, томами и read-only конфигами.
+- **Kubernetes / Helm (`Beta`):** деплой тех же образов GHCR через `deploy/helm/kb-labs-platform/` с `ConfigMap`/Secrets и проверками безопасности на этапе рендера.
+- **`kb-create` (`team-gateway` Linux VPS):** установка в `/srv/kb-labs` под `systemd` со снапшотами, мгновенным откатом и двухфазным применением адаптеров из Studio.
+
+Все три варианта запускают Gateway в режиме `secured` и блокируют старт без авторизации на внешних сетевых интерфейсах.
+
+## Архитектура контейнерного развёртывания
+
+<C4Diagram id="c2-cloud-containers" />
 
 ## Установка и запуск
 
 <Tabs syncKey="deploy-method">
-  <Tab label="kb-create (один VPS)">
-    Задайте три обязательных секрета и поставьте пресет `team-gateway` (режим `secured`, Studio, MCP, Workflows и официальные плагины):
+  <Tab label="Docker Compose (GHCR)">
+    Образы публикуются в **GitHub Container Registry** (`${KB_IMAGE_REGISTRY:-ghcr.io/kb-labs-team}/<service>:${BASE_IMAGE_TAG}`). Переменные `BASE_IMAGE_TAG` и `GATEWAY_INTERNAL_SECRET` обязательны — Compose не подставляет `:latest` по умолчанию. Для строгой иммутабельности подключите оверрайд `docker-compose.pinned.yml` с `@sha256` дайджестами из артефактов релиза на GitHub.
+
+    | Сервис | Образ / базовый контейнер | Порт | Том / правило |
+    | --- | --- | --- | --- |
+    | `kb-gateway` | `ghcr.io/kb-labs-team/kb-gateway` | `:4000` | `gateway_data:/app/.kb/data`; единая точка входа (`127.0.0.1:4000:4000`) |
+    | `kb-studio` | `ghcr.io/kb-labs-team/kb-studio` | `:3000` (`127.0.0.1:3002:3000`) | Stateless SPA (`read_only: true`, UID `1001`, `cap_drop: ALL`) |
+    | `kb-rest-api` | `ghcr.io/kb-labs-team/kb-rest-api` | `:5050` | `gateway_data:/app/.kb/data`; REST, SSE и WS обработчики плагинов |
+    | `kb-workflow` | `ghcr.io/kb-labs-team/kb-workflow` | `:7778` | `gateway_data:/app/.kb/data`; **строго `deploy.replicas: 1`** |
+    | `kb-mcp` | `ghcr.io/kb-labs-team/kb-mcp` | `:7779` | `gateway_data:/app/.kb/data`; Streamable HTTP MCP сервер |
+    | `kb-state-daemon` | `ghcr.io/kb-labs-team/kb-state-daemon` | `:7777` | `state_data:/app/.kb/data/state`; эксклюзивный `flock` |
+    | `kb-marketplace` | `ghcr.io/kb-labs-team/kb-marketplace` | `:5070` | Lock-файлы, проверка подписей Ed25519 и активация плагинов |
+    | `kb-marketplace-registry` | `ghcr.io/kb-labs-team/kb-marketplace-registry` | `:5071` | `registry_data:/app/.kb/data`; опциональный `--profile registry` |
+    | `kb-redis` | `redis:7-alpine` | внутренний | `redis_data:/data` |
+    | `kb-minio` | `minio/minio:latest` | внутренний | `minio_data:/data` |
+
+    Создайте `/etc/kb-labs/compose.env` (`0600`) с явной версией релиза и примонтируйте `/app/.kb/kb.config.override.json:ro` для переопределения вшитых дефолтов (в `NODE_ENV=production` отсутствие `${VAR}` останавливает старт):
+
+    ```bash title="/etc/kb-labs/compose.env"
+    BASE_IMAGE_TAG=<release-version>
+    KB_IMAGE_REGISTRY=ghcr.io/kb-labs-team
+    NODE_ENV=production
+    KB_GATEWAY_AUTH_MODE=secured
+    GATEWAY_JWT_SECRET=<64-char-hex>
+    GATEWAY_INTERNAL_SECRET=<64-char-hex>
+    GATEWAY_BOOTSTRAP_ADMIN_EMAIL=owner@acme.com
+    GATEWAY_BOOTSTRAP_ADMIN_PASSWORD=<strong-password>
+    MINIO_ROOT_USER=<minio-user>
+    MINIO_ROOT_PASSWORD=<strong-minio-password>
+    KB_API_BASE_URL=/api/v1
+    KB_STUDIO_ENABLE_DEV_PROXY=false
+    ```
+
+    ```bash
+    # Базовый стек из 9 контейнеров (без опционального registry)
+    docker compose -f infra/docker-compose.backend.yml --env-file /etc/kb-labs/compose.env up -d
+    docker compose -f infra/docker-compose.backend.yml ps
+
+    # Опционально: включить собственный Marketplace Registry
+    docker compose -f infra/docker-compose.backend.yml --env-file /etc/kb-labs/compose.env --profile registry up -d
+    ```
+
+    В контейнерном режиме экран `/admin/platform/adapters` в Studio автоматически переходит в read-only; правки применяются через обновление оверрайд-файла и повторный `docker compose up -d`.
+  </Tab>
+  <Tab label="Kubernetes / Helm (Beta)">
+    Чарт `deploy/helm/kb-labs-platform/` разворачивает те же образы `ghcr.io/kb-labs-team/*` с оверлеем `platform.deployment.topology: k8s` и принудительным режимом `secured`.
+
+    Заранее создайте обязательный внутренний Secret и Secret приложения:
+
+    ```bash
+    kubectl create secret generic kb-platform-internal \
+      --from-literal=GATEWAY_INTERNAL_SECRET="$(openssl rand -hex 32)"
+
+    kubectl create secret generic kb-platform-secrets \
+      --from-literal=GATEWAY_JWT_SECRET="$(openssl rand -hex 32)" \
+      --from-literal=OPENAI_API_KEY="$OPENAI_API_KEY"
+    ```
+
+    Опишите композицию в `values.prod.yaml` (оставляйте `${VAR}` как литералы — контейнер подставит их из `secretRefs` на старте):
+
+    ```yaml title="values.prod.yaml"
+    image:
+      registry: ghcr.io/kb-labs-team
+      tag: "<release-version>"   # Обязателен; чарт не использует :latest
+
+    services:
+      marketplace-registry:
+        enabled: false           # Опционально; при true ждёт state-daemon через initContainer
+
+    config:
+      platform:
+        adapters:
+          cache: "@kb-labs/adapters-redis"
+          llm: "@kb-labs/adapters-openai"
+        adapterOptions:
+          llm:
+            apiKey: "${OPENAI_API_KEY}"
+
+    secretRefs:
+      - kb-platform-secrets
+
+    internalSecretSecretName: kb-platform-internal
+    ```
+
+    ```bash
+    # Проверка рендера и ограничений до установки
+    helm template kb-labs-platform deploy/helm/kb-labs-platform \
+      -f values.prod.yaml
+
+    helm upgrade --install kb-labs-platform deploy/helm/kb-labs-platform \
+      -f values.prod.yaml
+    ```
+
+    Ограничения на этапе рендера (`S-267`):
+
+    - Пустой `image.tag` или `internalSecretSecretName` завершает рендер ошибкой.
+    - `services.workflow.replicas > 1` блокируется, чтобы cron не срабатывал дважды.
+    - `gateway.access.mode: local` или `gateway.auth.enabled: false` падает с `KB_DEPLOYMENT_AUTH_REQUIRED`.
+    - Статус: `helm lint`, `helm template` и `verify_topology.mjs` проходят в CI; перед продом проверьте установку на staging-кластере.
+  </Tab>
+  <Tab label="kb-create (Linux VPS + systemd)">
+    Сгенерируйте секреты окружения и установите пресет `team-gateway` без открытия браузера:
 
     ```bash
     export GATEWAY_JWT_SECRET="$(openssl rand -hex 32)"
     export GATEWAY_INTERNAL_SECRET="$(openssl rand -hex 32)"
-    export GATEWAY_BOOTSTRAP_ADMIN_PASSWORD="replace-with-strong-password"
+    export GATEWAY_BOOTSTRAP_ADMIN_EMAIL="owner@acme.com"
+    export GATEWAY_BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -base64 24)"
 
-    kb-create install --preset team-gateway --no-open
+    kb-create install --preset team-gateway --platform-root /srv/kb-labs --no-open
     ```
 
-    Для `systemd` запускайте хост в foreground — тогда остановка и рестарты отрабатывают чисто:
+    Запустите `kb-host` в foreground-режиме под управлением `systemd`, чтобы сигналы остановки и двухфазный рестарт работали предсказуемо:
+
+    ```ini title="/etc/systemd/system/kb-labs.service"
+    [Unit]
+    Description=KB Labs Platform Host
+    After=network-online.target
+    Wants=network-online.target
+
+    [Service]
+    Type=simple
+    User=kblabs
+    Group=kblabs
+    EnvironmentFile=/etc/kb-labs/platform.env
+    ExecStart=/usr/local/bin/kb-create start --foreground --platform-root /srv/kb-labs
+    Restart=on-failure
+    RestartSec=5
+    LimitNOFILE=65536
+
+    [Install]
+    WantedBy=multi-user.target
+    ```
 
     ```bash
-    kb-create start --foreground --platform-root /srv/kb-labs
+    sudo systemctl daemon-reload && sudo systemctl enable --now kb-labs.service
     ```
-
-    Когда вы позже меняете адаптеры в Studio, `kb-create` проверяет новый конфиг и сам откатывается, если хост не поднялся.
-  </Tab>
-  <Tab label="Docker Compose">
-    Возьмите за основу `infra/docker-compose.backend.yml`. Держите внутренние сервисы и базы в приватной сети `internal: true`, а наружу (на `127.0.0.1:4000:4000` за nginx) открывайте только `kb-gateway`.
-
-    | Сервис | Порт | На что обратить внимание |
-    | --- | --- | --- |
-    | `kb-gateway` | `:4000` | Единый HTTP/WS/SSE вход |
-    | `kb-studio` | `:3000` | Stateless SPA (`read_only: true`, UID `1001`) |
-    | `kb-rest-api` | `:5050` | REST/SSE/WS роуты плагинов |
-    | `kb-workflow` | `:7778` | **Строго `deploy.replicas: 1`**, иначе cron сработает дважды |
-    | `kb-mcp` | `:7779` | Streamable HTTP MCP-эндпоинт |
-    | `kb-state-daemon` | `:7777` | Эксклюзивный lock на томе состояния |
-    | `kb-marketplace` | `:5070` | Установка плагинов и адаптеров |
-
-    Обязательные переменные: `NODE_ENV=production`, `KB_GATEWAY_AUTH_MODE=secured`, `GATEWAY_JWT_SECRET`, `GATEWAY_INTERNAL_SECRET`, `GATEWAY_BOOTSTRAP_ADMIN_PASSWORD`, `KB_API_BASE_URL=/api/v1` и `KB_STUDIO_ENABLE_DEV_PROXY=false`.
-
-    Если смонтировать `/app/.kb/kb.config.override.json:ro`, экран адаптеров в Studio автоматически перейдёт в read-only.
   </Tab>
 </Tabs>
 
-## Обратный прокси nginx
+## Терминация TLS и стриминг WS/SSE в nginx
 
-Держите **Gateway** и **Studio** на одном домене (single-origin). Так `SameSite=Strict` cookies и строгий CSP работают без костылей, а обновление Studio не рвёт WebSocket-подключения нод `kb-host-agent`.
+Раздавайте Studio и Gateway с **одного домена** (`https://kb.acme.com`), чтобы куки `SameSite=Strict` и строгий CSP работали без ослабления CORS.
 
-Три правила, о которых важно помнить:
+Три обязательных правила для nginx:
 
-1. Отключите буферизацию для `/api/` (NDJSON, SSE) и `/hosts/` (снапшоты нод до 50 МиБ).
-2. Включите апгрейд WebSocket и таймауты `3600s`.
-3. Сбрасывайте внутренние заголовки (`X-Internal-Secret`, `X-KB-Auth-*`) в каждом блоке `location`, где есть свои `proxy_set_header`.
+1. Отключите буферизацию (`proxy_buffering off`) на `/api/` (NDJSON, SSE, MCP) и `/hosts/` (снапшоты нод до 50 МиБ).
+2. Прокиньте заголовки WebSocket `Upgrade` и `Connection` с таймаутами `3600s`.
+3. Очищайте заголовки `X-Internal-Secret` и `X-KB-Auth-*` в каждом блоке `location`, где задаётся `proxy_set_header`.
 
-<details>
-  <summary>Готовый конфиг nginx (single-origin)</summary>
+<Details summary="Полный конфиг single-origin nginx с TLS (/etc/nginx/sites-available/kb-labs.conf)">
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -78,7 +191,10 @@ map $http_upgrade $connection_upgrade {
 server {
     listen 443 ssl;
     http2 on;
-    server_name kb.example.com;
+    server_name kb.acme.com;
+
+    ssl_certificate     /etc/letsencrypt/live/kb.acme.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/kb.acme.com/privkey.pem;
 
     location /hosts/ {
         proxy_pass http://127.0.0.1:4000;
@@ -127,20 +243,46 @@ server {
 }
 ```
 
-</details>
+На однопроцессном хосте `kb-create` (`gateway.studio.enabled: true`) направьте `location /` также на `http://127.0.0.1:4000`.
 
-<Callout type="tip">
-Если используете превью-ссылки (`@kb-labs/preview`), заведите отдельный wildcard-домен (`*.preview.example.com`) на `kb-gateway:4000` с включённым WebSocket — тогда cookie превью не пересекаются со Studio.
-</Callout>
+</Details>
 
-## Повседневная эксплуатация
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
 
-| Задача | Команда |
-| --- | --- |
-| Проверить состояние | `GET /health` и `GET /ready` на `:4000`, либо `kb-create status --platform-root /srv/kb-labs` |
-| Подготовить обновление | `kb-create update --platform-root /srv/kb-labs --platform-channel stable` *(затем `kb-create restart` в удобное окно)* |
-| Откатиться | `kb-create rollback --platform-root /srv/kb-labs --yes` |
-| Починить зависшие lock-файлы | `kb-create doctor --fix --platform-root /srv/kb-labs --yes` |
-| Восстановить доступ Owner | `kb-create doctor --recover --email owner@example.com --yes` |
+## Проверка готовности
 
-Бэкапьте `/app/.kb/data` (через `sqlite3 ... ".backup ..."`, а не обычным `cp` по живой БД) и `/app/.kb/data/state` вместе с Compose-файлами, nginx и TLS-сертификатами.
+```bash
+curl -fsS https://kb.acme.com/health
+curl -fsS https://kb.acme.com/ready
+kb-create status --platform-root /srv/kb-labs --json
+```
+
+Ожидаемый ответ `/health`:
+
+```json
+{
+  "ok": true,
+  "status": "healthy",
+  "bootId": "boot_01j...",
+  "activeConfigRevision": "rev_1",
+  "accessMode": "secured"
+}
+```
+
+## Опциональный мониторинг сервера (`@kb-labs/ops`)
+
+Установите официальный пакет `@kb-labs/ops` из Marketplace Registry для контроля контейнеров, свободного места и расписания бэкапов в Studio:
+
+```bash
+kb marketplace install @kb-labs/ops --scope platform
+kb marketplace list --scope platform --json
+```
+
+Ожидаемый вывод содержит `@kb-labs/ops` со статусами `enabled: true` и `trustTier: "official"`.
+
+## Следующие шаги
+
+- Настройте роли, токены и инвайты на странице [Командный режим и доступ (secured)](/ru/deploy/team-access), а затем отправьте коллегам [Подключение к серверу команды](/ru/use/join-team-server).
+- Настройте онлайн-бэкапы SQLite, обновления и аварийный доступ Owner в разделе [Обновления и восстановление](/ru/deploy/upgrade-and-recovery).

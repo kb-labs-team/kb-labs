@@ -2083,6 +2083,1306 @@
               "kind": "type"
             }
           ]
+        },
+        {
+          "subpath": "./studio",
+          "source": "sdk/sdk/src/studio/index.ts",
+          "exports": [
+            {
+              "name": "BreakpointKey",
+              "kind": "type"
+            },
+            {
+              "name": "breakpoints",
+              "kind": "value"
+            },
+            {
+              "name": "colors",
+              "kind": "value"
+            },
+            {
+              "name": "ContainerBreakpointKey",
+              "kind": "type"
+            },
+            {
+              "name": "containerBreakpoints",
+              "kind": "value"
+            },
+            {
+              "name": "darkSemanticColors",
+              "kind": "value"
+            },
+            {
+              "name": "darkTheme",
+              "kind": "value"
+            },
+            {
+              "name": "DevToolsChannel",
+              "kind": "type"
+            },
+            {
+              "name": "DevToolsPlugin",
+              "kind": "type"
+            },
+            {
+              "name": "devToolsStore",
+              "kind": "value"
+            },
+            {
+              "name": "EventBusEvent",
+              "kind": "type"
+            },
+            {
+              "name": "EventHandler",
+              "kind": "type"
+            },
+            {
+              "name": "EventMeta",
+              "kind": "type"
+            },
+            {
+              "name": "fetchStudioPluginData",
+              "kind": "value"
+            },
+            {
+              "name": "formatIcuMessage",
+              "kind": "value"
+            },
+            {
+              "name": "GenericChannel",
+              "kind": "value"
+            },
+            {
+              "name": "getStudioHostBridge",
+              "kind": "value"
+            },
+            {
+              "name": "IcuFormatResult",
+              "kind": "type"
+            },
+            {
+              "name": "lightSemanticColors",
+              "kind": "value"
+            },
+            {
+              "name": "lightTheme",
+              "kind": "value"
+            },
+            {
+              "name": "LocalePreference",
+              "kind": "type"
+            },
+            {
+              "name": "LocaleTranslateParams",
+              "kind": "type"
+            },
+            {
+              "name": "LocalizedText",
+              "kind": "type"
+            },
+            {
+              "name": "MEDIA_QUERIES",
+              "kind": "value"
+            },
+            {
+              "name": "MFEvent",
+              "kind": "type"
+            },
+            {
+              "name": "motionDuration",
+              "kind": "value"
+            },
+            {
+              "name": "motionEase",
+              "kind": "value"
+            },
+            {
+              "name": "normalizeStudioLocale",
+              "kind": "value"
+            },
+            {
+              "name": "normalizeStudioNavigationSection",
+              "kind": "value"
+            },
+            {
+              "name": "NotificationType",
+              "kind": "type"
+            },
+            {
+              "name": "PageContext",
+              "kind": "type"
+            },
+            {
+              "name": "PluginI18nDictionaryV1",
+              "kind": "type"
+            },
+            {
+              "name": "PluginI18nManifest",
+              "kind": "type"
+            },
+            {
+              "name": "PluginI18nManifestOverlay",
+              "kind": "type"
+            },
+            {
+              "name": "PluginScopeContextValue",
+              "kind": "type"
+            },
+            {
+              "name": "PluginScopeProvider",
+              "kind": "value"
+            },
+            {
+              "name": "radius",
+              "kind": "value"
+            },
+            {
+              "name": "resolveContainerTier",
+              "kind": "value"
+            },
+            {
+              "name": "resolveLocalizedText",
+              "kind": "value"
+            },
+            {
+              "name": "resolveViewportTier",
+              "kind": "value"
+            },
+            {
+              "name": "SemanticTokens",
+              "kind": "type"
+            },
+            {
+              "name": "shadows",
+              "kind": "value"
+            },
+            {
+              "name": "ShellBackConfig",
+              "kind": "type"
+            },
+            {
+              "name": "spacing",
+              "kind": "value"
+            },
+            {
+              "name": "SSEConnectionStatus",
+              "kind": "type"
+            },
+            {
+              "name": "STUDIO_NAVIGATION_SECTIONS",
+              "kind": "value"
+            },
+            {
+              "name": "StudioApiError",
+              "kind": "value"
+            },
+            {
+              "name": "StudioAttention",
+              "kind": "type"
+            },
+            {
+              "name": "StudioAttentionModule",
+              "kind": "type"
+            },
+            {
+              "name": "StudioConfig",
+              "kind": "type"
+            },
+            {
+              "name": "studioFetch",
+              "kind": "value"
+            },
+            {
+              "name": "StudioFetchInit",
+              "kind": "type"
+            },
+            {
+              "name": "StudioHostBridge",
+              "kind": "type"
+            },
+            {
+              "name": "StudioHostNotification",
+              "kind": "type"
+            },
+            {
+              "name": "StudioHostPlatform",
+              "kind": "type"
+            },
+            {
+              "name": "StudioLocaleContextValue",
+              "kind": "type"
+            },
+            {
+              "name": "StudioLocaleProvider",
+              "kind": "value"
+            },
+            {
+              "name": "StudioMenuEntry",
+              "kind": "type"
+            },
+            {
+              "name": "StudioNavigationConfig",
+              "kind": "type"
+            },
+            {
+              "name": "StudioNavigationSection",
+              "kind": "type"
+            },
+            {
+              "name": "StudioPageEntry",
+              "kind": "type"
+            },
+            {
+              "name": "StudioPanelDestination",
+              "kind": "type"
+            },
+            {
+              "name": "StudioPanelEntry",
+              "kind": "type"
+            },
+            {
+              "name": "StudioPanelModule",
+              "kind": "type"
+            },
+            {
+              "name": "StudioPanelProps",
+              "kind": "type"
+            },
+            {
+              "name": "StudioPluginI18nV2",
+              "kind": "type"
+            },
+            {
+              "name": "StudioSurfaceAttention",
+              "kind": "type"
+            },
+            {
+              "name": "StudioSurfaceContextValue",
+              "kind": "type"
+            },
+            {
+              "name": "StudioSurfaceDescriptor",
+              "kind": "type"
+            },
+            {
+              "name": "StudioSurfaceEntry",
+              "kind": "type"
+            },
+            {
+              "name": "StudioSurfaceHostBridge",
+              "kind": "type"
+            },
+            {
+              "name": "StudioSurfaceHostProvider",
+              "kind": "value"
+            },
+            {
+              "name": "StudioSurfaceHostRenderer",
+              "kind": "type"
+            },
+            {
+              "name": "StudioSurfacePlacement",
+              "kind": "type"
+            },
+            {
+              "name": "StudioSurfaceProvider",
+              "kind": "value"
+            },
+            {
+              "name": "StudioSurfaceProviderKind",
+              "kind": "type"
+            },
+            {
+              "name": "StudioSurfaceSlotProps",
+              "kind": "type"
+            },
+            {
+              "name": "SUPPORTED_STUDIO_LOCALES",
+              "kind": "value"
+            },
+            {
+              "name": "SupportedStudioLocale",
+              "kind": "type"
+            },
+            {
+              "name": "typography",
+              "kind": "value"
+            },
+            {
+              "name": "uiKitCatalog",
+              "kind": "value"
+            },
+            {
+              "name": "UIKitLocale",
+              "kind": "type"
+            },
+            {
+              "name": "UIKitLocaleContextValue",
+              "kind": "type"
+            },
+            {
+              "name": "UIKitLocaleProvider",
+              "kind": "value"
+            },
+            {
+              "name": "UIKitMessages",
+              "kind": "type"
+            },
+            {
+              "name": "UISurfaceSlot",
+              "kind": "value"
+            },
+            {
+              "name": "useContainerSize",
+              "kind": "value"
+            },
+            {
+              "name": "UseContainerSizeReturn",
+              "kind": "type"
+            },
+            {
+              "name": "useData",
+              "kind": "value"
+            },
+            {
+              "name": "UseDataOptions",
+              "kind": "type"
+            },
+            {
+              "name": "UseDataReturn",
+              "kind": "type"
+            },
+            {
+              "name": "useElapsedTimer",
+              "kind": "value"
+            },
+            {
+              "name": "useEventBus",
+              "kind": "value"
+            },
+            {
+              "name": "UseEventBusReturn",
+              "kind": "type"
+            },
+            {
+              "name": "useFormatters",
+              "kind": "value"
+            },
+            {
+              "name": "UseFormattersReturn",
+              "kind": "type"
+            },
+            {
+              "name": "useHostBridge",
+              "kind": "value"
+            },
+            {
+              "name": "useInfiniteData",
+              "kind": "value"
+            },
+            {
+              "name": "UseInfiniteDataOptions",
+              "kind": "type"
+            },
+            {
+              "name": "UseInfiniteDataReturn",
+              "kind": "type"
+            },
+            {
+              "name": "useLocale",
+              "kind": "value"
+            },
+            {
+              "name": "useMediaQuery",
+              "kind": "value"
+            },
+            {
+              "name": "useMutateData",
+              "kind": "value"
+            },
+            {
+              "name": "UseMutateDataReturn",
+              "kind": "type"
+            },
+            {
+              "name": "useNavigation",
+              "kind": "value"
+            },
+            {
+              "name": "UseNavigationReturn",
+              "kind": "type"
+            },
+            {
+              "name": "useNotification",
+              "kind": "value"
+            },
+            {
+              "name": "UseNotificationReturn",
+              "kind": "type"
+            },
+            {
+              "name": "usePage",
+              "kind": "value"
+            },
+            {
+              "name": "usePermissions",
+              "kind": "value"
+            },
+            {
+              "name": "UsePermissionsReturn",
+              "kind": "type"
+            },
+            {
+              "name": "usePluginI18n",
+              "kind": "value"
+            },
+            {
+              "name": "UsePluginI18nReturn",
+              "kind": "type"
+            },
+            {
+              "name": "usePluginScope",
+              "kind": "value"
+            },
+            {
+              "name": "useProjectScope",
+              "kind": "value"
+            },
+            {
+              "name": "useShellBack",
+              "kind": "value"
+            },
+            {
+              "name": "useSSE",
+              "kind": "value"
+            },
+            {
+              "name": "UseSSEOptions",
+              "kind": "type"
+            },
+            {
+              "name": "UseSSEReturn",
+              "kind": "type"
+            },
+            {
+              "name": "useStudioSurface",
+              "kind": "value"
+            },
+            {
+              "name": "useStudioSurfaceHost",
+              "kind": "value"
+            },
+            {
+              "name": "useTheme",
+              "kind": "value"
+            },
+            {
+              "name": "UseThemeReturn",
+              "kind": "type"
+            },
+            {
+              "name": "useUIKitLocale",
+              "kind": "value"
+            },
+            {
+              "name": "useViewport",
+              "kind": "value"
+            },
+            {
+              "name": "UseViewportReturn",
+              "kind": "type"
+            },
+            {
+              "name": "useWebSocket",
+              "kind": "value"
+            },
+            {
+              "name": "UseWebSocketOptions",
+              "kind": "type"
+            },
+            {
+              "name": "UseWebSocketReturn",
+              "kind": "type"
+            },
+            {
+              "name": "ViewportTier",
+              "kind": "type"
+            },
+            {
+              "name": "WebSocketStatus",
+              "kind": "type"
+            }
+          ]
+        },
+        {
+          "subpath": "./studio-build",
+          "source": "sdk/sdk/src/studio-build/index.ts",
+          "exports": [
+            {
+              "name": "createStudioRemoteConfig",
+              "kind": "value"
+            },
+            {
+              "name": "KbStudioRemoteOptions",
+              "kind": "type"
+            },
+            {
+              "name": "STUDIO_SHARED_DEPS",
+              "kind": "value"
+            }
+          ]
+        },
+        {
+          "subpath": "./testing",
+          "source": "sdk/sdk/src/testing/index.ts",
+          "exports": [
+            {
+              "name": "AcquireInstanceRequest",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityContext",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityError",
+              "kind": "value"
+            },
+            {
+              "name": "ActivityEvent",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityHost",
+              "kind": "value"
+            },
+            {
+              "name": "ActivityInteraction",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityRecord",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityScopeIdentity",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityService",
+              "kind": "value"
+            },
+            {
+              "name": "bindPluginActivity",
+              "kind": "value"
+            },
+            {
+              "name": "CapturedUI",
+              "kind": "type"
+            },
+            {
+              "name": "ClearEventsResponse",
+              "kind": "type"
+            },
+            {
+              "name": "createCapturedUI",
+              "kind": "value"
+            },
+            {
+              "name": "createConfiguredActivityService",
+              "kind": "value"
+            },
+            {
+              "name": "createInfraApiMocks",
+              "kind": "value"
+            },
+            {
+              "name": "createInMemoryDocumentDatabase",
+              "kind": "value"
+            },
+            {
+              "name": "createInMemoryKVStore",
+              "kind": "value"
+            },
+            {
+              "name": "createMockContext",
+              "kind": "value"
+            },
+            {
+              "name": "createMockEnvironmentAPI",
+              "kind": "value"
+            },
+            {
+              "name": "createMockPlatformApi",
+              "kind": "value"
+            },
+            {
+              "name": "createMockPluginAPI",
+              "kind": "value"
+            },
+            {
+              "name": "createMockPluginContextV3",
+              "kind": "value"
+            },
+            {
+              "name": "createMockRuntime",
+              "kind": "value"
+            },
+            {
+              "name": "createMockSnapshotAPI",
+              "kind": "value"
+            },
+            {
+              "name": "createMockTrace",
+              "kind": "value"
+            },
+            {
+              "name": "createMockUI",
+              "kind": "value"
+            },
+            {
+              "name": "createMockWorkspaceAPI",
+              "kind": "value"
+            },
+            {
+              "name": "createTestContext",
+              "kind": "value"
+            },
+            {
+              "name": "CreateTestContextOptions",
+              "kind": "type"
+            },
+            {
+              "name": "createTestServicesFixture",
+              "kind": "value"
+            },
+            {
+              "name": "DeleteInstanceResponse",
+              "kind": "type"
+            },
+            {
+              "name": "deserialize",
+              "kind": "value"
+            },
+            {
+              "name": "DocumentDatabaseContractFactory",
+              "kind": "type"
+            },
+            {
+              "name": "EmitGithubWebhookRequest",
+              "kind": "type"
+            },
+            {
+              "name": "EmitGithubWebhookResponse",
+              "kind": "type"
+            },
+            {
+              "name": "FaultRule",
+              "kind": "type"
+            },
+            {
+              "name": "FaultRulesResponse",
+              "kind": "type"
+            },
+            {
+              "name": "HealthResponse",
+              "kind": "type"
+            },
+            {
+              "name": "InMemoryDocumentDatabase",
+              "kind": "value"
+            },
+            {
+              "name": "InMemoryDocumentDatabaseOptions",
+              "kind": "type"
+            },
+            {
+              "name": "InMemoryEventBus",
+              "kind": "value"
+            },
+            {
+              "name": "InMemoryKVStore",
+              "kind": "value"
+            },
+            {
+              "name": "InstanceInfo",
+              "kind": "type"
+            },
+            {
+              "name": "isLiveContractMode",
+              "kind": "value"
+            },
+            {
+              "name": "isLiveContractRequired",
+              "kind": "value"
+            },
+            {
+              "name": "issueActivityScope",
+              "kind": "value"
+            },
+            {
+              "name": "KVContractFactory",
+              "kind": "type"
+            },
+            {
+              "name": "ListEventsQuery",
+              "kind": "type"
+            },
+            {
+              "name": "ListEventsResponse",
+              "kind": "type"
+            },
+            {
+              "name": "ListInstancesResponse",
+              "kind": "type"
+            },
+            {
+              "name": "LiveContractTarget",
+              "kind": "type"
+            },
+            {
+              "name": "LLMCall",
+              "kind": "type"
+            },
+            {
+              "name": "LLMToolCallRecord",
+              "kind": "type"
+            },
+            {
+              "name": "LogEntry",
+              "kind": "type"
+            },
+            {
+              "name": "mockCache",
+              "kind": "value"
+            },
+            {
+              "name": "MockCacheInstance",
+              "kind": "type"
+            },
+            {
+              "name": "mockCLIInput",
+              "kind": "value"
+            },
+            {
+              "name": "MockCLIInputOptions",
+              "kind": "type"
+            },
+            {
+              "name": "MockContextOptions",
+              "kind": "type"
+            },
+            {
+              "name": "mockLLM",
+              "kind": "value"
+            },
+            {
+              "name": "MockLLM",
+              "kind": "type"
+            },
+            {
+              "name": "MockLLMInstance",
+              "kind": "type"
+            },
+            {
+              "name": "mockLogger",
+              "kind": "value"
+            },
+            {
+              "name": "MockLoggerInstance",
+              "kind": "type"
+            },
+            {
+              "name": "mockObject",
+              "kind": "value"
+            },
+            {
+              "name": "mockStorage",
+              "kind": "value"
+            },
+            {
+              "name": "MockStorageInstance",
+              "kind": "type"
+            },
+            {
+              "name": "mockTool",
+              "kind": "value"
+            },
+            {
+              "name": "MockToolInstance",
+              "kind": "type"
+            },
+            {
+              "name": "ReadinessInfo",
+              "kind": "type"
+            },
+            {
+              "name": "RecordedEvent",
+              "kind": "type"
+            },
+            {
+              "name": "resolveLiveContractTarget",
+              "kind": "value"
+            },
+            {
+              "name": "resolveTestServicesBinary",
+              "kind": "value"
+            },
+            {
+              "name": "runDocumentDatabaseContract",
+              "kind": "value"
+            },
+            {
+              "name": "runKVStoreContract",
+              "kind": "value"
+            },
+            {
+              "name": "serialize",
+              "kind": "value"
+            },
+            {
+              "name": "setupTestPlatform",
+              "kind": "value"
+            },
+            {
+              "name": "startTestServicesPool",
+              "kind": "value"
+            },
+            {
+              "name": "StartTestServicesPoolOptions",
+              "kind": "type"
+            },
+            {
+              "name": "TEST_SERVICES_SCHEMA",
+              "kind": "value"
+            },
+            {
+              "name": "TestableHandler",
+              "kind": "type"
+            },
+            {
+              "name": "testCommand",
+              "kind": "value"
+            },
+            {
+              "name": "TestCommandOptions",
+              "kind": "type"
+            },
+            {
+              "name": "TestCommandResult",
+              "kind": "type"
+            },
+            {
+              "name": "TestContextResult",
+              "kind": "type"
+            },
+            {
+              "name": "TestPlatformOptions",
+              "kind": "type"
+            },
+            {
+              "name": "TestPlatformResult",
+              "kind": "type"
+            },
+            {
+              "name": "TestServiceKind",
+              "kind": "type"
+            },
+            {
+              "name": "TestServicesClient",
+              "kind": "value"
+            },
+            {
+              "name": "TestServicesClientOptions",
+              "kind": "type"
+            },
+            {
+              "name": "TestServicesError",
+              "kind": "value"
+            },
+            {
+              "name": "TestServicesFixture",
+              "kind": "type"
+            },
+            {
+              "name": "TestServicesPool",
+              "kind": "type"
+            },
+            {
+              "name": "UICapture",
+              "kind": "type"
+            },
+            {
+              "name": "VerifyRequest",
+              "kind": "type"
+            },
+            {
+              "name": "VerifyResponse",
+              "kind": "type"
+            },
+            {
+              "name": "withTestServices",
+              "kind": "value"
+            }
+          ]
+        },
+        {
+          "subpath": "./errors",
+          "source": "sdk/sdk/src/errors/index.ts",
+          "exports": [
+            {
+              "name": "CatalogErrorRequest",
+              "kind": "type"
+            },
+            {
+              "name": "createCatalogErrorEnvelope",
+              "kind": "value"
+            },
+            {
+              "name": "createErrorEnvelope",
+              "kind": "value"
+            },
+            {
+              "name": "DetailsOptionFor",
+              "kind": "type"
+            },
+            {
+              "name": "ErrorAction",
+              "kind": "type"
+            },
+            {
+              "name": "errorCatalog",
+              "kind": "value"
+            },
+            {
+              "name": "ErrorCatalogEntry",
+              "kind": "type"
+            },
+            {
+              "name": "ErrorEnvelope",
+              "kind": "type"
+            },
+            {
+              "name": "getCatalogEntry",
+              "kind": "value"
+            },
+            {
+              "name": "isErrorCode",
+              "kind": "value"
+            },
+            {
+              "name": "PlatformErrorCode",
+              "kind": "type"
+            }
+          ]
+        },
+        {
+          "subpath": "./platform",
+          "source": "sdk/sdk/src/platform/index.ts",
+          "exports": [
+            {
+              "name": "ActivityAction",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityActionDescriptor",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityAnswerInput",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityChangesResult",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityClient",
+              "kind": "value"
+            },
+            {
+              "name": "ActivityControlInput",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityCreateInput",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityEvent",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityFilters",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityInteraction",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityNotification",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityOpenInput",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityPageInput",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityReadResult",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityReceipt",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityRecord",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityReference",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityRequestError",
+              "kind": "value"
+            },
+            {
+              "name": "ActivitySnapshot",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityUpdateInput",
+              "kind": "type"
+            },
+            {
+              "name": "AnalyticsProxy",
+              "kind": "value"
+            },
+            {
+              "name": "CacheProxy",
+              "kind": "value"
+            },
+            {
+              "name": "KBPlatform",
+              "kind": "value"
+            },
+            {
+              "name": "KBPlatformOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LLMOptions",
+              "kind": "type"
+            },
+            {
+              "name": "LLMProxy",
+              "kind": "value"
+            },
+            {
+              "name": "LLMResponse",
+              "kind": "type"
+            },
+            {
+              "name": "LLMToolCallResponse",
+              "kind": "type"
+            },
+            {
+              "name": "TelemetryEvent",
+              "kind": "type"
+            },
+            {
+              "name": "UxResult",
+              "kind": "type"
+            },
+            {
+              "name": "VectorStoreProxy",
+              "kind": "value"
+            }
+          ]
+        },
+        {
+          "subpath": "./gateway",
+          "source": "sdk/sdk/src/gateway/index.ts",
+          "exports": [
+            {
+              "name": "ApiTokenEntry",
+              "kind": "type"
+            },
+            {
+              "name": "ApiTokenMetadata",
+              "kind": "type"
+            },
+            {
+              "name": "assertLiteralLoopbackRedirectUri",
+              "kind": "value"
+            },
+            {
+              "name": "AuthCredential",
+              "kind": "type"
+            },
+            {
+              "name": "authRequiredForGateway",
+              "kind": "value"
+            },
+            {
+              "name": "AuthSession",
+              "kind": "type"
+            },
+            {
+              "name": "AuthSessionOwner",
+              "kind": "value"
+            },
+            {
+              "name": "AuthSessionVerificationError",
+              "kind": "value"
+            },
+            {
+              "name": "AuthSnapshot",
+              "kind": "type"
+            },
+            {
+              "name": "credentialMatchesGatewayOrigin",
+              "kind": "value"
+            },
+            {
+              "name": "CredentialsManager",
+              "kind": "value"
+            },
+            {
+              "name": "decodeGatewayFailure",
+              "kind": "value"
+            },
+            {
+              "name": "deleteToken",
+              "kind": "value"
+            },
+            {
+              "name": "DeviceFlowOptions",
+              "kind": "type"
+            },
+            {
+              "name": "DeviceFlowPrompt",
+              "kind": "type"
+            },
+            {
+              "name": "GatewayApiError",
+              "kind": "value"
+            },
+            {
+              "name": "gatewayApiFetch",
+              "kind": "value"
+            },
+            {
+              "name": "GatewayClientConfig",
+              "kind": "type"
+            },
+            {
+              "name": "GatewayCredentialKind",
+              "kind": "type"
+            },
+            {
+              "name": "GatewayCredentials",
+              "kind": "type"
+            },
+            {
+              "name": "GatewayExecuteRequest",
+              "kind": "type"
+            },
+            {
+              "name": "GatewayProjectCommandRequest",
+              "kind": "type"
+            },
+            {
+              "name": "GatewayRequestTarget",
+              "kind": "type"
+            },
+            {
+              "name": "generatePkcePair",
+              "kind": "value"
+            },
+            {
+              "name": "ICredentialsManager",
+              "kind": "type"
+            },
+            {
+              "name": "IGatewayClient",
+              "kind": "type"
+            },
+            {
+              "name": "ISessionManager",
+              "kind": "type"
+            },
+            {
+              "name": "isGatewayConnectionFailure",
+              "kind": "value"
+            },
+            {
+              "name": "ITokensManager",
+              "kind": "type"
+            },
+            {
+              "name": "listTokens",
+              "kind": "value"
+            },
+            {
+              "name": "loadToken",
+              "kind": "value"
+            },
+            {
+              "name": "normalizeGatewayOrigin",
+              "kind": "value"
+            },
+            {
+              "name": "readGatewaySuccessData",
+              "kind": "value"
+            },
+            {
+              "name": "SavedAuthFileError",
+              "kind": "value"
+            },
+            {
+              "name": "savedAuthFileErrorEnvelope",
+              "kind": "value"
+            },
+            {
+              "name": "saveToken",
+              "kind": "value"
+            },
+            {
+              "name": "SessionCredentials",
+              "kind": "type"
+            },
+            {
+              "name": "SessionManager",
+              "kind": "value"
+            },
+            {
+              "name": "SsoLoopbackOptions",
+              "kind": "type"
+            },
+            {
+              "name": "tokensFilePath",
+              "kind": "value"
+            },
+            {
+              "name": "TokensManager",
+              "kind": "value"
+            },
+            {
+              "name": "withGatewayUrl",
+              "kind": "value"
+            },
+            {
+              "name": "writeSavedAuthFile",
+              "kind": "value"
+            }
+          ]
         }
       ]
     },
@@ -2236,6 +3536,430 @@
             },
             {
               "name": "VectorStoreProxy",
+              "kind": "value"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "@kb-labs/sdk-studio-build",
+      "packageJson": "sdk/studio-build/package.json",
+      "entrypoints": [
+        {
+          "subpath": ".",
+          "source": "sdk/studio-build/src/index.ts",
+          "exports": [
+            {
+              "name": "createStudioRemoteConfig",
+              "kind": "value"
+            },
+            {
+              "name": "KbStudioRemoteOptions",
+              "kind": "type"
+            },
+            {
+              "name": "STUDIO_SHARED_DEPS",
+              "kind": "value"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "@kb-labs/sdk-testing",
+      "packageJson": "sdk/testing/package.json",
+      "entrypoints": [
+        {
+          "subpath": ".",
+          "source": "sdk/testing/src/index.ts",
+          "exports": [
+            {
+              "name": "AcquireInstanceRequest",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityContext",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityError",
+              "kind": "value"
+            },
+            {
+              "name": "ActivityEvent",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityHost",
+              "kind": "value"
+            },
+            {
+              "name": "ActivityInteraction",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityRecord",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityScopeIdentity",
+              "kind": "type"
+            },
+            {
+              "name": "ActivityService",
+              "kind": "value"
+            },
+            {
+              "name": "bindPluginActivity",
+              "kind": "value"
+            },
+            {
+              "name": "CapturedUI",
+              "kind": "type"
+            },
+            {
+              "name": "ClearEventsResponse",
+              "kind": "type"
+            },
+            {
+              "name": "createCapturedUI",
+              "kind": "value"
+            },
+            {
+              "name": "createConfiguredActivityService",
+              "kind": "value"
+            },
+            {
+              "name": "createInfraApiMocks",
+              "kind": "value"
+            },
+            {
+              "name": "createInMemoryDocumentDatabase",
+              "kind": "value"
+            },
+            {
+              "name": "createInMemoryKVStore",
+              "kind": "value"
+            },
+            {
+              "name": "createMockContext",
+              "kind": "value"
+            },
+            {
+              "name": "createMockEnvironmentAPI",
+              "kind": "value"
+            },
+            {
+              "name": "createMockPlatformApi",
+              "kind": "value"
+            },
+            {
+              "name": "createMockPluginAPI",
+              "kind": "value"
+            },
+            {
+              "name": "createMockPluginContextV3",
+              "kind": "value"
+            },
+            {
+              "name": "createMockRuntime",
+              "kind": "value"
+            },
+            {
+              "name": "createMockSnapshotAPI",
+              "kind": "value"
+            },
+            {
+              "name": "createMockTrace",
+              "kind": "value"
+            },
+            {
+              "name": "createMockUI",
+              "kind": "value"
+            },
+            {
+              "name": "createMockWorkspaceAPI",
+              "kind": "value"
+            },
+            {
+              "name": "createTestContext",
+              "kind": "value"
+            },
+            {
+              "name": "CreateTestContextOptions",
+              "kind": "type"
+            },
+            {
+              "name": "createTestServicesFixture",
+              "kind": "value"
+            },
+            {
+              "name": "DeleteInstanceResponse",
+              "kind": "type"
+            },
+            {
+              "name": "deserialize",
+              "kind": "value"
+            },
+            {
+              "name": "DocumentDatabaseContractFactory",
+              "kind": "type"
+            },
+            {
+              "name": "EmitGithubWebhookRequest",
+              "kind": "type"
+            },
+            {
+              "name": "EmitGithubWebhookResponse",
+              "kind": "type"
+            },
+            {
+              "name": "FaultRule",
+              "kind": "type"
+            },
+            {
+              "name": "FaultRulesResponse",
+              "kind": "type"
+            },
+            {
+              "name": "HealthResponse",
+              "kind": "type"
+            },
+            {
+              "name": "InMemoryDocumentDatabase",
+              "kind": "value"
+            },
+            {
+              "name": "InMemoryDocumentDatabaseOptions",
+              "kind": "type"
+            },
+            {
+              "name": "InMemoryEventBus",
+              "kind": "value"
+            },
+            {
+              "name": "InMemoryKVStore",
+              "kind": "value"
+            },
+            {
+              "name": "InstanceInfo",
+              "kind": "type"
+            },
+            {
+              "name": "isLiveContractMode",
+              "kind": "value"
+            },
+            {
+              "name": "isLiveContractRequired",
+              "kind": "value"
+            },
+            {
+              "name": "issueActivityScope",
+              "kind": "value"
+            },
+            {
+              "name": "KVContractFactory",
+              "kind": "type"
+            },
+            {
+              "name": "ListEventsQuery",
+              "kind": "type"
+            },
+            {
+              "name": "ListEventsResponse",
+              "kind": "type"
+            },
+            {
+              "name": "ListInstancesResponse",
+              "kind": "type"
+            },
+            {
+              "name": "LiveContractTarget",
+              "kind": "type"
+            },
+            {
+              "name": "LLMCall",
+              "kind": "type"
+            },
+            {
+              "name": "LLMToolCallRecord",
+              "kind": "type"
+            },
+            {
+              "name": "LogEntry",
+              "kind": "type"
+            },
+            {
+              "name": "mockCache",
+              "kind": "value"
+            },
+            {
+              "name": "MockCacheInstance",
+              "kind": "type"
+            },
+            {
+              "name": "mockCLIInput",
+              "kind": "value"
+            },
+            {
+              "name": "MockCLIInputOptions",
+              "kind": "type"
+            },
+            {
+              "name": "MockContextOptions",
+              "kind": "type"
+            },
+            {
+              "name": "mockLLM",
+              "kind": "value"
+            },
+            {
+              "name": "MockLLM",
+              "kind": "type"
+            },
+            {
+              "name": "MockLLMInstance",
+              "kind": "type"
+            },
+            {
+              "name": "mockLogger",
+              "kind": "value"
+            },
+            {
+              "name": "MockLoggerInstance",
+              "kind": "type"
+            },
+            {
+              "name": "mockObject",
+              "kind": "value"
+            },
+            {
+              "name": "mockStorage",
+              "kind": "value"
+            },
+            {
+              "name": "MockStorageInstance",
+              "kind": "type"
+            },
+            {
+              "name": "mockTool",
+              "kind": "value"
+            },
+            {
+              "name": "MockToolInstance",
+              "kind": "type"
+            },
+            {
+              "name": "ReadinessInfo",
+              "kind": "type"
+            },
+            {
+              "name": "RecordedEvent",
+              "kind": "type"
+            },
+            {
+              "name": "resolveLiveContractTarget",
+              "kind": "value"
+            },
+            {
+              "name": "resolveTestServicesBinary",
+              "kind": "value"
+            },
+            {
+              "name": "runDocumentDatabaseContract",
+              "kind": "value"
+            },
+            {
+              "name": "runKVStoreContract",
+              "kind": "value"
+            },
+            {
+              "name": "serialize",
+              "kind": "value"
+            },
+            {
+              "name": "setupTestPlatform",
+              "kind": "value"
+            },
+            {
+              "name": "startTestServicesPool",
+              "kind": "value"
+            },
+            {
+              "name": "StartTestServicesPoolOptions",
+              "kind": "type"
+            },
+            {
+              "name": "TEST_SERVICES_SCHEMA",
+              "kind": "value"
+            },
+            {
+              "name": "TestableHandler",
+              "kind": "type"
+            },
+            {
+              "name": "testCommand",
+              "kind": "value"
+            },
+            {
+              "name": "TestCommandOptions",
+              "kind": "type"
+            },
+            {
+              "name": "TestCommandResult",
+              "kind": "type"
+            },
+            {
+              "name": "TestContextResult",
+              "kind": "type"
+            },
+            {
+              "name": "TestPlatformOptions",
+              "kind": "type"
+            },
+            {
+              "name": "TestPlatformResult",
+              "kind": "type"
+            },
+            {
+              "name": "TestServiceKind",
+              "kind": "type"
+            },
+            {
+              "name": "TestServicesClient",
+              "kind": "value"
+            },
+            {
+              "name": "TestServicesClientOptions",
+              "kind": "type"
+            },
+            {
+              "name": "TestServicesError",
+              "kind": "value"
+            },
+            {
+              "name": "TestServicesFixture",
+              "kind": "type"
+            },
+            {
+              "name": "TestServicesPool",
+              "kind": "type"
+            },
+            {
+              "name": "UICapture",
+              "kind": "type"
+            },
+            {
+              "name": "VerifyRequest",
+              "kind": "type"
+            },
+            {
+              "name": "VerifyResponse",
+              "kind": "type"
+            },
+            {
+              "name": "withTestServices",
               "kind": "value"
             }
           ]

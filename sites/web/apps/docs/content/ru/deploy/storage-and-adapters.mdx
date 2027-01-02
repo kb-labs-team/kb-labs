@@ -1,89 +1,160 @@
 ---
 title: "Внешние хранилища и адаптеры"
-description: "Замена SQLite, StateBroker и локального диска на MongoDB, Redis, Qdrant и S3/MinIO прямо из Studio или через конфиг."
-updatedAt: "2026-12-28"
-sourceHash: "668a6a5c25a7"
-order: 4
+description: "Замена встроенных SQLite, StateBroker и файловой системы на MongoDB, Redis, Qdrant, S3/MinIO и корпоративные шлюзы LLM через ссылки на переменные окружения."
+updatedAt: "2027-01-02"
+sourceHash: "3bfa8c86528f"
+order: 6
+maturity: "beta"
 caseRefs: ["S-183", "S-346", "S-419", "S-426", "S-427"]
-keywords: ["mongodb", "redis", "qdrant", "minio", "s3", "platform.adapters", "адаптеры"]
+keywords: ["mongodb", "redis", "qdrant", "s3", "minio", "корпоративный llm", "platform.adapters", "env ссылки"]
 ---
 
-Из коробки KB Labs не требует внешних баз: документы, векторы, кэш, аналитика и файлы живут на локальной SQLite, `StateBroker` и диске. Когда проект вырастает до командного сервера, любой слот меняется без правок в коде плагинов.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner / org-admin"
+  apiKey="Только ссылки на env-переменные"
+  prerequisites="Установленный хост KB Labs (/ru/deploy/cloud-and-vps)"
+/>
+
+По умолчанию KB Labs не требует внешних баз: документы, KV, векторы, аналитика, кэш и артефакты работают поверх локальной SQLite, `StateBroker` и диска. Поскольку плагины и сервисы обращаются к ресурсам только через контракты `@kb-labs/sdk` и роут `/platform/v1/:adapter/:method`, замена любого адаптера сводится к правке конфига без изменения кода плагинов.
 
 <StudioScreen
   id="admin-adapters"
   route="/admin/platform/adapters"
-  title="Редактор адаптеров платформы"
+  title="Редактор платформенных адаптеров"
   layout="drawer"
-  highlights="3 спокойные группы: AI и модели, Данные и хранилище, Наблюдаемость|Боковая панель с индикаторами Set / Not set (без открытых секретов)|Плашка Pending Restart — черновик с автооткатом при сбое старта"
-  caption="Настройка LLM, векторной БД, кэша, файлов и аналитики: Администрирование → Платформа → Адаптеры."
+  highlights="Три группы слотов: AI и модели, Данные и хранилища, Наблюдаемость|Секретные поля принимают только ссылки ${ENV_VAR} со статусами Set / Missing|Сохранение в staged-ревизию и двухфазный рестарт хоста с автооткатом"
+  caption="Привязка адаптеров и проверка ссылок ${ENV_VAR}: Администрирование → Платформа → Адаптеры."
 />
 
-## Заменить адаптер хранилища
+## Конфигурация внешних БД и хранилищ (`MongoDB`, `Redis`, `Qdrant`, `S3/MinIO`)
 
-<Tabs syncKey="interface">
-  <Tab label="Studio">
-    <Steps>
-      <Step title="Откройте Адаптеры">
-        Перейдите в **Администрирование → Платформа → Адаптеры** (`/admin/platform/adapters`).
-      </Step>
-      <Step title="Выберите слот">
-        Нажмите на нужную строку в группах **AI & Models**, **Data & Storage** или **Observability & Notifications** (например **Cache** или **File Storage**).
-      </Step>
-      <Step title="Укажите провайдера и переменные окружения">
-        Выберите `@kb-labs/adapters-redis`, `@kb-labs/adapters-qdrant` или `@kb-labs/adapters-s3`. Секреты вводите только ссылками `${ENV_VAR}` — старые параметры при смене провайдера очищаются сами.
-      </Step>
-      <Step title="Примените через безопасный рестарт">
-        Правки попадают в черновик. Нажмите **Restart** на нижней плашке — если новый хост не пройдёт проверку готовности, KB Labs сам откатится к рабочему конфигу.
-      </Step>
-    </Steps>
+Установите нужные пакеты адаптеров на уровень платформы, если они ещё не включены в образ:
 
-    <Callout type="info">
-    В Docker со смонтированным `/app/.kb/kb.config.override.json:ro` этот экран автоматически становится read-only — правьте override-файл и перекатывайте контейнер.
-    </Callout>
-  </Tab>
-  <Tab label="Конфиг-файл">
-    Используйте `kb.config.jsonc` (или `kb.config.override.json`). Замена `documentDatabase` на MongoDB всегда делается здесь:
+```bash
+kb marketplace install \
+  @kb-labs/adapters-mongodb \
+  @kb-labs/adapters-redis \
+  @kb-labs/adapters-qdrant \
+  @kb-labs/adapters-s3 \
+  --scope platform
+```
 
-    ```jsonc
-    {
-      "platform": {
-        "adapters": {
-          "documentDatabase": "@kb-labs/adapters-mongodb",
-          "cache": "@kb-labs/adapters-redis",
-          "vectorStore": "@kb-labs/adapters-qdrant",
-          "storage": "@kb-labs/adapters-s3",
-          "analytics": "@kb-labs/adapters-analytics-sqlite"
-        },
-        "adapterOptions": {
-          "documentDatabase": { "uri": "${KB_MONGODB_DSN}", "database": "kblabs" },
-          "cache": { "url": "${KB_REDIS_URL}", "password": "${REDIS_PASSWORD}" },
-          "vectorStore": { "url": "${QDRANT_URL}", "apiKey": "${QDRANT_API_KEY}" },
-          "storage": {
-            "endpoint": "http://kb-minio:9000",
-            "bucket": "kblabs-artifacts",
-            "forcePathStyle": true,
-            "accessKeyId": "${KB_S3_ACCESS_KEY}",
-            "secretAccessKey": "${S3_SECRET_ACCESS_KEY}"
-          }
-        }
+Привяжите слоты в `.kb/kb.config.jsonc` (или `/app/.kb/kb.config.override.json` для Docker Compose). Все пароли и ключи задаются только ссылками `${ENV_VAR}`:
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "platform": {
+    "adapters": {
+      "documentDatabase": "@kb-labs/adapters-mongodb",
+      "cache": "@kb-labs/adapters-redis",
+      "eventBus": "@kb-labs/adapters-eventbus-cache",
+      "vectorStore": "@kb-labs/adapters-qdrant",
+      "storage": "@kb-labs/adapters-s3",
+      "analytics": "@kb-labs/adapters-analytics-sqlite"
+    },
+    "adapterOptions": {
+      "documentDatabase": {
+        "uri": "${KB_MONGODB_DSN}",
+        "database": "kblabs"
+      },
+      "cache": {
+        "url": "${KB_REDIS_URL}",
+        "password": "${REDIS_PASSWORD}",
+        "keyPrefix": "kblabs:"
+      },
+      "vectorStore": {
+        "url": "${KB_QDRANT_URL}",
+        "apiKey": "${QDRANT_API_KEY}"
+      },
+      "storage": {
+        "region": "us-east-1",
+        "endpoint": "https://s3.internal.acme.com",
+        "bucket": "kblabs-artifacts",
+        "forcePathStyle": true,
+        "accessKeyId": "${KB_S3_ACCESS_KEY}",
+        "secretAccessKey": "${S3_SECRET_ACCESS_KEY}"
       }
     }
+  }
+}
+```
+
+### Слоты хранения и требования к окружению
+
+| Слот | Базовый адаптер | Внешний пакет | Редактор в Studio | Требования в продакшене |
+| --- | --- | --- | --- | --- |
+| `documentDatabase` | `@kb-labs/adapters-sqlite` | `@kb-labs/adapters-mongodb` | Только через файл | **Обязателен replica set** для транзакций (`AccountResolver`, `QuotaGovernanceEngine`) |
+| `cache` | `@kb-labs/adapters-state-broker` | `@kb-labs/adapters-redis` | Да | Общий кэш и координация `CacheEventBusAdapter` между репликами Compose |
+| `vectorStore` | `@kb-labs/adapters-sqlite/vector-store` | `@kb-labs/adapters-qdrant` | Да | Изолированные векторные пространства проектов для `@kb-labs/mind` |
+| `storage` | `@kb-labs/adapters-fs` | `@kb-labs/adapters-s3` | Да | Включите версионирование бакета для автоочистки `move`; для MinIO укажите `forcePathStyle: true` |
+
+## Корпоративные шлюзы LLM и Embeddings
+
+Направьте слоты `llm` и `embeddings` на внутренний OpenAI-совместимый прокси, Azure или кластер vLLM без хранения ключей в JSONC:
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "platform": {
+    "adapters": {
+      "llm": "@kb-labs/adapters-openai",
+      "embeddings": "@kb-labs/adapters-openai/embeddings"
+    },
+    "adapterOptions": {
+      "llm": {
+        "baseURL": "https://llm-gateway.internal.acme.com/v1",
+        "apiKey": "${KB_LLM_API_KEY}",
+        "defaultTier": "medium",
+        "tierMapping": {
+          "small": [{ "model": "gpt-4o-mini", "priority": 1 }],
+          "medium": [{ "model": "gpt-4.1", "priority": 1 }],
+          "large": [{ "model": "o3", "priority": 1 }]
+        }
+      },
+      "embeddings": {
+        "baseURL": "https://llm-gateway.internal.acme.com/v1",
+        "apiKey": "${KB_EMBEDDINGS_API_KEY}",
+        "model": "text-embedding-3-small"
+      }
+    }
+  }
+}
+```
+
+Если прокси использует собственные идентификаторы моделей, задайте для них тарифы или бесплатный статус `--free` в разделе [Квоты и бюджеты](/ru/deploy/quotas-and-budgets), чтобы строгие бюджеты (`mode: "hard"`) пропускали вызовы.
+
+## Применение через Studio и режим контейнеров
+
+<Tabs syncKey="apply-mode">
+  <Tab label="Studio + kb-create">
+    1. Откройте **Администрирование → Платформа → Адаптеры** (`/admin/platform/adapters`) под сессией `browser-operator` с правом `platform-settings:write` (`system:owner` или `org-admin`).
+    2. Выберите слот, укажите пакет провайдера и ссылки `${ENV_VAR}`. При смене провайдера настройки старого адаптера автоматически сбрасываются.
+    3. Нажмите **Сохранить** для записи staged-кандидата, затем **Перезапустить**. При сбое `/ready` лаунчер `kb-create` автоматически вернёт ревизию `last-known-good`.
+  </Tab>
+  <Tab label="GitOps (Docker Compose)">
+    При монтировании `/app/.kb/kb.config.override.json:ro` эндпоинт `GET /api/v1/admin/platform/config` отдаёт `adapters.writable: false` и `restartMode: "external"`. Studio блокирует ручное редактирование, чтобы конфиг контейнера не расходился с Git. Обновите `kb.config.override.json` и `/etc/kb-labs/compose.env`, затем примените стек:
+
+    ```bash
+    docker compose -f infra/docker-compose.backend.yml --env-file /etc/kb-labs/compose.env up -d
     ```
   </Tab>
 </Tabs>
 
-## Внешние адаптеры: шпаргалка
+## Гигиена ссылок на секреты
 
-| Слот | По умолчанию | Внешний пакет | Из Studio? | Что учесть |
-| --- | --- | --- | --- | --- |
-| `documentDatabase` | SQLite | `@kb-labs/adapters-mongodb` | Нет | **Нужен replica set** для транзакций |
-| `cache` | `StateBroker` | `@kb-labs/adapters-redis` | Да | `url` перекрывает `host`/`port` |
-| `vectorStore` | SQLite | `@kb-labs/adapters-qdrant` | Да | Берёт fallback из `QDRANT_URL` / `QDRANT_API_KEY` |
-| `storage` | Диск (FS) | `@kb-labs/adapters-s3` | Да | Для MinIO задайте `endpoint` + `forcePathStyle: true` |
+Валидатор конфига отклоняет открытые ключи API, пароли в DSN-строках и чтение произвольных системных переменных:
 
-## Гигиена секретов
+- **Разрешённые имена `${ENV_VAR}`:** переменные с префиксом `KB_*` или суффиксами `_API_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_ACCESS_KEY`, `_DSN` (а также переменные из манифеста адаптера, например `OPENAI_API_KEY`).
+- **Заблокированные системные переменные:** `HOME`, `PATH`, `GATEWAY_JWT_SECRET`, `GATEWAY_INTERNAL_SECRET` и `KB_MCP_VAULT_*` запрещены в настройках адаптеров (`400 KB_CONFIG_INVALID`).
 
-Не вставляйте ключи и пароли открытым текстом. Используйте ссылки `${ENV_VAR}` с префиксом `KB_*` или суффиксом `_API_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_ACCESS_KEY`, `_DSN`. Системные переменные (`HOME`, `PATH`, `GATEWAY_JWT_SECRET` и т. п.) заблокированы.
+## Проверка активных привязок
 
-Схему двухфазного рестарта и автоотката см. на странице [Рантайм, контейнеры и шлюз](/ru/architecture/runtime-and-gateway).
+Проверьте привязанные пакеты, слой происхождения настроек и готовность адаптеров:
+
+```bash
+kb marketplace slots --json
+kb config get platform.adapters --trace --json
+curl -fsS http://127.0.0.1:4000/ready
+```
+
+Ожидаемый вывод `kb marketplace slots --json` показывает пакет каждого слота со статусом `"status": "bound"`, а `/ready` возвращает `"ok": true`.

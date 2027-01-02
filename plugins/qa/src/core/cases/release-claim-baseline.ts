@@ -27,6 +27,7 @@ export function validateReleaseCaseClaims(
   const caseByStep = new Map<string, QACase>();
   for (const testCase of releaseCases) {
     for (const step of testCase.steps) {
+      if (step.planned) {continue;}
       caseByStep.set(step.id, testCase);
       if (!journeyClaimed.has(step.id)) {violations.set(step.id, step);}
     }

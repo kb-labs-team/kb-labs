@@ -6,8 +6,9 @@ const CASE_ID = /^(?:S|PC)-\d{3}$/;
 const STEP_ID = /^((?:S|PC)-\d{3})\.(\d+)$/;
 const EXECUTION_MODELS: QACaseExecutionModel[] = ['in-process', 'subprocess', 'worker-pool'];
 const SCOPES: QACaseScope[] = ['r1', 'post-r1', 'internal'];
-const FIELDS = ['id', 'title', 'persona', 'area', 'priority', 'status', 'release', 'scope', 'covers', 'modes', 'surfaces', 'superseded_by'];
+const FIELDS = ['id', 'title', 'persona', 'area', 'priority', 'status', 'release', 'scope', 'covers', 'doc_targets', 'planned_steps', 'modes', 'surfaces', 'superseded_by'];
 const REQUIRED_FIELDS = ['id', 'title', 'persona', 'area', 'priority', 'status', 'release', 'modes', 'surfaces'];
+const DOC_TARGET_RE = /^(?:(?:use|deploy|build|architecture|reference)(?:\/(?:index|[a-z0-9]+(?:-[a-z0-9]+)*))?|(?:plugins|adapters)\/[a-z0-9]+(?:-[a-z0-9]+)*\/README\.md|services\/[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?\/README\.md|docs\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.md)$/;
 
 function splitMarkdownTableCells(line: string): string[] {
   const trimmed = line.trim();
@@ -63,21 +64,52 @@ function diagnostic(file: string, line: number, message: string): QACatalogDiagn
   return { file, line, message };
 }
 
+function stripUnquotedYamlComment(raw: string): string {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (ch === '"' && !inSingle && raw[i - 1] !== '\\') {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(raw[i - 1]!))) {
+      return raw.slice(0, i).trimEnd();
+    }
+  }
+  return raw.trimEnd();
+}
+
 function scalar(value: string): string {
-  const trimmed = value.trim();
+  const trimmed = stripUnquotedYamlComment(value).trim();
   if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
     return trimmed.slice(1, -1);
   }
   return trimmed;
 }
 
-function list(value: string | undefined, lines: string[], start: number): string[] {
+function list(
+  value: string | undefined,
+  lines: string[],
+  start: number,
+  onInvalidScalar?: () => void,
+): string[] {
   if (value === undefined) {return [];}
-  const inline = value.match(/^\[([^\]]*)\]$/);
+  const cleaned = stripUnquotedYamlComment(value).trim();
+  const inline = cleaned.match(/^\[([^\]]*)\]$/);
   if (inline) {return (inline[1] ?? '').split(',').map(scalar).filter(Boolean);}
+  if (cleaned.length > 0) {
+    onInvalidScalar?.();
+    return [];
+  }
   const result: string[] = [];
   for (let index = start; index < lines.length; index += 1) {
     const line = lines[index] ?? '';
+    if (!line.trim() || /^\s*#/.test(line)) {continue;}
     if (!/^\s+-\s+/.test(line)) {break;}
     result.push(scalar(line.replace(/^\s+-\s+/, '')));
   }
@@ -99,7 +131,7 @@ function parseCase(file: string, source: string, errors: QACatalogDiagnostic[]):
   let invalid = false;
   for (let i = 1; i < close; i += 1) {
     const line = lines[i] ?? '';
-    if (/^\s+-\s+/.test(line)) {
+    if (!line.trim() || /^\s*#/.test(line) || /^\s+-\s+/.test(line)) {
       continue;
     }
     const match = line.match(/^([a-zA-Z][\w-]*):(?:\s*(.*))?$/);
@@ -137,11 +169,18 @@ function parseCase(file: string, source: string, errors: QACatalogDiagnostic[]):
   const release = value('release');
   if (!['true', 'false'].includes(release)) { errors.push(diagnostic(file, values.get('release')?.line ?? 1, 'release must be true or false')); invalid = true; }
   if (status === 'draft' && release !== 'false') { errors.push(diagnostic(file, values.get('release')?.line ?? 1, 'draft cases must set release: false')); invalid = true; }
-  const modes = list(values.get('modes')?.value, lines, (values.get('modes')?.line ?? 0));
-  const surfaces = list(values.get('surfaces')?.value, lines, (values.get('surfaces')?.line ?? 0));
-  const covers = values.has('covers')
-    ? list(values.get('covers')?.value, lines, (values.get('covers')?.line ?? 0))
-    : undefined;
+  const parseListField = (key: string) => {
+    const field = values.get(key);
+    return list(field?.value, lines, field?.line ?? 0, () => {
+      errors.push(diagnostic(file, field?.line ?? 1, `invalid YAML list for ${key}; expected [item] or "- item" block list`));
+      invalid = true;
+    });
+  };
+  const modes = parseListField('modes');
+  const surfaces = parseListField('surfaces');
+  const covers = values.has('covers') ? parseListField('covers') : undefined;
+  const docTargets = values.has('doc_targets') ? parseListField('doc_targets') : undefined;
+  const plannedSteps = values.has('planned_steps') ? parseListField('planned_steps') : undefined;
   const scopeRaw = values.has('scope') ? value('scope') : undefined;
   const supersededBy = value('superseded_by');
   for (const key of ['title', 'persona', 'area']) {
@@ -153,6 +192,24 @@ function parseCase(file: string, source: string, errors: QACatalogDiagnostic[]):
   }
   if (covers !== undefined && (covers.length === 0 || covers.some(item => !/^[a-z][\w-]*:\S+/.test(item)))) {
     errors.push(diagnostic(file, values.get('covers')?.line ?? 1, 'covers must contain non-empty <kind>:<id> entries'));
+    invalid = true;
+  }
+  if (docTargets !== undefined) {
+    const docTargetsLine = values.get('doc_targets')?.line ?? 1;
+    if (status === 'historical') {
+      errors.push(diagnostic(file, docTargetsLine, 'doc_targets is not valid for historical cases'));
+      invalid = true;
+    } else {
+      for (const target of docTargets) {
+        if (!DOC_TARGET_RE.test(target) || target.includes('..')) {
+          errors.push(diagnostic(file, docTargetsLine, `invalid doc_targets entry "${target}"; expected <tab>/<slug>, (plugins|adapters)/<pkg>/README.md, or docs/<path>.md`));
+          invalid = true;
+        }
+      }
+    }
+  }
+  if (plannedSteps !== undefined && status === 'historical') {
+    errors.push(diagnostic(file, values.get('planned_steps')?.line ?? 1, 'planned_steps is not valid for historical cases'));
     invalid = true;
   }
   if (!modes.length || modes.some(mode => !['local', 'secured'].includes(mode))) { errors.push(diagnostic(file, values.get('modes')?.line ?? 1, 'modes must contain local and/or secured')); invalid = true; }
@@ -230,12 +287,37 @@ function parseCase(file: string, source: string, errors: QACatalogDiagnostic[]):
     const executionModels = profileRows.get(step.id);
     if (executionModels) {step.executionModels = executionModels;}
   }
+  if (plannedSteps !== undefined) {
+    const plannedLine = values.get('planned_steps')?.line ?? 1;
+    if (plannedSteps.length > 0 && status !== 'active') {
+      errors.push(diagnostic(file, plannedLine, 'planned_steps is only valid on active cases'));
+      invalid = true;
+    }
+    const plannedSet = new Set<string>();
+    for (const stepId of plannedSteps) {
+      if (!STEP_ID.test(stepId) || !steps.some(step => step.id === stepId)) {
+        errors.push(diagnostic(file, plannedLine, `planned_steps references unknown step ${stepId}`));
+        invalid = true;
+        continue;
+      }
+      plannedSet.add(stepId);
+    }
+    if (status === 'active' && steps.length > 0 && plannedSet.size >= steps.length) {
+      errors.push(diagnostic(file, plannedLine, 'active case cannot mark all steps in planned_steps; use status: planned instead'));
+      invalid = true;
+    }
+    for (const step of steps) {
+      if (plannedSet.has(step.id)) {step.planned = true;}
+    }
+  }
   if (invalid) {return undefined;}
   return {
     id, title: value('title'), persona: value('persona'), area: value('area'),
     priority: priority as QACasePriority, status: status as QACaseStatus, release: release === 'true',
     ...(scopeRaw ? { scope: scopeRaw as QACaseScope } : {}),
     ...(covers ? { covers } : {}),
+    ...(docTargets !== undefined ? { docTargets } : {}),
+    ...(plannedSteps !== undefined ? { plannedSteps } : {}),
     modes: modes as QACaseMode[], surfaces: surfaces as QACaseSurface[], ...(supersededBy ? { supersededBy } : {}), file, steps,
   };
 }

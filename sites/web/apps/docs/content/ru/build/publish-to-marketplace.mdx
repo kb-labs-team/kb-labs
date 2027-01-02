@@ -1,0 +1,159 @@
+---
+title: "Публикация в Marketplace"
+description: "Регистрация издателя Hub, чеклист упаковки standalone-плагинов и адаптеров, публикация в Registry, доступ к приватным пакетам и отзыв версий."
+updatedAt: "2027-01-02"
+sourceHash: "42052419620b"
+order: 7
+caseRefs: ["S-434", "S-478"]
+keywords: ["kb hub auth", "kb hub publish", "kb hub access add", "kb hub version remove", "kb hub disable", "marketplace registry"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="publisher / org-admin"
+  apiKey="Учётные данные Marketplace Hub"
+  prerequisites="Собранный плагин или адаптер (/ru/build/first-plugin)"
+/>
+
+Команды `@kb-labs/marketplace-registry` (`kb hub ...`) упаковывают standalone-плагины `kb.plugin/3` и адаптеры `kb.adapter/1` с декларативным дескриптором и загружают их в официальный KB Labs Registry или корпоративный Corporate Registry.
+
+## 1. Регистрация и вход издателя (`kb hub auth`)
+
+Учётная запись издателя Hub отделена от локального или командного входа в Gateway. Токены сохраняются по каждому адресу Registry в файле `~/.kb/tokens.json`.
+
+Зарегистрируйте уникальный строчный `handle` (`2-32` символа `a-z0-9-`, начинается с буквы; зарезервированные имена `kb-labs`, `core`, `sdk`, `official`, `system`, `admin` запрещены) и сохраните 8 одноразовых кодов восстановления в файл с правами `0600`:
+
+```bash
+printf '%s\n' "$HUB_PASSWORD" | kb hub auth register \
+  --handle acme \
+  --password-stdin \
+  --recovery-codes-out ~/.kb/acme-recovery-codes.txt \
+  --name "acme-laptop"
+```
+
+В CI/CD или на второй рабочей машине войдите по токену через stdin и проверьте статус авторизации (сырые секреты в терминал не выводятся):
+
+```bash
+printf '%s\n' "$KB_REGISTRY_TOKEN" | kb hub auth login \
+  --handle acme \
+  --token-stdin \
+  --name "acme-ci"
+
+kb hub auth status --json
+```
+
+Для восстановления доступа и одновременного отзыва всех старых токенов и сессий используйте `kb hub auth recover --handle acme --code-stdin --password-stdin --recovery-codes-out ~/.kb/acme-recovery-next.txt`.
+
+## 2. Чеклист пакета перед публикацией
+
+Сервер Registry проверяет архив без запуска произвольных `postinstall`-скриптов и отклоняет пакеты с локальными монорепо-ссылками. Перед вызовом `kb hub publish` проверьте четыре пункта:
+
+1. **Чистый `package.json` и указатель на манифест:**
+   - Ни одной ссылки `workspace:*`, `link:` или `file:` в `dependencies`, `optionalDependencies` и `peerDependencies`. Укажите `@kb-labs/sdk` в `peerDependencies` и `devDependencies`.
+   - Поле `"author": "acme"` совпадает с вашим `handle` (`@acme/release-notes`).
+   - Для плагина задано `"kb": { "manifest": "./dist/manifest.js" }`, для адаптера `"kb": { "adapter": { "manifest": "./dist/manifest.js" } }`:
+
+   ```json title="package.json"
+   {
+     "name": "@acme/release-notes",
+     "version": "0.1.0",
+     "type": "module",
+     "author": "acme",
+     "kb": {
+       "manifest": "./dist/manifest.js"
+     },
+     "peerDependencies": {
+       "@kb-labs/sdk": "^1.0.0"
+     }
+   }
+   ```
+2. **Собранный `dist/` и канонический `id`:** выполните `pnpm run verify` (или `pnpm build`), чтобы файл `./dist/manifest.js` существовал и экспортировал `id: "@acme/release-notes"`.
+3. **Минимальные права, переводы и медиафайлы:** запрашивайте в `permissions` только реально используемые ресурсы. Если объявлены `i18n.locales: ['en', 'ru']` или `display.screenshots`, включите статические JSON-словари и безопасные для CSP иконки/скриншоты SVG или PNG (без встроенных скриптов).
+4. **`README.md` из 6 разделов:** Studio Marketplace отображает `README.md` на странице пакета. Соберите в нём шесть коротких секций:
+   - **Какую задачу решает** (1-2 предложения + применимость в режимах `local` / `secured`)
+   - **Установка и доверие** (`kb marketplace install @acme/release-notes` или привязка слота адаптера)
+   - **Конфигурация** (форма `manifest.settings` или `configSchema` и нужные ключи API либо явное `"Ключи API не требуются"`)
+   - **Команды / инструменты / экраны Studio** (примеры вызовов `kb ...` или маршрут страницы)
+   - **Права и безопасность** (разрешения манифеста, роли RBAC, внешний MCP или сетевой доступ)
+   - **Диагностика** (типовые коды ошибок и команды восстановления)
+
+## 3. Публикация и переход с локальной ссылки (`kb hub publish`)
+
+Из корня собранного пакета опубликуйте релиз в нужный канал (`stable`, `canary` или `candidate`) с описанием изменений:
+
+```bash
+kb hub publish \
+  --channel stable \
+  --notes "Add execution-scoped tagPrefix settings and Studio status page" \
+  --json
+```
+
+Ожидаемые поля JSON-ответа:
+
+```json
+{
+  "handle": "acme",
+  "name": "@acme/release-notes",
+  "version": "0.1.0",
+  "visibility": "public",
+  "trust": "community",
+  "installCommand": "kb marketplace install @acme/release-notes"
+}
+```
+
+Чтобы обновить витринные метаданные (`README.md`, `description`, `keywords`, `homepage`) без загрузки нового архива и без поднятия версии SemVer, передайте `--meta-only`:
+
+```bash
+kb hub publish --meta-only
+```
+
+### Атомарная замена локальной ссылки на пакет из Registry
+
+Чтобы переключить проект с локальной папки `kb marketplace link` на опубликованный артефакт без удаления локальных исходников, передайте `--replace-link`:
+
+```bash
+kb marketplace install @acme/release-notes@0.1.0 --replace-link
+```
+
+Значки доверия в Studio Marketplace зависят от криптографической подписи источника, а не от префикса имени пакета:
+
+- Статусы `Official` (`KB Labs Team`) и `Verified Org` (корпоративные реестры, подключённые через `kb marketplace sources add <url> --name acme`) требуют проверенной подписи Ed25519.
+- Неподписанные пакеты сообщества устанавливаются с проверкой целостности SHA/SRI в статусе `Untrusted`: Studio не загружает их UI-бандлы, пока администратор явно не нажмёт **Доверять этой версии** (при смене версии запрос повторяется).
+
+## 4. Приватные пакеты и выборочный доступ (`kb hub access add`)
+
+Закрытые внутренние плагины и адаптеры публикуются с флагом `--private`, чтобы они не попадали в публичный поиск Discover:
+
+```bash
+kb hub publish --private
+```
+
+Выдайте право установки другому `handle` в Registry или выпустите временный токен доступа (по умолчанию TTL равен 7 дням):
+
+```bash
+# Открыть доступ конкретному издателю или организации
+kb hub access add kb:acme/release-notes --with partner-team
+
+# Или выпустить токен установки на 14 дней
+kb hub access add kb:acme/release-notes --link --ttl 14
+```
+
+Коллега устанавливает пакет по токену командой:
+
+```bash
+kb marketplace install kb:acme/release-notes --token <share-token>
+```
+
+## 5. Отзыв версии и архивация пакета
+
+Если в конкретной версии обнаружилась регрессия, мягко отзовите её (yank): уже работающие установки продолжат функционировать, а любые новые установки этой версии (включая `--replace-link`) будут заблокированы с кодом `VERSION_YANKED`:
+
+```bash
+kb hub version remove kb:acme/release-notes 0.1.0
+```
+
+Чтобы полностью скрыть пакет из витрины Marketplace и показывать предупреждение об устаревании на существующих установках, выполните:
+
+```bash
+kb hub disable kb:acme/release-notes
+```

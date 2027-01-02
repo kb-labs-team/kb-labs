@@ -1,60 +1,120 @@
 ---
 title: "First Adapter"
-description: "Scaffold a standalone adapter implementing ILLM or another platform interface, build it, bind it locally, and apply staged config."
-updatedAt: "2026-12-26"
-order: 4
+description: "Implement a typed kb.adapter/1 package with @kb-labs/sdk/adapters, run SDK contract tests, bind it at platform scope, and activate staged config with automatic rollback."
+updatedAt: "2027-01-02"
+order: 6
 caseRefs: ["S-346", "S-048", "S-292", "S-419"]
-keywords: ["kb scaffold run adapter", "kb marketplace bind", "ILLM", "custom adapter"]
+keywords: ["kb.adapter/1", "@kb-labs/sdk/adapters", "defineAdapterManifest", "ICache", "runKVStoreContract", "kb marketplace bind"]
 ---
 
-Adapters decouple plugins and Platform Apps from specific vendors (LLM, embeddings, cache, database, vector store, storage, logger). Implement the contract once from `@kb-labs/sdk/adapters`, bind it to a slot, and consumers pick it up automatically.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner / developer"
+  apiKey="Depends on provider"
+  prerequisites="Registered project (/en/use/projects)"
+/>
 
-## Local author loop
+Adapters decouple plugins and Platform Apps from infrastructure and AI vendors (`ILLM`, `IEmbeddings`, `ICache`, `IDocumentDatabase`, `IKVStore`, `IVectorStore`, `IStorage`, `INotifier`). Implement the interface from `@kb-labs/sdk/adapters` once, bind your `kb.adapter/1` package to a platform slot, and every consumer resolves it without code edits.
 
-<Steps>
-  <Step title="Scaffold a standalone adapter">
-    ```bash
-    kb scaffold run adapter demo-adapter --scope @acme --mode standalone --yes
-    ```
-    Creates `adapters/demo-adapter` (`@acme/demo-adapter`) with a manifest declaring `ILLM`.
-  </Step>
-  <Step title="Install dependencies and build">
-    ```bash
-    cd adapters/demo-adapter
-    pnpm install
-    pnpm build
-    ```
-    The unmodified scaffold builds cleanly against `@kb-labs/sdk/adapters`.
-  </Step>
-  <Step title="Implement provider logic">
-    Edit `src/llm.ts` so `complete()` returns an `ILLM` response with content and usage fields, then run `pnpm build`.
-  </Step>
-  <Step title="Link, trust, bind, and restart">
-    ```bash
-    kb marketplace link adapters/demo-adapter --scope platform
-    kb marketplace trust grant @acme/demo-adapter --scope platform --dev-path
-    kb marketplace bind llm @acme/demo-adapter
-    kb-create restart --platform-root "$PLATFORM_ROOT"
-    kb marketplace slots --json
-    ```
-    Confirm the `llm` slot reports `@acme/demo-adapter` with `mode: "real"`.
-  </Step>
-</Steps>
+## 1. Scaffold and implement a `kb.adapter/1` package
 
-## Editing options in Studio
-
-Installed adapters also appear on `/admin/platform/adapters` with schema-driven options (`secret: true` fields accept only `${ENV_VAR}` references). Saving stages a candidate config revision; launcher-supervised restarts verify `bootId`, `activeConfigRevision`, and `/ready` before finalizing.
-
-## End-to-end verification
-
-With `@kb-labs/commit` installed and a staged change in Git:
+Generate a standalone adapter skeleton from your workspace or an external directory:
 
 ```bash
-kb commit commit --dry-run --json
+kb scaffold run adapter prefix-cache --author acme --mode standalone --yes
 ```
 
-`plan.metadata.llmUsed: true` with `applied: false` confirms the plugin invoked your bound adapter. See all exported adapter interfaces in [SDK Exports](/en/reference/sdk-api).
+The generator writes `adapters/prefix-cache` (`@acme/prefix-cache`) with `"kb": { "adapter": { "manifest": "./dist/manifest.js" } }` in `package.json` and zero `workspace:*` runtime dependencies.
 
-<AgentTask title="Scaffold and bind a local ILLM adapter" verify="kb marketplace slots --json">
-Scaffold `demo-adapter` with `kb scaffold run adapter demo-adapter --scope @acme --mode standalone --yes`, verify `pnpm install && pnpm build`, link at platform scope (`kb marketplace link adapters/demo-adapter --scope platform`), grant dev trust (`kb marketplace trust grant @acme/demo-adapter --scope platform --dev-path`), bind `llm` (`kb marketplace bind llm @acme/demo-adapter`), and check `kb marketplace slots --json`.
+Implement your manifest and factory importing **only** from `@kb-labs/sdk/adapters`:
+
+<CodeSnippet src="custom-adapter/redis-cache-adapter.ts" title="src/index.ts" />
+
+Key contract details in `src/index.ts`:
+
+- `defineAdapterManifest({ schema: 'kb.adapter/1', implements: 'ICache', configSchema, ... })` declares the exact capability slot (`ICache`) and flat schema-driven options (`namespace`).
+- When an adapter requires provider credentials (such as `apiKey` or `redisUrl`), mark those fields `secret: true` in `configSchema`. Studio and the config validator accept **only** allowlisted `${ENV_VAR}` references on `secret: true` fields and reject plaintext secrets or arbitrary `${HOME}` probes before saving.
+- `createAdapter(config)` returns an object satisfying `ICache` (`get`, `set` with millisecond `ttl`, `delete`, `clear`, `setIfNotExists`, and sorted-set primitives). Adapters stay policy-blind and tenant-blind; the platform wraps them with namespace prefixes and quota accounting automatically.
+
+## 2. Run SDK behavioural contract tests
+
+Before linking a storage, KV, or cache driver, verify behavioural parity against the shared test suites exported from `@kb-labs/sdk/testing` (`runKVStoreContract` for `IKVStore` and `runDocumentDatabaseContract` for `IDocumentDatabase`), plus deterministic unit tests for `ICache`:
+
+```ts title="src/__tests__/adapter.contract.test.ts"
+import { describe, expect, it } from 'vitest';
+import {
+  createInMemoryDocumentDatabase,
+  createInMemoryKVStore,
+  runDocumentDatabaseContract,
+  runKVStoreContract,
+} from '@kb-labs/sdk/testing';
+import { createAdapter } from '../index.js';
+
+describe('prefix-memory-cache ICache', () => {
+  it('isolates keys by namespace and honors atomic setIfNotExists', async () => {
+    const cache = createAdapter({ namespace: 'release-notes' });
+    expect(await cache.setIfNotExists('latest', 'v0.4.0', 5_000)).toBe(true);
+    expect(await cache.setIfNotExists('latest', 'v0.4.1', 5_000)).toBe(false);
+    expect(await cache.get<string>('latest')).toBe('v0.4.0');
+  });
+});
+
+// Attach shared SDK contract suites when your package implements IKVStore or IDocumentDatabase:
+runKVStoreContract({
+  name: 'custom IKVStore driver',
+  createInstance: async () => createInMemoryKVStore(),
+});
+
+runDocumentDatabaseContract({
+  name: 'custom IDocumentDatabase driver',
+  createInstance: async () => createInMemoryDocumentDatabase(),
+});
+```
+
+Run the suite locally:
+
+```bash
+cd adapters/prefix-cache
+pnpm install
+pnpm test
+pnpm build
+cd -
+```
+
+## 3. Link, trust, and bind the adapter slot
+
+Adapters bind at `platform` scope (with optional per-project overrides where configured). Link your relative adapter directory, grant dev-path trust, bind the `cache` slot, and restart the host:
+
+```bash
+kb marketplace link adapters/prefix-cache --scope platform
+kb marketplace trust grant @acme/prefix-cache --scope platform --dev-path
+kb marketplace bind cache @acme/prefix-cache
+kb-create restart --platform-root "$PLATFORM_ROOT"
+kb marketplace slots --json
+```
+
+Expected slot verification in `kb marketplace slots --json`:
+
+```json
+{
+  "slot": "cache",
+  "package": "@acme/prefix-cache",
+  "mode": "real"
+}
+```
+
+Published Marketplace adapters (such as `@kb-labs/adapters-redis` or `@kb-labs/adapters-vibeproxy`) bind through the same `kb marketplace bind <slot> <pkg>` command after `kb marketplace install`.
+
+## 4. Two-phase staged configuration and automatic rollback
+
+On writable installations (`adapters.writable: true`), operators can also switch slot bindings and edit `configSchema` options in Studio at **Administration -> Platform -> Adapters** (`/admin/platform/adapters`).
+
+Adapter mutations follow the two-phase staged activation protocol (`ADR-0066`):
+
+1. **Atomic validation & staging:** Studio validates that the package is installed (`KB_ADAPTER_NOT_INSTALLED`), matches the slot (`KB_ADAPTER_SLOT_MISMATCH`), and satisfies `configSchema` (`KB_CONFIG_INVALID`) with `${ENV_VAR}` secret references (`Set` / `Not set` badges). Saving writes a staged candidate revision while keeping the active `last-known-good` `kb.config.jsonc` untouched (**Pending restart**). Switching providers never carries old provider credentials onto a new endpoint.
+2. **Owner & RBAC guards:** In `secured` mode, reading `/admin/platform/adapters` requires `platform-settings:read`; saving or restarting requires a verified human `browser-operator` session with `platform-settings:write`. `authProvider` is excluded from the general adapter editor (`409 KB_AUTH_OWNER_PROTECTED` without `system:owner` step-up re-authentication).
+3. **Async restart & healthcheck rollback:** Clicking **Restart host** runs `prepare` (`202 Accepted { operationId, priorBootId, targetConfigRevision }`), checks for in-flight work (`409 KB_RESTART_WORK_IN_FLIGHT` unless `interrupt: true`), stops `kb-host`, activates the staged revision, and probes `/health` (`bootId !== priorBootId` and `activeConfigRevision`) plus `/ready`. If startup or `/ready` fails, `kb-create` automatically restores `last-known-good`, brings `kb-host` back online, and records `status: "rolled-back"` with a sanitized diagnostic.
+
+<AgentTask title="Scaffold, build, and bind a local adapter" verify="kb marketplace slots --json">
+Scaffold `prefix-cache` with `kb scaffold run adapter prefix-cache --author acme --mode standalone --yes`, run `pnpm install && pnpm build` inside `adapters/prefix-cache`, link at platform scope (`kb marketplace link adapters/prefix-cache --scope platform`), grant dev trust (`kb marketplace trust grant @acme/prefix-cache --scope platform --dev-path`), bind `cache` (`kb marketplace bind cache @acme/prefix-cache`), restart the platform, and confirm `kb marketplace slots --json` shows `@acme/prefix-cache` with `mode: "real"`.
 </AgentTask>

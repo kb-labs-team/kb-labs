@@ -1,92 +1,126 @@
 ---
 title: "Plugins & MCP"
-description: "Install official plugins from Marketplace, connect Claude Code, Cursor, Codex, or Gemini CLI over one MCP endpoint, and manage shared or personal servers."
-updatedAt: "2026-12-26"
-order: 5
+description: "Connect external coding agents via 1-click Host-owned MCP slots, install Marketplace packages through PermissionDiffGate, and govern outbound MCP server proposals."
+updatedAt: "2027-01-02"
+order: 8
 caseRefs: ["S-350", "S-045", "S-199", "S-374", "S-413", "S-429", "S-430", "S-431", "S-432", "S-433", "S-434", "S-435"]
-keywords: ["marketplace", "mcp registry", "streamable http", "activity center proposals", "personal mcp"]
+keywords: ["marketplace", "mcp connect", "PermissionDiffGate", "KB_MCP_TOKEN", "kb_mcp_propose_server", "activity center"]
 ---
 
-Official plugins — `@kb-labs/agents`, `@kb-labs/mind`, `@kb-labs/ops`, `@kb-labs/commit`, and `@kb-labs/release` — install from the KB Labs Marketplace Registry and share one MCP setup:
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Not required"
+  prerequisites="Registered project (/en/use/projects)"
+/>
 
-- **Inbound MCP:** coding agents (Claude Code, Codex CLI, Cursor, Gemini CLI, AGY) connect to one project endpoint and see tools from every installed plugin.
-- **Outbound MCP:** Studio and plugins talk to external MCP servers through a platform-owned registry, independent of any single plugin.
-
-## 1. Install official plugins
-
-<Tabs syncKey="interface">
-  <Tab label="Studio">
-    Open **Marketplace** in the sidebar (visible when your role has `marketplace:read`). It organizes packages into four tabs: **Installed**, **Discover**, **Updates**, and **Sources & Trust**.
-
-    - Click **Install** on any Registry plugin (for example **Commit** or **Mind**). Registry installs and permission-expanding updates plan against authoritative server metadata first and ask for explicit approval (`PermissionDiffGate` / `409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED`).
-    - Use **Install…** to install by package spec or import a local folder (available in `local` topology only).
-    - Once a plugin is enabled and trusted, its entry appears under **Apps** in the sidebar.
-    - Removing a plugin works from the same screen without touching your repository files.
-  </Tab>
-  <Tab label="CLI">
-    Run from inside a registered project root using the unified flat `kb marketplace <action>` CLI:
-
-    ```bash
-    kb marketplace list --kind plugin --scope project --json
-    kb marketplace info @kb-labs/commit
-    kb marketplace install @kb-labs/commit --scope project --approve-permissions --json
-    kb marketplace trust grant @kb-labs/commit --dev-path
-    kb marketplace sources add https://registry.acme.example --name acme --key ed25519:<public-key> --tier corporate
-    ```
-
-    To remove a package cleanly:
-
-    ```bash
-    kb marketplace remove @kb-labs/commit
-    ```
-  </Tab>
-</Tabs>
-
-## 2. Connect an external coding agent over MCP
+KB Labs separates **inbound MCP** (your external coding agents calling tools exposed by installed KB Labs plugins) from **outbound MCP** (Studio Agents and plugins calling third-party MCP servers such as GitHub, Linear, or Figma through a governed registry).
 
 <StudioScreen
   id="platform-mcp"
   route="/admin/platform/mcp"
   title="Platform & Project MCP Registry"
   layout="split"
-  highlights="MCP Servers tab with Platform / Project scope switcher|Connect external agent tab: ready snippets for Claude Code, Codex, Cursor, Gemini CLI, AGY|Permission picker, token minting, and Activity Center proposals"
-  caption="Manage shared MCP servers and copy agent configs from Administration → Platform → MCP."
+  highlights="1-click CLI registration and snippets for Claude Code, Codex, Gemini CLI, AGY, and Cursor|Shared KB_MCP_TOKEN vs project-isolated KB_MCP_TOKEN_<HASH8> token scope toggle|Platform, Project, and personal User outbound MCP registries with Activity Center proposals"
+  caption="Connect external coding agents and govern outbound MCP servers from Studio."
 />
 
-<Tabs syncKey="interface">
-  <Tab label="Studio">
-    Open **Administration → Platform → MCP → Connect external agent** (`/admin/platform/mcp`). Choose your client (**Claude Code**, **Codex CLI**, **Cursor**, **Gemini CLI**, or **AGY**), pick the permissions for its project token, and copy the ready-to-paste config.
+## 1. Connect external coding agents over inbound MCP
+
+Every registered project exposes one Streamable HTTP endpoint at `POST /api/v1/projects/<projectId>/mcp` (`S-045`, `S-199`, `S-413`).
+
+<Tabs syncKey="mcp-connect">
+  <Tab label="Studio 1-Click Connect (local)">
+    Open **Account → My connections → Connect external agent** (`/account/connections?tab=connect`) or **Administration → Platform → MCP → Connect external agent** (`/admin/platform/mcp?tab=connect`).
+
+    1. **Detected CLI clients (`claude`, `codex`, `gemini`, `agy`):** Studio passively inspects `PATH` and client config files (`~/.gemini/config/mcp_config.json` for `agy`) with zero subprocess spawns (`S-413.8`). Click **Connect** to review the exact vendor `argv`, target config path, and env-var-only secret guarantee before Host registers a deterministic `kb-labs-<slug>-<hash8>` slot (`shell: false`).
+    2. **Cursor (`cursor`):** Copy the generated JSON snippet into `.cursor/mcp.json`.
+    3. **Multi-project slots & renames:** Because `<hash8>` is an immutable 8-character SHA-256 prefix of `projectId`, connecting a second repository never clobbers your first project's slot, and renaming a project preserves discoverability and clean removal.
   </Tab>
-  <Tab label="CLI">
-    Print a ready-to-paste client config from inside the project or any worktree:
+  <Tab label="CLI & Team Server Snippets">
+    Print the native configuration or safe single-quoted command for any supported client from inside a project or Git worktree:
 
     ```bash
+    kb mcp config claude
     kb mcp config codex --json
+    kb mcp config gemini --json
+    kb mcp config agy --json
+    kb mcp config cursor --json
     ```
 
-    Every registered project exposes `POST /api/v1/projects/<projectId>/mcp`.
+    On a `secured` Team server, Host-side `/api/v1/platform/mcp/clients*` file mutations fail closed with `403 KB_AUTH_FORBIDDEN`; run the printed one-liner on your laptop instead.
   </Tab>
 </Tabs>
 
-- Plugin tools follow `<sanitized-plugin-id>__<command_path>` (for example `kb-labs-commit__commit_plan_show`).
-- If an agent connects to more than **32 tools**, its MCP client automatically switches to compact `*_search` and `*_call` tools to save context.
+Choose between two environment variable scopes when minting your MCP token (`S-413.2`, `S-413.8`):
 
-<Callout type="warning">
-Isolated git worktree chats omit project MCP tools by design. Use a **project-checkout chat** or an external MCP client when you need project MCP tools.
-</Callout>
+- **Shared (`KB_MCP_TOKEN`, default):** `allowedProjectIds: null`, so one exported variable authenticates across every project your role can access.
+- **Project-isolated (`KB_MCP_TOKEN_<HASH8>`):** `allowedProjectIds: [projectId]`, scoping the `kbl_pat_*` token strictly to one project.
 
-## Three MCP scopes
+Plugin commands appear as `<sanitized-plugin-id>__<command_path>` (for example `kb-labs-quality__quality_overview_show`). When a project exposes more than **32 tools**, the catalog automatically switches to compact `*_search` and `*_call` tools so agent context windows stay lean.
 
-| Scope | Where it lives | Use it for |
+## 2. Install Marketplace packages with `PermissionDiffGate`
+
+Install official add-ons or verified community plugins using the flat `kb marketplace` CLI (`S-350`, `S-435`) or the **Marketplace** view in Studio (**Installed**, **Discover**, **Updates**, **Sources & Trust**):
+
+```bash
+kb marketplace search quality --json
+kb marketplace info @kb-labs/quality
+kb marketplace install @kb-labs/quality --scope project --json
+```
+
+Before activating any Registry install or permission-expanding update, KB Labs evaluates the package's `kb.plugin/3` capability manifest (filesystem paths, shell allowlist, env prefixes, outbound network, platform slots, and quotas) against authoritative server metadata (`S-433`). When new permissions are introduced, unapproved requests halt with HTTP `409` (`KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED`).
+
+Review the permission diff in the Studio confirmation dialog, or approve explicitly from an authorized CLI session:
+
+```bash
+kb marketplace install @kb-labs/quality --scope project --approve-permissions --json
+kb marketplace list --kind plugin --scope project --json
+```
+
+<Details summary="Local development trust grants and corporate registries">
+- Grant explicit trust to a local plugin during development (`local` mode):
+  ```bash
+  kb marketplace link ./my-plugin
+  kb marketplace trust grant @acme/my-plugin --dev-path
+  ```
+- Register a signed corporate Marketplace source (`S-434`):
+  ```bash
+  kb marketplace sources add https://registry.acme.example --name acme --key ed25519:<public-key> --tier corporate
+  ```
+</Details>
+
+## 3. Governed outbound MCP registries and proposals
+
+Outbound MCP servers resolve across three isolated scopes (`S-374`, `S-429`–`S-432`):
+
+| Scope | Storage location | Rules & inheritance |
 | --- | --- | --- |
-| **Platform** | `<platformRoot>/.kb/mcp-servers.json` | Defaults shared across all projects |
-| **Project** | `<projectStateDir>/agents/mcp-servers.json` | Project-specific overrides keyed by server `id` |
-| **User** | `/account/connections` | Your personal servers (e.g. Figma or Linear) without changing shared configs |
+| **Platform** | `<platformRoot>/.kb/mcp-servers.json` | Shared baseline across all projects on the host. |
+| **Project** | `<projectStateDir>/agents/mcp-servers.json` | Project-level servers and overrides keyed by `serverId`. |
+| **User** | Studio `/account/connections` | Personal OAuth/token connections (such as Figma or Linear). Cannot shadow `platform` or `project` IDs (`409 KB_CONFIG_CONFLICT`) and are never inherited by delegated tokens, workflows, or cron jobs. |
 
-- Store secrets only as `${KB_MCP_<NAME>}` references — never raw tokens.
-- Personal servers cannot shadow shared `platform` or `project` IDs (`409 KB_CONFIG_CONFLICT`), and are never inherited by delegated tokens, workflows, or cron jobs.
-- Agents cannot edit MCP config directly: proposals (such as `kb_mcp_propose_server`) open a human-only confirmation card in **Activity Center**.
+Secrets in outbound server configs must use `${KB_MCP_<NAME>}` references — plaintext tokens are rejected by schema validation.
 
-<AgentTask title="Install Commit and verify project MCP" verify="kb marketplace list --kind plugin --scope project --json">
-From a registered project root, install `@kb-labs/commit` with `kb marketplace install @kb-labs/commit --scope project --approve-permissions --json`, confirm it appears in `kb marketplace list --kind plugin --scope project --json`, and print `kb mcp config codex --json` to verify the URL targets `/api/v1/projects/<projectId>/mcp`.
+Agents cannot mutate MCP registries directly. Instead, an agent calls the built-in `kb_mcp_propose_server` tool (`S-429`):
+
+```json
+{
+  "operation": "add",
+  "serverId": "github-issues",
+  "reason": "Read milestone issues during release planning",
+  "config": {
+    "transport": "streamable-http",
+    "url": "https://mcp.github.example/mcp",
+    "headers": {
+      "Authorization": "Bearer ${KB_MCP_GITHUB_TOKEN}"
+    }
+  }
+}
+```
+
+Host validates SSRF target policy, records `expectedServerHash` (SHA-256), and opens an `operatorOnly: true` approval card in **Activity Center** (`/activity`). The registry updates only after a human operator clicks **Approve**.
+
+<AgentTask title="Install @kb-labs/quality and verify project MCP config" verify="kb marketplace list --kind plugin --scope project --json">
+Install `@kb-labs/quality` with `kb marketplace install @kb-labs/quality --scope project --approve-permissions --json`, confirm it appears in `kb marketplace list --kind plugin --scope project --json`, and run `kb mcp config codex --json` to verify the project MCP endpoint URL and slot name.
 </AgentTask>

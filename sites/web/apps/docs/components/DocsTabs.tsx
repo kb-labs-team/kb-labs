@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import s from './DocsTabs.module.css';
 
 const SYNC_EVENT = 'kb-docs-tabs-sync';
@@ -35,6 +35,27 @@ export function Tabs({ syncKey, defaultIndex = 0, children }: TabsProps) {
   const items = useMemo(() => getTabItems(children), [children]);
   const safeDefault = Math.min(Math.max(defaultIndex, 0), Math.max(items.length - 1, 0));
   const [activeIndex, setActiveIndex] = useState(safeDefault);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const barRef = useRef<HTMLDivElement>(null);
+
+  const updateScrollHint = useCallback(() => {
+    const el = barRef.current;
+    if (!el) return;
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  }, []);
+
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    updateScrollHint();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateScrollHint) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', updateScrollHint);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateScrollHint);
+    };
+  }, [updateScrollHint, items.length]);
 
   useEffect(() => {
     if (!syncKey || items.length === 0) return;
@@ -89,25 +110,27 @@ export function Tabs({ syncKey, defaultIndex = 0, children }: TabsProps) {
 
   return (
     <div className={s.root}>
-      <div className={s.bar} role="tablist" onKeyDown={onKeyDown}>
-        {items.map((item, idx) => {
-          const isActive = idx === activeIndex;
-          return (
-            <button
-              key={item.label}
-              id={`${baseId}-tab-${idx}`}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              aria-controls={`${baseId}-panel-${idx}`}
-              tabIndex={isActive ? 0 : -1}
-              className={`${s.tab}${isActive ? ` ${s.tabActive}` : ''}`}
-              onClick={() => selectIndex(idx)}
-            >
-              {item.label}
-            </button>
-          );
-        })}
+      <div className={`${s.barWrap}${canScrollRight ? ` ${s.barWrapFade}` : ''}`}>
+        <div ref={barRef} className={s.bar} role="tablist" onKeyDown={onKeyDown} onScroll={updateScrollHint}>
+          {items.map((item, idx) => {
+            const isActive = idx === activeIndex;
+            return (
+              <button
+                key={item.label}
+                id={`${baseId}-tab-${idx}`}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                aria-controls={`${baseId}-panel-${idx}`}
+                tabIndex={isActive ? 0 : -1}
+                className={`${s.tab}${isActive ? ` ${s.tabActive}` : ''}`}
+                onClick={() => selectIndex(idx)}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
       <div
         id={`${baseId}-panel-${activeIndex}`}

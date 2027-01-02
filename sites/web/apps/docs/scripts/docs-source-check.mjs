@@ -3,6 +3,7 @@ import path from 'node:path';
 import { writeCheckResult } from '../../../../../scripts/checks/lib/check-result.mjs';
 
 import { extractSourceDirectives, syncDocSources } from '../lib/expand-doc-sources.mjs';
+import { runDocsCaseSync } from './docs-case-sync.mjs';
 import {
   collectCliReference,
   collectErrorsCatalog,
@@ -106,6 +107,11 @@ function main() {
         }
       }
     }
+  }
+
+  const caseSync = runDocsCaseSync({ repoRoot, docsDir, write: false });
+  for (const issue of caseSync.issues) {
+    failures.push(`${issue.file}: ${issue.message}`);
   }
 
   const summary = [

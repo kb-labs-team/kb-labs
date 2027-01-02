@@ -48,11 +48,36 @@ export function buildMarkdownResponse(rawLocale: string | null, rawParts: string
     tab: resolved.tab,
   });
 
+  const effectiveLocale = resolved.isFallback ? 'en' : locale;
+  const passportLabels = effectiveLocale === 'ru'
+    ? { appliesTo: 'Где работает', role: 'Роль', apiKey: 'Ключ API', prerequisites: 'Требуется' }
+    : { appliesTo: 'Applies to', role: 'Role', apiKey: 'API key', prerequisites: 'Prerequisites' };
+
   const expandedMarkdown = resolved.resolvedMarkdown
+    .replace(
+      /<ContextPassport\s+([\s\S]*?)\/>/g,
+      (_match, rawAttrs: string) => {
+        const get = (name: string) => rawAttrs.match(new RegExp(`${name}="([^"]*)"`))?.[1]?.trim();
+        const parts: string[] = [];
+        const appliesTo = get('appliesTo');
+        const role = get('role');
+        const apiKey = get('apiKey');
+        const prerequisites = get('prerequisites');
+        if (appliesTo) parts.push(`**${passportLabels.appliesTo}:** ${appliesTo}`);
+        if (role) parts.push(`**${passportLabels.role}:** \`${role}\``);
+        if (apiKey) parts.push(`**${passportLabels.apiKey}:** ${apiKey}`);
+        if (prerequisites) parts.push(`**${passportLabels.prerequisites}:** ${prerequisites}`);
+        return parts.length > 0 ? `> ${parts.join(' · ')}` : '';
+      },
+    )
+    .replace(
+      /<Details\s+summary="([^"]+)"\s*>([\s\S]*?)<\/Details>/g,
+      (_match, summary: string, inner: string) => `\n#### ${summary}\n\n${inner.trim()}\n`,
+    )
     .replace(
       /<C4Diagram\s+id="([^"]+)"\s*\/>/g,
       (_match, id) => {
-        const mermaid = renderC4Mermaid(id as C4DiagramId, resolved.isFallback ? 'en' : locale);
+        const mermaid = renderC4Mermaid(id as C4DiagramId, effectiveLocale);
         return mermaid ? `\`\`\`mermaid\n${mermaid}\n\`\`\`` : '';
       },
     )

@@ -1,75 +1,136 @@
 ---
 title: "Quick Start"
-description: "Install KB Labs locally with kb-create, open Studio, and connect an existing Git repository without modifying its files."
-updatedAt: "2026-12-26"
-order: 2
-caseRefs: ["S-348", "S-349", "S-336"]
-keywords: ["kb labs quick start", "kb-create", "ai-control-plane", "local setup"]
+description: "Install KB Labs locally in 3 to 5 minutes with zero API keys, register an existing Git repository without creating .kb/, and connect your coding agent."
+updatedAt: "2027-01-02"
+order: 1
+caseRefs: ["S-348", "S-349", "S-336", "S-413", "S-492"]
+keywords: ["kb labs quick start", "kb-create", "zero api key", "mcp connect", "local cli runner"]
 ---
 
-By the end of this guide you will have a local KB Labs host running on macOS or Linux, Studio open in your browser, and an existing Git repository connected — without adding a `.kb/` folder to your repo, starting Docker, or configuring API keys first.
+<ContextPassport
+  appliesTo="Solo (macOS · Linux)"
+  role="local owner"
+  apiKey="Not required"
+  prerequisites="Node.js 24+ · Git · curl"
+/>
+
+In 3 to 5 minutes you will install a local KB Labs host on macOS or Linux, register an existing Git repository without adding a `.kb/` directory to it, connect your coding agent, and run your first deterministic job without entering any LLM or embeddings API keys.
 
 ## What you need
 
 - macOS or Linux.
-- Node.js <NodePolicy />.x.
-- `curl` to download the `kb-create` launcher.
+- Node.js <NodePolicy />.x (`node --version`).
+- `git` and `curl`.
 
-## Set up your first local host
+## Run the zero-key solo loop
 
 <Steps>
-  <Step title="Install and launch kb-create">
+  <Step title="Install KB Labs and verify host health">
+    Download the `kb-create` launcher and install the `ai-control-plane` preset (CLI, Studio, Project MCP, and Workflows):
+
     ```bash
     curl -fsSL https://kblabs.ru/install.sh | sh
-    kb-create
+    kb-create install --preset ai-control-plane
     ```
-    Pick the `ai-control-plane` preset to get Studio, MCP, and Workflows together. You can press Enter through API key prompts and add providers later — local features work immediately. Pass `--no-open` if you don't want the browser to open automatically.
-  </Step>
-  <Step title="Open Studio (and confirm health)">
-    `kb-create` opens Studio automatically (`http://localhost:4000` by default). Check that Gateway shows **Healthy** in the dashboard — or verify from the terminal with `kb-create doctor --json` and `kb --version`.
+
+    Prefer the interactive wizard? Run bare `kb-create` in a terminal and press Enter past optional provider prompts. Pass `--no-open` if you do not want Studio (`http://localhost:4000`) to open automatically.
+
+    Verify the active installation receipt and loopback services:
+
+    ```bash
+    kb-create doctor --json
+    kb --version
+    ```
+
+    Expected verification fields in `kb-create doctor --json`:
+
+    ```json
+    {
+      "ok": true,
+      "data": {
+        "status": "healthy"
+      }
+    }
+    ```
 
     <StudioScreen
       id="studio-dashboard"
       route="/"
       title="Studio Dashboard"
       layout="cards"
-      highlights="Live Gateway health and installed component status|Project switcher in the top rail|Quick access to Add project, Marketplace, and Workflows"
+      highlights="Live Gateway health and installed component status|Project switcher in the top rail|Quick access to Add project, Agents, Marketplace, and Workflows"
       caption="Fresh Studio workspace right after kb-create finishes."
     />
   </Step>
-  <Step title="Connect an existing Git repository">
-    <Tabs syncKey="interface">
-      <Tab label="Studio">
-        Open **Projects → Add project**, paste the path to your Git repository, and confirm. KB Labs stores the reference in `~/.kb/projects.json` — no `.kb/` directory or config files are written into your repo.
-      </Tab>
-      <Tab label="CLI">
+
+  <Step title="Register an existing Git repository without modifying it">
+    Point KB Labs at any local Git repository. Registration writes the path to `~/.kb/projects.json` and creates zero files inside your repository working tree:
+
+    ```bash
+    cd /path/to/your-repo
+    kb project add .
+    kb project list --json
+    git status --short
+    ```
+
+    `kb project list --json` returns your stable `projectId` and canonical root path, while `git status --short` stays clean. You can also register repositories in Studio via **Projects → Add project**.
+  </Step>
+
+  <Step title="Connect your coding agent (external MCP or Studio CLI runner)">
+    Use your existing agent subscription right away through either or both paths:
+
+    <Tabs syncKey="agent-connect">
+      <Tab label="Option A: 1-Click External MCP">
+        Connect **Claude Code**, **Codex**, **Gemini CLI**, **Antigravity (AGY)**, or **Cursor** to your project's governed MCP endpoint (`/api/v1/projects/<projectId>/mcp`).
+
+        In Studio, open **Account → My connections → Connect external agent** (`/account/connections?tab=connect`, or **Administration → Platform → MCP → Connect external agent**). Click **Connect** next to a detected CLI client to confirm and register a deterministic `kb-labs-<slug>-<hash8>` slot, or copy the JSON snippet for Cursor.
+
+        From the terminal, inspect the exact client configuration at any time:
+
         ```bash
-        kb project add /path/to/your-repo --json
-        cd /path/to/your-repo
-        kb project show
+        kb mcp config claude
+        kb mcp config codex
+        kb mcp config cursor --json
         ```
-        Your working tree stays untouched — KB Labs keeps project metadata inside `KB_HOME/projects.json` (default `~/.kb`).
+      </Tab>
+      <Tab label="Option B: Local Studio CLI Runner">
+        In `local` mode, Studio Agents (`/p/agent`) can run **Codex** (`codex`), **Claude Code** (`claude`), or **Antigravity** (`agy`) directly inside Studio using your existing developer login on the machine, with zero API keys.
+
+        Open **Agents** (`/p/agent`) in Studio and click **Verify & connect** on the detected CLI card, or verify from the terminal:
+
+        ```bash
+        kb agent backends list --json
+        kb agent backends verify --id codex --json
+        ```
+
+        When ready, the verify command returns `"status": "ready"` without reading or storing your vendor OAuth tokens. (In `secured` Team mode, local CLI binaries are disabled with `403 KB_AUTH_FORBIDDEN` in favor of server-governed runners.)
       </Tab>
     </Tabs>
   </Step>
+
+  <Step title="Run your first deterministic zero-key job">
+    List available workflow definitions and inspect your project's effective health and configuration from the terminal:
+
+    ```bash
+    kb workflow defs list --json
+    kb diag --json
+    ```
+
+    `kb workflow defs list --json` returns `"ok": true` with the active workflow catalog for your registered project, and every registered command is immediately callable by your connected MCP client.
+  </Step>
 </Steps>
 
-## Non-interactive installs
+<Callout type="info">
+**Optional semantic indexing (`@kb-labs/mind`):** Core CLI commands, Studio Agents with local CLI runners, MCP tools, Workflows, Analytics, and `@kb-labs/quality` run with zero API keys. Building a local semantic vector index with `kb mind index update` requires configuring an embeddings provider key (such as `OPENAI_API_KEY`) first. Follow [Semantic Code Search](/en/use/semantic-code-search) when you want hybrid RAG search.
+</Callout>
 
-For scripts or fresh laptops, pass a preset directly:
-
-```bash
-kb-create install --preset ai-control-plane
-```
-
-See [Installation & Presets](/en/use/installation) to compare all presets, upgrades, and rollbacks.
+<AgentTask title="Verify local install and register the current repo" verify="kb project show --json">
+Run `kb-create doctor --json` and `kb --version` to confirm the local host is healthy. Verify `kb auth status --json` succeeds in local mode without login, register the current Git repository with `kb project add . --json`, confirm `git status --short` shows no `.kb/` directory added to the repo, and list available workflow definitions with `kb workflow defs list --json`.
+</AgentTask>
 
 ## Next steps
 
-- Install plugins and connect Cursor, Claude Code, Codex, or Gemini CLI: [Plugins & MCP](/en/use/plugins-and-mcp).
-- Moving to a VPS or adding worker nodes? See [Deploy & Scale](/en/deploy).
-- Hit an installer error? Check [kb-create Error Codes](/en/errors).
-
-<AgentTask title="Verify a local KB Labs install" verify="kb-create doctor --json">
-Confirm Node.js <NodePolicy />.x is installed, run `kb-create doctor --json` and `kb --version`, verify `kb auth status --json` succeeds in local mode without login, and register the current Git repository with `kb project add . --json` without creating a `.kb/` directory inside it.
-</AgentTask>
+- Add zero-key architecture and hotspot checks in one click: [Code Quality (`@kb-labs/quality`)](/en/use/code-quality).
+- Run isolated Git worktree chats with `Ask | Auto | Full` tool policies: [Studio Agent](/en/use/studio-agent).
+- Enable semantic code search once you add an embeddings key: [Semantic Code Search](/en/use/semantic-code-search).
+- Joining a teammate's shared server instead? Follow [Join a Team Server](/en/use/join-team-server).

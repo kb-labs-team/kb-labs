@@ -1,26 +1,33 @@
 ---
 title: "Командный режим и доступ (secured)"
-description: "Включение режима secured, приглашение команды, приватные репозитории, OIDC SSO и токены агентов через Studio и CLI."
-updatedAt: "2026-12-26"
-sourceHash: "2eb3a657fe29"
-order: 3
+description: "Настройка аутентификации Gateway в режиме secured, 7 встроенных ролей RBAC, сессий browser-operator, токенов агентов kbl_pat_* и сервисных приложений kbl_app_*."
+updatedAt: "2027-01-02"
+sourceHash: "11fa6756f961"
+order: 2
 caseRefs: ["S-103", "S-362", "S-400", "S-406", "S-413", "S-430", "S-431", "S-433"]
-keywords: ["secured режим", "командный режим", "rbac", "oidc", "инвайты", "kbl_pat", "восстановление owner"]
+keywords: ["режим secured", "rbac", "system:owner", "kbl_pat", "kbl_app", "owner-reauthenticated", "инвайты"]
 ---
 
-Командный режим включает вход и разграничение прав (**`secured`**): аккаунты, инвайты, приватные проекты, SSO/OIDC и строгие политики для MCP и плагинов. Почти всё управляется прямо из интерфейса Studio.
+<ContextPassport
+  appliesTo="Team · Enterprise"
+  role="system:owner / org-admin"
+  apiKey="Не требуется"
+  prerequisites="Запущенный шлюз в режиме secured (/ru/deploy/cloud-and-vps)"
+/>
 
-## 1. Включите режим `secured`
+Режим `secured` включает обязательный вход, RBAC на уровне организации и проектов, фильтрацию исходящих MCP-соединений и жёсткое разделение прав между людьми, AI-агентами и бэкенд-сервисами.
 
-Если вы ставили сервер через `kb-create install --preset team-gateway --no-open`, режим `secured` уже активен. Для ручного включения в `kb.config.jsonc` (или `kb.config.override.json`):
+## Инициализация режима `secured`
 
-```jsonc
+При установке через `kb-create install --preset team-gateway --no-open` режим `secured` включён сразу. При ручной настройке `.kb/kb.config.jsonc` или `/app/.kb/kb.config.override.json` укажите:
+
+```jsonc title=".kb/kb.config.jsonc"
 {
-  "platform": { "deployment": { "topology": "team" } },
+  "platform": { "deployment": { "topology": "cloud" } },
   "gateway": {
     "access": { "mode": "secured" },
     "auth": {
-      "enabled": true,
+      "cookieSecure": true,
       "bootstrap": { "tenantId": "acme", "adminEmail": "owner@acme.com" },
       "provisioning": { "mode": "invite-only" }
     }
@@ -28,99 +35,112 @@ keywords: ["secured режим", "командный режим", "rbac", "oidc"
 }
 ```
 
-Перед запуском задайте переменные `GATEWAY_INTERNAL_SECRET`, `GATEWAY_JWT_SECRET` и `GATEWAY_BOOTSTRAP_ADMIN_PASSWORD`. *(Только для локальной отладки без HTTPS: `AUTH_COOKIE_SECURE=false`.)*
+Передайте `GATEWAY_JWT_SECRET`, `GATEWAY_INTERNAL_SECRET` и `GATEWAY_BOOTSTRAP_ADMIN_PASSWORD` в окружение сервиса до первого старта и проверьте активные провайдеры:
 
-## 2. Пригласите команду и настройте роли
+```bash
+curl -fsS https://kb.acme.com/auth/providers
+```
+
+Ожидаемый ответ возвращает HTTP `200` со встроенным провайдером `email-password` без секретных полей.
+
+## Встроенные роли RBAC
+
+Каждый защищённый запрос сверяется с актуальной ревизией `policyRevision` в контуре организации и проекта:
+
+| Роль | Контур | Права и потолок полномочий |
+| --- | --- | --- |
+| `system:owner` | Орг. | Неизменяемый корневой доступ (`*` по оси Caller RBAC); единственная роль для управления пакетами `authProvider`, восстановления Owner и передачи владения |
+| `org-admin` | Орг. | Полное управление организацией, проектами, Marketplace, адаптерами и квотами, кроме `auth:providers:manage` и изменений аккаунта Owner (`409 KB_AUTH_OWNER_PROTECTED`) |
+| `org-member` | Орг. | Доступ к проектам организации (наследует `defaultProjectRoleId`, по умолчанию `developer`), своим токенам/сессиям и чтению Activity Center |
+| `guest` | Орг. | Нет унаследованного доступа; видит только явно назначенные проекты |
+| `project-admin` | Проект | Участники проекта, видимость (`organization` / `private`), триггеры `AutomationGrant`, проектные настройки плагинов, Workflow, подтверждения и квоты проекта |
+| `developer` | Проект | Роль проекта по умолчанию; запуск и редактирование Workflow, разрешённые плагины и MCP, личные настройки `userOverridable`, очистка хранилища |
+| `viewer` | Проект | Доступ только на чтение к проекту, Workflow, логам и статусам |
 
 <StudioScreen
   id="admin-users"
   route="/admin/users"
   title="Пользователи, приглашения и роли"
   layout="table"
-  highlights="Список участников, роли организации и статусы|Одноразовые ссылки-приглашения без общих паролей (/admin/invites)|Матрица ролей и каталог прав плагинов (/admin/roles)"
-  caption="Управление участниками и ролями: Администрирование → Доступ."
+  highlights="Список участников организации, их роли и статусы|Одноразовые ссылки-приглашения без пересылки паролей (/admin/invites)|Матрица прав ролей и переключатели доступа к плагинам (/admin/roles)"
+  caption="Управление участниками, приглашениями и матрицей ролей в разделе Администрирование → Доступ."
 />
 
-<Tabs syncKey="interface">
-  <Tab label="Studio">
-    - **Пригласить людей:** откройте **Администрирование → Доступ → Приглашения** (`/admin/invites`), выберите роль и отправьте одноразовую ссылку активации.
-    - **Настроить роли:** в **Администрирование → Доступ → Роли** (`/admin/roles`) редактируются права, включая доступ к конкретным плагинам.
-    - **Управлять участниками:** менять роли организации и отключать доступ можно в **Администрирование → Доступ → Пользователи** (`/admin/users`).
-  </Tab>
-  <Tab label="CLI">
-    Войдите через SSO или device-flow, затем выпускайте ограниченные токены для агентов и CI:
+Все изменения IAM проверяют **потолок привилегий (Privilege Ceiling)**: администратор может выдать, отозвать или изменить только те права, которые входят (`⊆`) в его собственные текущие полномочия в этом контуре (иначе `403 KB_AUTH_PRIVILEGE_ESCALATION`).
+
+## Типы учётных данных и уровни подтверждения
+
+KB Labs разделяет сессии оператора и машинные токены, чтобы токен агента не мог повысить себе роль или одобрить собственный запрос:
+
+| Субъект | Механизм / префикс | Разрешённые операции | Жёсткие запреты (`403 KB_AUTH_FORBIDDEN`) |
+| --- | --- | --- | --- |
+| `browser-operator` | Кука `SameSite=Strict` `HttpOnly` + `Origin` + `X-CSRF-Token` | Studio UI, изменения IAM, рестарт адаптеров, подтверждения `operatorOnly`, свои PAT и сессии | Мутации Owner и `authProvider` без `owner-reauthenticated` |
+| `cli-session` | JWT человека после `kb auth login` | Команды CLI в рамках RBAC, управление своими PAT и сессиями (`kb auth tokens`) | Мутации IAM и подтверждения `operatorOnly` |
+| Personal Access Token (`pat`) | `kbl_pat_*` | Внешние MCP-клиенты, headless CLI (`KB_API_TOKEN`), CI в пределах `ownerAuthority ∩ tokenScope` | Мутации IAM и токенов, `operatorOnly`, `/api/v1/llm/chat/completions` |
+| Platform App (`platform-app`) | `APP_ID` + `kbl_app_*` | Сервисные вызовы `POST /api/v1/llm/chat/completions`, `/platform/v1/:adapter/:method`, `/telemetry/v1/*`, `GET /platform/v1/quotas/self` | API Studio/админки, `/api/v1/projects/*`, `/auth/*`, `/api/v1/execute` |
+
+### Выпуск инвайтов, токенов `kbl_pat_*` и приложений `kbl_app_*`
+
+<Tabs syncKey="credential-flow">
+  <Tab label="Инвайты и kbl_pat_*">
+    Выпустите одноразовую ссылку в **Администрирование → Доступ → Приглашения** (`/admin/invites`). После активации аккаунта разработчик создаёт ограниченный токен `kbl_pat_*`:
 
     ```bash
-    kb auth login --sso --provider corp-oidc --gateway-url https://kb.example.com
-    kb auth login --device --provider corp-oidc --gateway-url https://kb.example.com
-
-    kb auth tokens --name codex-backend --project prj_example --role developer --purpose mcp --expires-in-days 30
+    kb auth login --gateway-url https://kb.acme.com --email dev@acme.com
+    kb auth tokens --name "claude-payments" --project prj_payments --role developer --purpose mcp --expires-in-days 30 --json
     ```
+
+    JSON-ответ один раз возвращает секрет `kbl_pat_*` вместе с `tokenId`, `allowedProjectIds: ["prj_payments"]` и `expiresAt`.
+  </Tab>
+  <Tab label="Platform Apps (kbl_app_*)">
+    Создайте сервисный токен `kbl_app_*` в **Администрирование → Платформа → Приложения** (`/admin/platform/apps`) или через `POST /auth/apps` (`platform-settings:write` + CSRF):
+
+    ```bash
+    curl -fsS -X POST https://kb.acme.com/auth/apps \
+      -H "Cookie: kb_access=$KB_ACCESS; kb_csrf=$KB_CSRF" \
+      -H "Origin: https://kb.acme.com" \
+      -H "X-CSRF-Token: $KB_CSRF" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "Checkout Service",
+        "projectId": "prj_payments",
+        "permissions": { "platform": { "llm": { "models": ["gpt-4o-mini"] }, "cache": ["cache:checkout:*"] } }
+      }'
+    ```
+
+    Ответ `201 Created` возвращает `appId` и одноразовый секрет `kbl_app_*` (интеграция описана в [Вызов KB Labs из приложения](/ru/build/call-from-your-app)).
   </Tab>
 </Tabs>
 
-### Встроенные роли
+### Step-Up подтверждение `owner-reauthenticated`
 
-| Роль | Уровень | Что даёт |
-| --- | --- | --- |
-| `system:owner` | Орг. | Полный неизменяемый доступ; только владелец управляет провайдерами входа и восстановлением Owner. |
-| `org-admin` | Орг. | Все права платформы, кроме `auth:providers:manage`. |
-| `org-member` | Орг. | Проекты организации, личный аккаунт и Activity Center. |
-| `guest` | Орг. | Только явно выданные проекты. |
-| `project-admin` | Проект | Участники, автоматизации, плагины, воркфлоу и подтверждения. |
-| `developer` *(по умолч.)* | Проект | Чтение/запись проектов и воркфлоу, чтение плагинов, Activity Center. |
-| `viewer` | Проект | Только чтение. |
+Установка и изменение `authProvider`, настройки восстановления Owner и передача прав владельца требуют **`owner-reauthenticated`**: повторного подтверждения входа Owner в браузере за последние 10 минут (или `kb auth login --step-up` в CLI). Вторичные администраторы `org-admin` получают `409 KB_AUTH_OWNER_PROTECTED`.
 
-## 3. Закройте приватные репозитории
-
-По умолчанию проекты видны всей организации. Чтобы ограничить доступ к чувствительному репозиторию:
+## Приватные проекты
 
 <StudioScreen
   id="project-access"
   route="/projects/:projectId/access"
   title="Доступ и видимость проекта"
   layout="split"
-  highlights="Переключатель Organization / Private|Явный список участников и исключений (перекрывает роль developer)|Применяется сразу, без перезапуска kb-host"
-  caption="Настройка доступа внутри проекта: Настройки проекта → Доступ."
+  highlights="Переключение видимости Organization и Private|Явные роли участников и исключения (blockIdpSync)|Мгновенное применение через policyRevision без перезапуска kb-host"
+  caption="Ограничение доступа к репозиторию и настройка проектных ролей: Настройки проекта → Доступ."
 />
 
-Откройте **Настройки проекта → Доступ** (`/projects/:projectId/access`), переключите видимость на **Private** (или режим участников на **Explicit**) и добавьте только нужных людей.
+Перевод проекта в режим **Private** (`mode: "explicit"`) на экране `/projects/:projectId/access` сразу увеличивает `policyRevision` и закрывает неавторизованные активные потоки WebSocket/SSE в течение 1 секунды.
 
-## 4. Подключите SSO / OIDC
+## Что меняется автоматически в режиме `secured`
 
-Встроенный вход по почте и паролю работает сразу. Чтобы добавить корпоративный OIDC, пропишите его в `gateway.auth.providers`:
-
-```jsonc
-"corp-oidc": {
-  "type": "oidc",
-  "issuer": "https://idp.acme.com",
-  "clientId": "kb-labs-studio",
-  "clientSecretEnv": "OIDC_CLIENT_SECRET",
-  "scopes": ["openid", "email", "profile"],
-  "pkce": true
-}
-```
-
-Внешние адаптеры (SAML 2.0, LDAP/AD, Trusted Proxy) подключаются сюда же и автоматически проходят проверку хешей и 7-дневной задержки релиза.
-
-## Что меняется в режиме `secured`
-
-| Область | `local` | `secured` |
+| Область | Режим `local` | Режим `secured` |
 | --- | --- | --- |
-| Вход и адрес | Авто-владелец на `127.0.0.1` | Обязательный вход; по умолчанию `0.0.0.0` |
-| Исходящий MCP | Разрешены `stdio` и локальный HTTP | **`stdio` запрещён**; только HTTPS; приватные и metadata IP заблокированы |
-| Личные MCP-серверы | Включены по умолчанию | Выключены по умолчанию (переключатель в `/admin/platform/mcp`) |
-| UI-бандлы плагинов | Публичная статика | Проверка `plugin:<id>:access` |
-| Установка плагина с диска | Разрешена | Отключена вне `local`-топологии (`403` на `/api/v1/plugins/link`) |
-| Доступ к Marketplace и доверию | Авто-владелец | `marketplace:read` для раздела и API, `marketplace:trust` для выдачи/отзыва доверия, `platform-settings:write` для источников реестра |
-| Лимит на тенант | Выключен | Включён (`600 rpm`) |
+| Адрес и вход | `127.0.0.1`, авто-роль `local-admin` | `0.0.0.0` за TLS, обязательный вход |
+| Локальные CLI-раннеры Studio (`codex`, `claude`, `agy`) | Доступны под локальным логином разработчика | Отключены (`403`); внешние агенты подключаются по MCP |
+| Исходящий `useMcp()` | Разрешены `stdio` и локальный HTTP | `stdio` заблокирован; только HTTPS; блок приватных/metadata IP + DNS pinning |
+| Личные MCP-серверы пользователей | Включены по умолчанию | Выключены по умолчанию (переключатель в `/admin/platform/mcp`) |
+| Линковка плагинов с диска (`--link` / `--dev-path`) | Разрешена | Заблокирована (`403` на `/api/v1/plugins/link`) |
+| UI-бандлы плагинов | Статические файлы | Проверка `plugin:<id>:access` |
+| Лимит запросов на тенант | Выключен | Включён (`600 rpm` по умолчанию) |
 
-## Восстановление владельца (Owner)
+## Передайте ссылку команде
 
-Если доступ ко всем сессиям Owner потерян, выпустите одноразовый код на сервере (действует 15 минут):
-
-```bash
-kb-create doctor --recover --email owner@acme.com --yes --platform-root /srv/kb-labs
-```
-
-Откройте `/recover` в Studio (или выполните `kb auth recover --code-stdin < .kb/recovery/owner-recovery.code`).
+После отправки инвайтов поделитесь с разработчиками инструкцией **[Подключение к серверу команды](/ru/use/join-team-server)**: вход в Studio, экспорт `KB_MCP_TOKEN` и подключение агента занимают две минуты. Настройка корпоративного OIDC, Trusted Proxy и журнала `/admin/audit` разобрана в разделе [SSO, приватный периметр и аудит](/ru/deploy/sso-and-audit).

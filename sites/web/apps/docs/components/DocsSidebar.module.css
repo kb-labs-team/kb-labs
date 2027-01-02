@@ -1,7 +1,8 @@
 .sidebar {
   display: flex;
   flex-direction: column;
-  padding: 1.5rem 0.75rem 3rem;
+  min-height: 100%;
+  padding: 1.5rem 0.75rem 2.5rem;
   gap: 1.25rem;
 }
 
@@ -18,7 +19,7 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--fg-subtle);
-  padding: 0 0.6rem 0.2rem;
+  padding: 0 0.5rem 0.2rem;
   line-height: 1.4;
 }
 
@@ -98,9 +99,10 @@
   display: flex;
   align-items: center;
   gap: 0.4rem;
+  min-height: 32px;
   font-size: 0.8125rem;
   color: var(--fg-muted);
-  padding: 0.34rem 0.6rem;
+  padding: 0.3125rem 0.5rem;
   border-radius: 6px;
   transition: color 0.12s ease, background 0.12s ease;
   line-height: 1.4;
@@ -114,17 +116,17 @@
 
 .item:hover {
   color: var(--fg);
-  background: color-mix(in oklab, var(--fg) 4.5%, transparent);
+  background: var(--surface-hover);
 }
 
 .itemActive {
-  color: var(--accent) !important;
+  color: var(--fg) !important;
   font-weight: 500;
-  background: color-mix(in oklab, var(--accent) 10%, transparent);
+  background: var(--surface-subtle);
 }
 
 .itemActive:hover {
-  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  background: var(--surface-hover);
 }
 
 /* ─── Untranslated badge ─────────────────────────────────────────── */
@@ -140,20 +142,56 @@
   line-height: 1.5;
 }
 
+.mobileFooter {
+  display: none;
+}
+
 @media (max-width: 960px) {
   .sidebar {
-    padding: 1.25rem 0.75rem 2.5rem;
+    padding: 1.25rem 0.75rem 2rem;
   }
 
   .item {
-    min-height: 40px;
-    padding: 0.45rem 0.75rem;
+    min-height: 44px;
+    padding: 0.45rem 0.65rem;
     font-size: 0.875rem;
   }
 
   .itemToggle {
-    width: 36px;
-    height: 36px;
-    flex: 0 0 36px;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+  }
+}
+
+@media (max-width: 760px) {
+  .mobileFooter {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: auto;
+    padding: 1rem 0.5rem 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .mobileFooterLink {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    min-height: 40px;
+    padding: 0 0.65rem;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--fg-muted);
+    text-decoration: none;
+    transition: color 0.12s ease, border-color 0.12s ease;
+  }
+
+  .mobileFooterLink:hover {
+    color: var(--fg);
+    border-color: var(--line-strong);
   }
 }

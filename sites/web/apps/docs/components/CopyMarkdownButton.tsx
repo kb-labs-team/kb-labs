@@ -43,7 +43,11 @@ export function CopyMarkdownButton({ locale, urlSlug }: Props) {
       title={label}
       aria-label={label}
     >
-      {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+      {copied ? (
+        <Check size={16} strokeWidth={1.75} aria-hidden="true" />
+      ) : (
+        <Copy size={16} strokeWidth={1.75} aria-hidden="true" />
+      )}
     </button>
   );
 }

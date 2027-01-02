@@ -11,10 +11,28 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem;
   height: 36px;
   padding: 0 0.5rem 0 0.875rem;
   background: var(--code-block-toolbar-bg);
   border-bottom: 1px solid var(--code-block-toolbar-border);
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.title {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--fg);
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lang {
@@ -24,19 +42,34 @@
   text-transform: uppercase;
   color: var(--code-block-lang);
   font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
+  flex-shrink: 0;
+}
+
+.langBadge {
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--code-block-lang);
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
+  padding: 0.08rem 0.38rem;
+  border-radius: 4px;
+  border: 1px solid var(--code-block-border);
+  background: var(--code-block-bg);
+  flex-shrink: 0;
 }
 
 .copyBtn {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  height: 26px;
+  height: 28px;
   padding: 0 0.625rem;
   border: 1px solid var(--code-block-btn-border);
   border-radius: 6px;
   background: transparent;
   color: var(--code-block-btn);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-family: inherit;
   cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s, transform 0.1s;

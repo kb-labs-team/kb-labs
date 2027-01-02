@@ -37,6 +37,8 @@ RUN addgroup --system --gid 1001 nodejs && \
 
 COPY --from=builder /app/sites/web/apps/docs/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/sites/web/apps/docs/.next/static ./sites/web/apps/docs/.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/sites/web/apps/docs/content ./sites/web/apps/docs/content
+COPY --from=builder --chown=nextjs:nodejs /app/sites/web/apps/docs/snippets ./sites/web/apps/docs/snippets
 
 USER nextjs
 

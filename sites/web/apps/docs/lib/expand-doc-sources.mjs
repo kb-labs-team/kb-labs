@@ -1,5 +1,41 @@
 import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { commandSources, sourceFragmentSources } from './doc-source-map.mjs';
+
+const cwdSnippetsDir = path.resolve(process.cwd(), 'snippets');
+const moduleRelativeSnippetsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'snippets');
+const defaultSnippetsDir = existsSync(cwdSnippetsDir) ? cwdSnippetsDir : moduleRelativeSnippetsDir;
+const SAFE_SNIPPET_PATH_RE = /^[a-z0-9-]+(?:\/[a-z0-9-]+)*\.(?:ts|tsx|js|mjs|yaml|yml|json)$/;
+
+function inferSnippetLang(src) {
+  const ext = path.extname(src).slice(1).toLowerCase();
+  if (ext === 'mjs') return 'js';
+  if (ext === 'yml') return 'yaml';
+  return ext || 'ts';
+}
+
+export function renderCodeSnippet(src, title, snippetsDir, preloadedSnippets) {
+  if (!src || !SAFE_SNIPPET_PATH_RE.test(src) || src.includes('..')) {
+    throw new Error(`Invalid CodeSnippet src "${src}" (must be a kebab-case relative file under snippets/)`);
+  }
+  let code;
+  if (!snippetsDir && preloadedSnippets && typeof preloadedSnippets[src] === 'string') {
+    code = preloadedSnippets[src];
+  } else {
+    const absRoot = path.resolve(snippetsDir ?? defaultSnippetsDir);
+    const absFile = path.resolve(absRoot, src);
+    if (!absFile.startsWith(`${absRoot}${path.sep}`) || !existsSync(absFile)) {
+      throw new Error(`CodeSnippet file "${src}" was not found under sites/web/apps/docs/snippets/`);
+    }
+    code = readFileSync(absFile, 'utf8');
+  }
+  const normalizedCode = code.replace(/\r\n/g, '\n').trimEnd();
+  const lang = inferSnippetLang(src);
+  const safeTitle = title ? ` title="${String(title).replace(/"/g, '')}"` : '';
+  return `\`\`\`${lang}${safeTitle}\n${normalizedCode}\n\`\`\``;
+}
 
 function escapeCell(value) {
   const normalized = String(value ?? '').replaceAll('\n', ' ').trim();
@@ -211,6 +247,19 @@ export function syncDocSources(mdx, docPath = '<MDX>', generatedSources, snapsho
     });
   }
 
+  if (result.includes('<CodeSnippet')) {
+    result = result.replace(
+      /<CodeSnippet\s+src="([^"]+)"(?:\s+title="([^"]+)")?\s*\/>/g,
+      (_match, src, title) => {
+        try {
+          return renderCodeSnippet(src, title, snapshots?.snippetsDir, generatedSources?.codeSnippets);
+        } catch (error) {
+          throw new Error(`${docPath}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      },
+    );
+  }
+
   return result;
 }
 
@@ -222,6 +271,7 @@ export function extractSourceDirectives(mdx) {
     /<ErrorCatalog(?:\s+area="([^"]+)")?\s*\/>/g,
     /<CliReference(?:\s+group="([^"]+)")?\s*\/>/g,
     /<SdkExports(?:\s+package="([^"]+)")?\s*\/>/g,
+    /<CodeSnippet\s+src="([^"]+)"(?:\s+title="([^"]+)")?\s*\/>/g,
   ];
   for (const pattern of patterns) {
     for (const match of mdx.matchAll(pattern)) {

@@ -1,5 +1,24 @@
 # Product decisions log
 
+## 2027-01-02
+
+### Official plugin tiers (`Core 4` default bundle vs `Official 3` Marketplace add-ons) and `@kb-labs/commit` demotion
+
+- **Core 4 out-of-the-box default bundle (`agents`, `workflow-studio`, `analytics`, `mind`):** Pre-installed default profiles target capabilities useful on 100% of repositories across any language stack without Day-1 configuration noise or blowing past the 32-tool direct MCP budget (`S-374`). `@kb-labs/agents`, `@kb-labs/workflow-studio`, and `@kb-labs/analytics` (`platform.requires: []` over built-in SQLite telemetry) work immediately with zero API keys; `@kb-labs/mind` ships in the Core 4 bundle using built-in SQLite vector storage and surfaces an explicit embeddings-provider setup prompt when no embeddings credentials are configured.
+- **Official 1-click Marketplace add-ons (`quality`, `release`, `ops`):** Maintained and signed in the official KB Labs Marketplace Registry (`platform-release.jsonc`), but excluded from default Day-1 laptop bundles so unconfigured screens, SSH daemons, or 30+ release MCP tools do not clutter fresh workspaces. `@kb-labs/quality` serves as the zero-API-key flagship showcase for 1-click Marketplace installation (`S-475`), `@kb-labs/release` covers structured Release Train workflows, and `@kb-labs/ops` covers Linux VPS/container/backup SSH monitoring.
+- **Demote `@kb-labs/commit` from default bundles and front-door positioning:** Connected coding agents (`Claude Code`, `Codex`, `@kb-labs/agents`) author commits with full task-intent context rather than raw `git diff` alone. `@kb-labs/commit` is removed from default onboarding positioning and documentation tutorials while retaining package compatibility for existing Marketplace QA fixtures (`S-010`, `S-123`, `S-182`, `S-350`) until those fixtures migrate to `@kb-labs/quality`.
+
+Cases: S-348, S-374, S-409, S-475.
+
+### Case-First documentation truth (`doc_targets`), JTBD design system, compiled snippets, and `Stable` / `Beta` maturity
+
+- **Product cases (`docs/qa/scenarios/`) are the sole upstream truth for user documentation (`ADR-0050`, `S-477.7`):** Scenarios declare their user-facing documentation projections via `doc_targets` frontmatter (canonical `sites/web/apps/docs` `<tab>/<page>` slugs and/or top-level published `(plugins|adapters)/<name>/README.md` or `docs/<path>.md` targets, or `[]` / `scope: internal` for internal invariants; `doc_targets` is forbidden on `status: historical` tombstones). To prevent GitHub Merge Queue collisions across concurrent PRs, documentation case synchronization records sorted per-pair step digests (`"<docTarget>::<caseId>": "<digest>"`) in `sites/web/apps/docs/generated/doc-case-ledger.json` rather than combined per-page frontmatter hashes.
+- **Stage-1 TDD non-deadlocking via `planned_steps`:** Active scenarios (`status: active`) support optional `planned_steps: [S-###.n]` in frontmatter for newly drafted Stage-1 TDD steps not yet implemented; planned steps are excluded from `validateReleaseCaseClaims` and `doc-case-ledger.json` digests until implementation completes and removes `planned_steps`.
+- **Two onboarding modalities and `Stable` vs `Beta` maturity:** Documentation retires the `"Wave 1: Solo"` ceiling. `Solo` and `Build` lead with an honest zero-API-key Agentic-First loop (~3–5 min cold install; explicit separation between external 1-click MCP clients `S-413` and local-only Studio CLI runners `S-492` `codex`/`claude`/`agy`) paired with inspectable code contracts. `Deploy` (`Team & Enterprise`) uses deterministic Manual-First operator runbooks split into `maturity: "stable"` Foundation (single-server Team `secured` mode, built-in RBAC, `kbl_pat_*`, `kbl_app_*`, Day-2 upgrade/recovery) and `maturity: "beta"` independent scale-out axes (external OIDC/Proxy SSO & Audit, `kb-host-agent` Node Fleet, external MongoDB/Redis/Qdrant/S3 storage, and hierarchical Quotas & Budgets).
+- **Zero-hallucination shared TypeScript snippets (`tsc --noEmit`):** Multi-line TypeScript SDK examples live in `sites/web/apps/docs/snippets/**/*.ts`, compile against `@kb-labs/sdk*` and `@kb-labs/platform-client` via `tsc --noEmit`, and expand into both EN and RU MDX pages, raw `.md` routes, and Docs MCP (`get_doc` with `section` filtering and `32,000`-char ceiling) via `<CodeSnippet src="..." />`.
+
+Cases: S-477.7, S-413, S-492. See [ADR-0050](../adr/0050-product-cases-are-the-specification.md) and [ADR-0069](../adr/0069-documentation-architecture-solo-first.md).
+
 ## 2027-01-01
 
 ### Host-owned 1-click external CLI MCP connect and shared/isolated token scopes (`S-413.2`, `S-413.8`)

@@ -1,0 +1,102 @@
+---
+title: "Автоматизация релизов"
+description: "Установите @kb-labs/release из Marketplace для расчёта версий, запуска предрелизных проверок, генерации Changelog и проведения верифицируемых Release Train."
+updatedAt: "2027-01-02"
+sourceHash: "076d7237e2c0"
+order: 10
+caseRefs: ["S-462"]
+keywords: ["автоматизация релизов", "@kb-labs/release", "kb release plan", "release train", "release.promoted", "откат релиза"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Не нужен для планов и проверок (опционально LLM для сводки Changelog)"
+  prerequisites="Зарегистрированный проект (/ru/use/projects)"
+/>
+
+`@kb-labs/release` ставится из Marketplace в один клик и отвечает за расчёт версий в монорепозиториях и одиночных пакетах, предрелизные проверки, формирование Changelog, многотрековые пайплайны Release Train и верифицируемый откат указателей в реестрах (`S-462`).
+
+## Планирование, проверка и пробный прогон релиза
+
+<Steps>
+  <Step title="Установите @kb-labs/release из Marketplace">
+    Добавьте плагин в проект через **Marketplace** в Studio или из терминала:
+
+    ```bash
+    kb marketplace install @kb-labs/release --scope project --approve-permissions --json
+    ```
+
+    Опишите потоки релиза и проверки в секции `"release"` файла `kb.config.json` (например массив `checks` с `pnpm typecheck` и `pnpm test` и стратегию `versioningStrategy`: `"independent"` или `"lockstep"`).
+  </Step>
+
+  <Step title="Проверьте базовый статус и рассчитайте план версий">
+    Сверьте последний стабильный тег Git с фактическими `dist-tags` в реестре на предмет расхождений, после чего рассчитайте план повышения версий по истории коммитов:
+
+    ```bash
+    kb release status --flow platform --json
+    kb release plan --json
+    kb release validate --fail-if-empty --json
+    ```
+
+    Ожидаемые поля проверки в `kb release plan --json`:
+
+    ```json
+    {
+      "ok": true,
+      "data": {
+        "packages": [
+          {
+            "name": "@acme/sdk",
+            "currentVersion": "1.4.1",
+            "nextVersion": "1.5.0",
+            "bump": "minor"
+          }
+        ]
+      }
+    }
+    ```
+  </Step>
+
+  <Step title="Запустите предрелизные проверки и просмотрите Changelog">
+    Выполните настроенные проверки и соберите текст Changelog до изменения файлов `package.json` и создания тегов:
+
+    ```bash
+    kb release checks run --json
+    kb release changelog show --format md --template technical
+    ```
+
+    При подключённом адаптере LLM шаблон `--template corporate-ai` группирует коммиты в читаемую продуктовую сводку; детерминированные шаблоны (`technical`, `corporate`, `compact`) работают без ключей API.
+
+    Прогоните полный цикл сборки, проверки упаковки `npm pack` и подготовки публикации в холостом режиме без отправки тегов и пакетов:
+
+    ```bash
+    kb release run --dry-run --json
+    ```
+  </Step>
+
+  <Step title="Проведите Release Train с подтверждениями и надёжными событиями">
+    Для синхронного выпуска нескольких артефактов сформируйте запечатанный манифест `kb.release-train/1` (`planSha256` и матрица совместимости), выполните пробный прогон или управляйте продвижением из Studio **Releases** (`/p/release` и `/p/release/prepare`):
+
+    ```bash
+    kb release train plan --channel canary --version 1.5.0-canary.1 --json
+    kb release train dry run --plan <train-id> --json
+    kb release train status --json
+    ```
+
+    Перед публикацией в прод гейты подтверждения останавливаются в **Activity Center** (`/activity`) до решения оператора.
+  </Step>
+</Steps>
+
+## Гарантированные доменные события и верифицируемый откат
+
+`@kb-labs/release` разделяет уведомления ленты Activity и транзакционный журнал событий в SQLite WAL (`S-462`), чтобы последующие воркфлоу деплоя никогда не запускались по ложному состоянию:
+
+- **`release.promoted` и `release.published`:** записываются в `EventInboxStore` только после независимого обратного чтения целевого указателя реестра (`dist-tag`, версия и контрольная сумма). При ошибке проверок, отсутствии одобрения или конфликте ревизий CAS публикуется **0** событий. Даже при падении процесса по `SIGKILL` или обрыве TCP сразу после записи в реестр механизм восстановления доставит **ровно 1** событие на `operationId`.
+- **`release.rolled_back`:** при откате (`kb release rollback --json` или `kb release train rollback`) плагин независимо перечитывает каждый затронутый указатель в реестре перед публикацией `release.rolled_back`. Частичный или неподтверждённый возврат указателей честно отображается по каждому пакету на экране `/p/release/reliability` и не запускает ложных воркфлоу отката.
+
+Подписка воркфлоу на эти события настраивается на странице `/p/workflows/triggers` (см. [Воркфлоу](/ru/use/workflows)).
+
+<AgentTask title="Собрать пробный план релиза и запустить предрелизные проверки" verify="kb release plan --json">
+Убедись, что `@kb-labs/release` установлен, выполни `kb release plan --json` и `kb release checks run --json`, сформируй превью изменений через `kb release changelog show --format md --template technical` и сообщи о результатах проверок без публикации пакетов и отправки тегов Git.
+</AgentTask>

@@ -21,12 +21,33 @@ import {
   sourceFragmentSources,
 } from '../lib/doc-source-map.mjs';
 import { isPageUpdatedInFiles } from './docs-bot-reconcile.mjs';
+import { parseScenarioFile } from './docs-case-sync.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const cwd = path.resolve(scriptDir, '..');
 const repoRoot = path.resolve(cwd, '../../../..');
 const sitemapPath = join(cwd, 'sitemap.config.json');
 const c4FilePath = join(cwd, 'lib', 'c4-diagrams.ts');
+
+const NOISE_PATH_PATTERNS = [
+  /(?:^|\/)__tests__\//,
+  /\.(?:test|spec)\.(?:ts|tsx|js|mjs|cjs)$/,
+  /_test\.go$/,
+  /(?:^|\/)fixtures\//,
+  /^e2e\//,
+  /^tools\/kb-journey\//,
+  /^tools\/kb-testservices\//,
+  /^\.agents\//,
+  /^\.claude\//,
+  /^\.github\//,
+  /^\.kb\//,
+  /^scripts\/(?:ci|checks)\//,
+  /^docs\/test-catalog\.md$/,
+];
+
+export function isIgnoredNoiseFile(filePath) {
+  return NOISE_PATH_PATTERNS.some((pattern) => pattern.test(filePath));
+}
 
 function parseArgs(argv) {
   const args = {
@@ -174,7 +195,8 @@ function slugToDocPath(slug) {
   return withoutIndex ? `/en/${withoutIndex}` : '/en';
 }
 
-function matchesSourceEntry(sourceEntry, filePath) {
+function matchesSourceEntry(sourceEntry, filePath, exactOnly = false) {
+  if (exactOnly) return sourceEntry === filePath;
   return sourceEntry === filePath || filePath.startsWith(sourceEntry + '/');
 }
 
@@ -205,6 +227,14 @@ function collectSourceReferences(pages) {
         const sourceFile = commandSources[match[1]]?.source;
         if (sourceFile) refs.push({ page, sourceFile, refName: match[1] });
       }
+      for (const match of content.matchAll(/<CodeSnippet\s+src="([^"]+)"(?:\s+title="([^"]+)")?\s*\/>/g)) {
+        refs.push({
+          page,
+          sourceFile: `sites/web/apps/docs/snippets/${match[1]}`,
+          refName: `CodeSnippet:${match[1]}`,
+          exactOnly: true,
+        });
+      }
       if (content.includes('<NodePolicy />')) {
         refs.push({ page, sourceFile: sourceFragmentSources.nodePolicy, refName: 'NodePolicy' });
       }
@@ -223,7 +253,9 @@ function collectSourceReferences(pages) {
       for (const diagramId of extractC4DiagramUsagesFromMdx(content)) {
         const diagramPaths = c4Diagrams.get(diagramId) ?? [];
         for (const sourceFile of diagramPaths) {
-          refs.push({ page, sourceFile, refName: `C4Diagram:${diagramId}` });
+          // Only attach exact file paths (e.g. C3/C4 `.ts` / `.go` files), never broad C1/C2 directory prefixes
+          if (!/\.[a-z0-9]+$/i.test(path.basename(sourceFile))) continue;
+          refs.push({ page, sourceFile, refName: `C4Diagram:${diagramId}`, exactOnly: true });
         }
       }
     }
@@ -315,18 +347,42 @@ async function main() {
   const sourceRefs = collectSourceReferences(pages);
   const affectedMap = new Map();
 
+  const pageBySlug = new Map(pages.map((page) => [page.slug, page]));
+
   for (const file of changedFiles) {
-    const exactRefs = sourceRefs.filter((ref) => matchesSourceEntry(ref.sourceFile, file));
+    if (isIgnoredNoiseFile(file)) continue;
+
+    const exactRefs = sourceRefs.filter((ref) => matchesSourceEntry(ref.sourceFile, file, Boolean(ref.exactOnly)));
     for (const ref of exactRefs) {
       addOrUpgradeMatch(affectedMap, ref.page, file, 'exact', `source:${ref.refName}`, Number.MAX_SAFE_INTEGER, ref.refName);
     }
 
-    const scenarioMatch = file.match(/^docs\/qa\/scenarios\/([A-Z]+-\d+)-[^/]+\.md$/);
+    const scenarioMatch = file.match(/^docs\/qa\/scenarios\/((?:S|PC)-\d+)(?:-[^/]+)?\.md$/);
     if (scenarioMatch) {
       const caseId = scenarioMatch[1];
       for (const page of pages) {
         if (page.caseRefs?.some((ref) => ref === caseId || ref.startsWith(`${caseId}.`))) {
           addOrUpgradeMatch(affectedMap, page, file, 'case-ref', `case:${caseId}`, Number.MAX_SAFE_INTEGER - 1, caseId);
+        }
+      }
+      const absScenario = join(repoRoot, file);
+      if (existsSync(absScenario)) {
+        const parsedScenario = parseScenarioFile(absScenario, file);
+        for (const target of parsedScenario?.docTargets ?? []) {
+          const matchedPage = pageBySlug.get(target) ?? pageBySlug.get(`${target}/index`);
+          if (matchedPage) {
+            addOrUpgradeMatch(affectedMap, matchedPage, file, 'case-ref', `case:${caseId}`, Number.MAX_SAFE_INTEGER - 1, caseId);
+          } else if (target.endsWith('.md')) {
+            addOrUpgradeMatch(
+              affectedMap,
+              { slug: target, type: 'repo-doc', stalenessRisk: 'high' },
+              file,
+              'case-ref',
+              `case:${caseId}`,
+              Number.MAX_SAFE_INTEGER - 1,
+              caseId,
+            );
+          }
         }
       }
     }
@@ -366,4 +422,6 @@ async function main() {
   process.stdout.write(JSON.stringify({ affected }, null, 2));
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

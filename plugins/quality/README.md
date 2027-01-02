@@ -1,22 +1,38 @@
 # @kb-labs/quality
 
-> Polyglot codebase telemetry, architectural zone boundaries, file modularity hotspots, shrink-only debt ceilings, and Studio governance.
+Polyglot codebase telemetry, architectural zone boundaries, file modularity hotspots, dead-code hygiene, and shrink-only debt ceilings (`ratchets`) across CLI, MCP, and KB Labs Studio.
 
----
+## 1. What it solves
 
-## Overview
+`@kb-labs/quality` measures line and nesting budgets, Git churn hotspots (`churn * size * nesting`), topological zone dependencies (`JS/TS`, `Go`, `Python`, `Rust`), diff guards, and shrink-only debt ceilings so humans and coding agents stop architectural drift before code merges. It works identically in `local` (Solo) and `secured` (Team/Enterprise) deployments without creating extra tracking files inside your repository.
 
-`@kb-labs/quality` is the engineering standards and codebase health control plane for KB Labs repositories:
+## 2. Install & trust
 
-- **Layer 1 — Zero-Config Polyglot Telemetry**: Deterministic single-pass line/comment/indentation metrics, Tornhill hotspot pressure scoring (`churn × size × nesting`), reverse `--numstat` retroactive Git growth trends, and built-in polyglot (`JS/TS`, `Go`, `Python`, `Rust`) architectural zone & diff-guard enforcement.
-- **Layer 2 — Pluggable Standards Providers**: Auto-detects `kb-devkit` (`deps --json`, `check --fast --json`) and `knip` (`--reporter json`) without fabricating scores when providers are absent or unrun.
-- **Layer 3 — Shrink-Only Governance**: Reads engineering budgets, classification globs, fallback zones, diff guards, and agent guardrails from `kb.config.jsonc` (`plugins.quality` via `useConfig()` and Host `/api/v1/plugins/settings` per ADR-0052 & ADR-0065) without creating repository files; stores active shrink-only debt ceilings (`ratchets`), exception requests, and commit-keyed burn-down history in project `documentDatabase`.
+`@kb-labs/quality` is an **Official Marketplace Add-on** (not pre-installed in the Core 4 Default Bundle). Install it in 1 click from **Studio -> Marketplace** or via CLI. `PermissionDiffGate` and Registry signature/integrity checks verify its read-only workspace and bounded tool permissions during installation:
 
----
+```bash
+kb marketplace install @kb-labs/quality --approve-permissions
+kb marketplace info @kb-labs/quality --json
+```
 
-## Configuration (`kb.config.jsonc`)
+Expected verification output:
 
-Configure `@kb-labs/quality` under `plugins.quality` in `kb.config.jsonc` (or via Studio **Quality → Settings** / `kb config set plugins.quality.*`):
+```json
+{
+  "ok": true,
+  "data": {
+    "id": "@kb-labs/quality",
+    "schema": "kb.plugin/3",
+    "enabled": true
+  }
+}
+```
+
+## 3. Configuration
+
+**No API keys required.** `@kb-labs/quality` runs 100% deterministically on local source files, Git history, optional `knip` dead-code scans, and the platform `cache` and `documentDatabase` adapters (`requires: ["cache", "documentDatabase"]`).
+
+Configure modularity budgets, architectural zones, diff guards, and agent guardrails under `plugins.quality` (`configSection: "quality"`) in `.kb/kb.config.jsonc` or in **Studio -> Quality -> Settings** (`/p/quality?view=settings`). Individual users can override `defaultWindow` (`7d`, `30d`, `90d`) at user scope:
 
 ```jsonc
 {
@@ -29,6 +45,35 @@ Configure `@kb-labs/quality` under `plugins.quality` in `kb.config.jsonc` (or vi
         "testFileLines": { "warn": 1000, "error": 1600 },
         "maxNestingWarn": 6
       },
+      "classification": {
+        "testGlobs": ["**/*.test.*", "**/*.spec.*"],
+        "ignoreGlobs": ["**/dist/**", "**/node_modules/**"]
+      },
+      "zones": [
+        {
+          "id": "domain",
+          "label": "Domain Core",
+          "globs": ["src/domain/**"],
+          "layer": 1,
+          "forbid": ["ui"]
+        },
+        {
+          "id": "ui",
+          "label": "UI Layer",
+          "globs": ["src/ui/**"],
+          "layer": 2
+        }
+      ],
+      "diffGuards": [
+        {
+          "id": "no-raw-console",
+          "title": "Avoid raw console.log in production modules",
+          "glob": "src/**/*.ts",
+          "pattern": "console.log(",
+          "hint": "Use the structured platform logger instead.",
+          "enabled": true
+        }
+      ],
       "agentGuardrails": {
         "blockOversizedGrowth": true,
         "maxOversizedGrowthLines": 20,
@@ -40,49 +85,90 @@ Configure `@kb-labs/quality` under `plugins.quality` in `kb.config.jsonc` (or vi
 }
 ```
 
----
+## 4. Commands, MCP tools & Studio pages
 
-## CLI & MCP Surface
+### CLI commands
 
-| Command | Mode | Description |
+Inspect repository anatomy, fetch pre-edit agent briefs, gate branch diffs, and manage shrink-only debt ceilings:
+
+```bash
+# Polyglot LOC anatomy, growth trends, top hotspots, and ratchet burn-down
+kb quality overview show --window 30d --json
+
+# Pre-edit file budget headroom, hotspot guidance, and zone import rules for agents
+kb quality brief show --paths src/domain/order.ts --json
+
+# Verify current diff + untracked files against budgets, diff guards, zones, and ratchets
+kb quality diff --staged --json
+
+# Prioritized refactoring queue (all | hotspots | ratchets | dead-code)
+kb quality debt list --kind hotspots --json
+
+# Meta-audit of repository checks, uncovered surfaces, and zone drift
+kb quality audit show --json
+
+# Tighten a shrink-only debt ceiling downward in project documentDatabase
+kb quality ratchet update --action tighten --standard budgets:prod-file-error --json
+
+# Escalate an operator-only exception request to Studio Activity Inbox and sync decisions
+kb quality ratchet request --standard budgets:prod-file-error --reason "Temporary migration adapter" --json
+kb quality ratchet sync --json
+```
+
+Expected verification output from `kb quality diff --staged --json` when clean:
+
+```json
+{
+  "ok": true,
+  "data": {
+    "passed": true,
+    "diagnostics": []
+  }
+}
+```
+
+### Exposed MCP tools
+
+Agents connected via the Gateway MCP endpoint automatically discover 8 tools (`kb-labs-quality__<command_path>`):
+
+- Pre-edit & diff gates: `kb-labs-quality__quality_brief_show`, `kb-labs-quality__quality_diff`
+- Codebase health & debt queues: `kb-labs-quality__quality_overview_show`, `kb-labs-quality__quality_debt_list`, `kb-labs-quality__quality_audit_show`
+- Shrink-only ratchet governance: `kb-labs-quality__quality_ratchet_update`, `kb-labs-quality__quality_ratchet_request`, `kb-labs-quality__quality_ratchet_sync`
+
+### Studio pages & REST routes
+
+| Surface | Route / Path | Purpose |
 | :--- | :--- | :--- |
-| `kb quality brief show --paths <csv> --json` | `read` | Pre-edit file budget headroom, hotspot decomposition directives, zone import rules, and active conventions. |
-| `kb quality diff [--base <ref>] [--staged] [--strict] --json` | `read` | Verifies `git merge-base` diff + untracked files (`-M` rename-aware); exits `1` with `QUALITY_GATE_FAILED` + `diagnostics` on breach. |
-| `kb quality debt list [--kind all\|hotspots\|ratchets\|dead-code] --json` | `read` | Prioritized refactoring queue of modularity hotspots, active debt-ceiling targets, and unused code. |
-| `kb quality overview show [--window 7d\|30d\|90d] --json` | `read` | Polyglot LOC anatomy, growth trends, top hotspots, and debt-ceiling burn-down summary. |
-| `kb quality ratchet update --action tighten\|freeze\|lock-strict --standard <id> --json` | `mutate` | Freezes, tightens downward, or locks strict (`0`) a scoped debt ceiling in project `documentDatabase`. |
-| `kb quality ratchet request --standard <id> --reason <text> --json` | `mutate` | Escalates an `operatorOnly` debt-ceiling exception request into Studio Activity (`For you`) without mutating active debt ceilings. |
-| `kb quality ratchet sync [--request-id <id>] --json` | `mutate` | Reconciles answered operator decisions from Studio Activity into project `documentDatabase` debt ceilings. |
+| Quality dashboard | `/p/quality` (`?tab=overview\|architecture\|hotspots\|standards\|history&window=30d`) | Codebase verdict, topological zone graph, hotspot briefs, standards ledger, and commit-keyed burn-down history |
+| Quality settings | `/p/quality?view=settings` | Budget threshold dry-run preview, zone/guard editor, and debt-ceiling freeze/tighten controls |
+| REST API | `/v1/plugins/quality/*` | `GET /overview`, `/architecture`, `/hotspots`, `/standards`, `/audit`, `/history`, `/settings`; `POST /providers/refresh`, `/settings/preview`, `/ratchets`, `/ratchets/requests`, `/ratchets/requests/sync`; `PUT /settings` |
 
----
+## 5. Permissions & security
 
-## REST API (`/v1/plugins/quality`)
+### Manifest capabilities (`kb.plugin/3`)
 
-| Method | Path | RBAC | Description |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/overview` | `access` | Consolidated Overview payload (`verdict`, `metrics`, `trends`, `anatomyByZone`, `anatomyByLanguage`, `topHotspots`, `topCeilings`). |
-| `GET` | `/architecture` | `access` | Topological zone layers, outbound edges, boundary breaches, and package cycles. |
-| `GET` | `/hotspots` | `access` | Filterable file modularity, Git churn, and nesting hotspots with agent briefs. |
-| `GET` | `/standards` | `access` | Engineering standards ledger across builtin, `kb-devkit`, external baselines, and `knip`. |
-| `GET` | `/history` | `access` | Commit-keyed Track B history from `documentDatabase` (`workspace: 'none'`). |
-| `GET` | `/settings` | `access` | Effective `plugins.quality` settings, active debt ceilings, runtime preferences, and provider health. |
-| `POST` | `/providers/refresh` | `ratchet-tighten` | Singleflight-guarded `devkit` / `knip` scan refresh. |
-| `POST` | `/settings/preview` | `manage` | Dry-run budget threshold preview with 3-case debt-ceiling transition recommendation. |
-| `PUT` | `/settings` | `manage` | Apply updated `plugins.quality` settings state, optional ceiling transition, and snapshot cache flush. |
-| `POST` | `/ratchets` | `ratchet-tighten` / `manage` | Tighten (`ratchet-tighten`), lock strict, or freeze (`manage`) a scoped debt ceiling in `documentDatabase`. |
-
----
-
-## Platform Requirements
-
-| Capability | Requirement | Purpose |
+| Capability | Declared scope | Purpose |
 | :--- | :--- | :--- |
-| `cache` | Required | Sharded file-stat index (`quality:file-index`), workspace-stamped snapshot TTLs, and cross-worker singleflight locks. |
-| `documentDatabase` | Required | Scoped debt ceilings (`ratchets`), exception requests (`exception_requests`), and commit-keyed Track B ledger (`history`, max 500 records). |
-| `kvStore`, `analytics`, `logger` | Optional | Optional platform observability and KV extensions. |
+| Filesystem (`read`) | `**` (read-only) | Single-pass polyglot file metrics and import parsing (never modifies repository files) |
+| Shell | `git`, `knip` (plus workspace check provider binaries) | Rename-aware Git churn/diff inspection and optional Knip dead-code analysis (`32 MiB` output cap) |
+| Outbound network | None | Zero outbound network calls |
+| Platform services | `cache` (`quality:`), `documentDatabase` (`history`, `exception_requests`, `ratchets`, `settings_state`), `activity`, `analytics` | Snapshot caching, durable ratchet ceilings, and operator Activity Inbox escalations |
+| Quotas | `120000 ms` (2 min), `1024 MB` RAM | Large monorepo scans (up to 50,000 files) |
 
----
+### RBAC roles & ratchet governance (`secured` mode)
 
-## License
+- **Tier-1 read access (`plugin:@kb-labs/quality:access`):** Granted to `viewer`, `developer`, and `project-admin` for dashboards, pre-edit briefs, and diff checks.
+- **Tier-2 downward tightening (`plugin:@kb-labs/quality:ratchet-tighten`, default grant: `developer`):** Allows tightening debt ceilings downward, refreshing scan providers, and submitting `ratchet request` exception proposals into Studio Activity. Agents and `developer` tokens cannot unilaterally raise an active ceiling.
+- **Tier-2 policy management (`plugin:@kb-labs/quality:manage`, default grant: `project-admin` / `org-admin`):** Required to edit `plugins.quality` budgets, zones, or diff guards and to freeze or raise debt ceilings. Exception approvals in Studio Activity enforce `operatorOnly` human browser assurance.
 
-MIT
+## 6. Troubleshooting
+
+| Error code | Cause | Fix |
+| :--- | :--- | :--- |
+| `QUALITY_GATE_FAILED` | `kb quality diff` detected a modularity budget breach (`QUALITY_BUDGET_EXCEEDED`, `QUALITY_OVERSIZED_GROWTH`, `QUALITY_DEEP_NESTING`), zone violation, diff guard hit, or ratchet regression | Inspect `diagnostics` in `kb quality diff --json`, run `kb quality brief show --paths <file> --json` for decomposition guidance, or request a human operator exception with `kb quality ratchet request` |
+| `QUALITY_PROVIDER_UNAVAILABLE` | Optional dead-code tool (`knip`) is not installed in the target workspace | Install `knip` in workspace devDependencies or set `"knipMode": "disabled"` under `plugins.quality` |
+| `403 KB_AUTH_FORBIDDEN` | Caller attempted to freeze/raise a debt ceiling or edit settings without `plugin:@kb-labs/quality:manage` (`project-admin`) | Tighten downward only (`--action tighten`), or submit an exception via `kb quality ratchet request` for a `project-admin` to approve in Studio Activity |
+| `409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED` | First install or update requires approval for declared `git`/`knip` shell and read permissions | Review the permission diff and run `kb marketplace install @kb-labs/quality --approve-permissions` |
+| `400 KB_RUNTIME_INPUT_INVALID` | Missing `--paths` / `--package` on `brief show` or unknown `--standard` ID on `ratchet update` | List active standard IDs via `kb quality debt list --kind ratchets --json` and retry |
+
+Full guide and governance reference: [Code Quality & Ratchets](https://docs.kblabs.ru/en/use/code-quality) · [KB Labs Docs](https://docs.kblabs.ru)

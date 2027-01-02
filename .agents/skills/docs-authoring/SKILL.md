@@ -1,34 +1,57 @@
 ---
 name: docs-authoring
-description: Write and edit KB Labs technical documentation with accurate, useful examples. Use whenever changing Markdown or MDX documentation, including guides, READMEs, reference pages, and ADRs.
+description: Write and edit KB Labs technical documentation (MDX pages, compiled TypeScript snippets, published package READMEs, internal guides, and ADRs) using the JTBD × Diátaxis × Case-First system. Use whenever changing user-visible behavior, Markdown/MDX docs, or package READMEs.
 ---
 
-# Documentation authoring
+# Documentation authoring (JTBD × Diátaxis × Case-First)
 
-When changing documentation, leave the page useful to someone who wants to understand or perform the task—not merely aware that a feature exists. Keep the amount of detail proportional to the change; a copy edit does not need a tutorial.
+Product cases in `docs/qa/scenarios/*.md` (`S-###` and `PC-###`) are the product truth ([ADR-0050](../../../docs/adr/0050-product-cases-are-the-specification.md)). Leave every documentation page actionable to a reader or AI agent trying to accomplish a concrete job — never merely announcing that a feature exists. Keep detail proportional to the change.
 
-## Write for use
+## 1. Choose the right Diátaxis mode & onboarding modality
 
-- Explain what the reader will achieve, when the feature or procedure applies, and any prerequisites or important limitations.
-- If a page teaches how to use a command, API, SDK, or configuration, include a concrete copyable example. A prose-only direction such as “pass the inputs to the client” is not enough; show the actual call or config shape. If code is not the right medium, give a concrete request/response, sample file, or actionable checklist instead.
-- For procedures, give ordered actions and show the actual command, code, configuration, request, or workflow input the reader needs. Prefer complete, copyable examples over prose like “configure the client here” or “add your settings.”
-- Use realistic values and the correct language fence. If a value must be supplied by the reader, identify exactly what to replace and how to obtain it. Do not leave unexplained placeholders, ellipses, pseudocode, or TODOs in examples presented as ready to use.
-- Add expected output or a short explanation of the result when it helps readers verify they succeeded. Keep long output to the relevant fields.
-- Include a minimal example first; add a complete end-to-end example when it resolves integration questions the minimal example cannot.
+Read [sites/web/apps/docs/CONVENTIONS.md](../../../sites/web/apps/docs/CONVENTIONS.md) before structuring or rewriting a page:
 
-## Keep examples grounded in the repository
+- **Tutorial (`use/quick-start`, `build/first-*`):** One linear, deterministic happy path to first value. Zero branch matrices before the reader gets a working result.
+- **How-To Guide (`use/*`, `deploy/*`):** Outcome-oriented steps for one concrete job (*"Connect Claude Code via 1-click MCP"*, *"Deploy Team Server with TLS & RBAC"*), ending with an exact verification check.
+- **Explanation (`architecture/*`):** Mental models, trust boundaries, trade-offs, and C4 diagrams — don't bury install runbooks here.
+- **Reference (`reference/*`, `errors/*`):** Exhaustive, source-generated schemas, flags, exports, and error codes (`<CliReference />`, `<SdkExports />`, `<ErrorCatalog />`).
 
-- Inspect implementation, schemas, CLI manifests, tests, and existing docs before stating behavior. Do not invent commands, flags, APIs, fields, defaults, or output.
-- Reuse canonical source examples when available. In the docs site, use an allowlisted `<CommandExamples command="..." />` fragment for supported CLI examples instead of copying a manifest example by hand; filter it with `match` when only one relevant form is needed.
-- For code or configuration that cannot be generated, keep the sample valid against the current implementation and link to the most useful source or reference page when that helps future verification.
-- Distinguish stable contract from implementation detail. Mention version, platform, permissions, or deployment assumptions that affect whether an example works.
-- Link related docs using their canonical routes. Check that links and anchors point to existing pages.
+Respect the two product onboarding modalities and maturity tiers:
+- **Solo & Build (`use/*`, `build/*`):** **Agentic-First + Inspectable Compiled Code** (~3–5 min honest install, zero API keys for initial MCP `S-413`, local CLI runners `S-492` [`codex`, `claude`, `agy` in `local` mode only], `kb scaffold`, and YAML workflows; pair `<AgentTask />` with real code/commands).
+- **Team & Enterprise (`deploy/*`):** **Manual-First** deterministic operator setup first, then hand teammates `/[locale]/use/join-team-server`. Single-server Team `secured` is `maturity: "stable"` (no badge); Enterprise scale-out pages (SSO/Audit, Node Fleet, external Storage, Quotas) carry `maturity: "beta"`.
 
-## Finish the edit
+## 2. Page anatomy & 7 snippet craft rules
 
-- Preserve the page's existing voice, structure, frontmatter, and localization conventions. Update `updatedAt` when the page's substance changes and that field is used by the site.
-- Remove obsolete examples and instructions in the same section when they conflict with the new content; do not leave contradictory alternatives.
-- Avoid empty headings, placeholder prose, and vague directions without a concrete next action.
-- Run the applicable docs checks. For `sites/web/apps/docs`, run `pnpm --filter @kb-labs/docs-site docs:source-check` and `pnpm --filter @kb-labs/docs-site test`; run the docs audit when changing sitemap or page structure. Render/build the page when changes affect MDX components or code rendering.
+- **Context Passport (`<ContextPassport />`):** Start task/guide pages (`use/*`, `deploy/*`, `build/*` except tab indexes) with `<ContextPassport appliesTo="..." role="..." apiKey="..." prerequisites="..." />` so readers immediately know deployment mode, required RBAC role, whether an LLM/embeddings API key is needed, and prerequisites.
+- **Page budget (`< 10,000` chars):** Keep the main path scannable; fold edge-case troubleshooting and deep optional matrices into `<Details summary="...">`.
+- **Zero prose-without-code:** If a section teaches a command, SDK hook, manifest field, HTTP endpoint, or config key, show a concrete copyable example. Prose like *"pass the inputs to the client"* or *"configure `manifest.settings`"* without showing the actual shape is a `P1` defect.
+- **Compile-verified TypeScript (`<CodeSnippet />`):** Place non-trivial TypeScript plugin/adapter examples in `sites/web/apps/docs/snippets/<area>/<file>.ts` and embed them via `<CodeSnippet src="<area>/<file>.ts" title="..." />` in both EN and RU MDX. They must compile against `@kb-labs/sdk` via `pnpm --filter @kb-labs/docs-site typecheck`.
+- **Reuse source-backed CLI examples:** Prefer `<CommandExamples command="..." match="..." />` when a CLI manifest already carries the canonical example.
+- **Strict SDK & tool boundaries:** User guides import only from `@kb-labs/sdk` (never `@kb-labs/core-*` or Studio internals), never tell end users to run internal monorepo `kb-devkit`, and never use retired V1 commands (`kb-create swap`, `kb marketplace plugins refresh`, `kb mind rag-query`, `kb plugin:validate`, `definePluginManifest`).
+- **Expected output:** Show the exact verification command or relevant output fields so the reader knows the step succeeded.
 
-For source mappings, generated examples, and the MR review queue, also follow [docs-source-sync](../docs-source-sync/SKILL.md).
+## 3. Published package `README.md` contract (`plugins/*`, `adapters/*`)
+
+Every non-private `plugins/<name>/README.md` and `adapters/<name>/README.md` ships to npm and Studio Marketplace. Keep it aligned with `S-###` `doc_targets` using these 6 concise sections:
+
+1. **What it solves** (1–2 sentences + applicability across `local` / `secured`).
+2. **Install & trust** (`kb marketplace install @kb-labs/<name>` or `kb.config.json` adapter registration; note if included in the Core 4 default bundle).
+3. **Configuration** (`manifest.settings` or adapter options JSON/TypeScript shape + required env vars / API keys, or explicit *"No API keys required"*).
+4. **Commands / tools / Studio pages** (real `kb <group> <cmd>` examples or SDK hook usage).
+5. **Permissions & security** (required manifest permissions, RBAC roles, outbound network/MCP scope).
+6. **Troubleshooting** (common typed error codes + fix commands).
+
+## 4. Localization (EN + RU) & verification
+
+- Follow [kb-labs-product-copy](../kb-labs-product-copy/SKILL.md): transcreate into natural engineering Russian (zero AI slop, zero em-dashes in headings/titles/descriptions, proper 3-form Russian plurals). Keep CLI commands, flags, error codes, `caseRefs`, and generated/compiled MDX directives identical between EN and RU.
+- Update `updatedAt` when substance changes, update RU transcreation, and stamp `sourceHash` with `pnpm --filter @kb-labs/docs-site docs:ack-ru <tab/slug>`.
+- Remove obsolete instructions in the same section rather than leaving contradictory alternatives.
+- Run verification before finishing (see [docs-source-sync](../docs-source-sync/SKILL.md)):
+  ```bash
+  pnpm --filter @kb-labs/docs-site docs:source-check
+  pnpm --filter @kb-labs/docs-site docs:case-check
+  node sites/web/apps/docs/scripts/docs-audit.mjs
+  pnpm --filter @kb-labs/docs-site typecheck
+  pnpm --filter @kb-labs/docs-site test
+  ```
+  Run `pnpm --filter @kb-labs/docs-site build` whenever MDX components, sitemap routes, or snippet rendering changed.

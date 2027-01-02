@@ -1,0 +1,154 @@
+---
+title: "Call From Your App"
+description: "Issue a scoped kbl_app_* credential and call Gateway LLM, Cache, VectorStore, Activity, and batched Telemetry from Node.js or Next.js with @kb-labs/platform-client."
+updatedAt: "2027-01-02"
+order: 1
+caseRefs: ["S-383", "S-414", "S-501"]
+keywords: ["@kb-labs/platform-client", "KBPlatform", "kbl_app", "platform apps", "executionResidency"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="project-admin / developer"
+  apiKey="kbl_app_* Platform App token"
+  prerequisites="Running Gateway (/en/use/quick-start)"
+/>
+
+Use `@kb-labs/platform-client` when an existing Node.js API, Next.js route handler, or background worker needs governed LLM completions, shared cache, vector search, project activity feeds, or telemetry through your KB Labs Gateway without running inside the plugin host.
+
+## 1. Issue a scoped `kbl_app_*` credential
+
+External services authenticate with a **Platform App** token (`kbl_app_*`), never with a human browser cookie or a developer Personal Access Token (`kbl_pat_*`). Gateway stores only the SHA-256 hash of `kbl_app_*` and reveals the plaintext secret once at creation time.
+
+In `secured` mode, sign in to Studio as a human operator holding `platform-settings:write` (plus `quotas:write` when setting `initialQuotas`) and open **Administration -> Platform -> Platform apps** (`/admin/platform/apps`). Select the target project (or `_platform` for organization-wide scope), check only the capabilities the service requires, and copy the minted `kbl_app_*` token.
+
+You can also mint an app with atomic `initialQuotas` against `POST /auth/apps` from an authenticated human operator session:
+
+```json title="POST /auth/apps"
+{
+  "name": "release-notes-worker",
+  "projectId": "acme-web",
+  "ttlMs": 7776000000,
+  "permissions": {
+    "platform": {
+      "llm": { "models": ["gpt-4o-mini"] },
+      "cache": true,
+      "vectorStore": true,
+      "analytics": true
+    }
+  },
+  "initialQuotas": [
+    {
+      "resource": "llm",
+      "metric": "ai.cost_nano_usd",
+      "window": "day",
+      "limitUsd": "5.00",
+      "mode": "hard"
+    }
+  ]
+}
+```
+
+If any entry in `initialQuotas` is invalid or the caller lacks `quotas:write`, Gateway rolls back the transaction so zero partial app credentials are created. Delegated `kbl_pat_*` and `kbl_app_*` tokens receive `403 KB_AUTH_FORBIDDEN` on `/auth/apps`.
+
+## 2. Install `@kb-labs/platform-client` and call Gateway
+
+`@kb-labs/platform-client` has zero runtime dependencies and uses native `fetch` against `POST /platform/v1/{adapter}/{method}` and `POST /telemetry/v1/ingest`.
+
+```bash
+pnpm add @kb-labs/platform-client
+```
+
+Set `KB_GATEWAY_URL` and `KB_APP_TOKEN` in your service environment, then instantiate `KBPlatform`:
+
+<CodeSnippet src="platform-client/backend-service.ts" title="src/changelog-service.ts" />
+
+What each call in `src/changelog-service.ts` does:
+
+- `new KBPlatform({ endpoint, apiKey, defaultTags })` binds the Gateway base URL, Bearer `kbl_app_*` token, and default tags attached to every outgoing telemetry batch.
+- `platform.cache.get<string>(cacheKey)` and `platform.cache.set(cacheKey, completion.content, 60_000)` read and write JSON-serializable entries with a 60-second TTL (`60_000` ms) isolated to the app's governed scope.
+- `platform.llm.complete(prompt, { temperature, maxTokens })` executes through the Gateway's bound LLM adapter, attributing token and USD usage to `app:<appId> -> project -> tenant` (or `app:<appId> -> tenant` for `_platform` apps).
+- `platform.telemetry.event(...)` buffers events in memory (50 events or 5 seconds) and `await platform.telemetry.flush()` posts them to `POST /telemetry/v1/ingest`, where Gateway overwrites `_tenantId`, `_projectId`, and `_principalId` server-side so callers cannot spoof attribution.
+
+## 3. Vector search, project activity, and shutdown
+
+`KBPlatform` exposes typed proxies for vector retrieval, project-scoped activity streams, and graceful shutdown on process exit:
+
+```ts title="src/release-search.ts"
+import { KBPlatform } from '@kb-labs/platform-client';
+
+const platform = new KBPlatform({
+  endpoint: process.env.KB_GATEWAY_URL ?? 'http://127.0.0.1:4000',
+  apiKey: process.env.KB_APP_TOKEN ?? '',
+  projectId: 'acme-web',
+});
+
+export async function findRelatedNotes(embedding: number[]) {
+  const matches = await platform.vectorStore.search(embedding, 5);
+  const feed = await platform.activity('acme-web').list({ limit: 10 });
+  return { matches, recentEvents: feed.items.length };
+}
+
+process.on('SIGTERM', () => {
+  void platform.shutdown();
+});
+```
+
+Calling an adapter or method outside the app's `permissions.platform` grant fails closed with `403 KB_AUTH_FORBIDDEN` and triggers zero upstream provider calls.
+
+## 4. Verify your token and Gateway route
+
+Test the issued `kbl_app_*` credential directly with `curl` against `POST /platform/v1/cache/get` and inspect the app's own quota meters via `GET /platform/v1/quotas/self`:
+
+```bash
+export KB_GATEWAY_URL="http://127.0.0.1:4000"
+export KB_APP_TOKEN="<YOUR_APP_TOKEN>"
+
+curl -sS -X POST "$KB_GATEWAY_URL/platform/v1/cache/get" \
+  -H "Authorization: Bearer $KB_APP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"args":["changelog:120"]}'
+
+curl -sS "$KB_GATEWAY_URL/platform/v1/quotas/self" \
+  -H "Authorization: Bearer $KB_APP_TOKEN"
+```
+
+Expected responses for a valid cache-enabled token before any value is cached:
+
+```json
+{"ok":true,"data":null}
+```
+
+`GET /platform/v1/quotas/self` returns only the app's own settled, held, and remaining balances plus qualitative `parentHealth` (`"healthy"`, `"approaching"`, or `"exhausted"`), whereas `/api/v1/admin/quotas` returns `403 KB_AUTH_FORBIDDEN`.
+
+<Details summary="429 quota envelopes and executionResidency enforcement">
+
+### Handling `429` spend caps and rate limits
+
+Gateway distinguishes hard budget/capacity exhaustion from short-window RPM burst limits:
+
+- **Quota or spend ceiling reached (`429 KB_QUOTA_EXCEEDED`):** Returned when the app, parent project, or tenant pool is exhausted. The response omits confidential organization USD totals and reports `retryable: false` with a `resetsAt` UTC timestamp.
+- **Per-minute burst exceeded (`429 KB_RUNTIME_RATE_LIMITED`):** Returned when concurrent requests exceed the app or tenant RPM limit. Back off with jitter before retrying.
+- **Mid-flight revocation:** Revoking an app in Studio (`POST /auth/apps/:appId/revoke`) immediately blocks new calls (`401`) and aborts queued broker requests before upstream dispatch.
+
+### Locking egress with `executionResidency`
+
+Pass `executionResidency` to `new KBPlatform({ ... })` when a service handles repositories bound to strict data-residency rules:
+
+```ts
+const localOnlyPlatform = new KBPlatform({
+  endpoint: 'http://127.0.0.1:4000',
+  apiKey: process.env.KB_APP_TOKEN ?? '',
+  executionResidency: 'local-only',
+});
+```
+
+When `executionResidency` is `'local-only'`, the client enforces sender-side checks before opening a socket:
+
+1. `platform.call(...)` refuses any non-loopback `endpoint` (`Remote platform egress refused: project execution residency is locked to local-only.`).
+2. `platform.telemetry.flush()` refuses `/telemetry/v1/ingest` egress (`Telemetry egress refused: project execution residency is locked to local-only.`).
+3. `platform.syncProjectMetadata(...)` throws immediately rather than syncing local paths to a remote control plane.
+
+See [Quotas & Budgets](/en/deploy/quotas-and-budgets) for hierarchical pool configuration and [Team Access](/en/deploy/team-access) for RBAC roles.
+
+</Details>
