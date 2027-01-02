@@ -95,8 +95,8 @@ describe('HTTPStateBroker - Graceful Degradation', () => {
     });
   });
 
-  // case: S-280.15
   describe('Timeout and non-expiring TTL', () => {
+    // case: S-280.15
     it('times out hung requests using timeoutMs', async () => {
       const { createServer } = await import('node:http');
       const server = createServer((_req, _res) => {
@@ -119,6 +119,7 @@ describe('HTTPStateBroker - Graceful Degradation', () => {
       }
     }, 1500);
 
+    // case: S-280.15
     it('serializes ttl: null on the wire for set and setIfNotExists', async () => {
       const { createServer } = await import('node:http');
       const captured: Array<{ method?: string; url?: string; body: Record<string, unknown> }> = [];
