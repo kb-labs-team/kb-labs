@@ -61,7 +61,11 @@ export const approveAndExecutePlanHandler = defineHandler({
         let plan: TaskPlan;
         try {
           originalRaw = await fs.readFile(planPath, 'utf-8');
-          plan = JSON.parse(originalRaw) as TaskPlan;
+          const parsed = JSON.parse(originalRaw) as unknown;
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('Plan file is empty');
+          }
+          plan = parsed as TaskPlan;
         } catch {
           throw new PluginError(`Plan not found for session ${sessionId}.`, 'KB_RUNTIME_RESOURCE_NOT_FOUND');
         }

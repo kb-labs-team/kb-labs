@@ -141,7 +141,7 @@
 }
 
 .searchMark {
-  background: color-mix(in srgb, var(--accent-primary, #3b82f6) 24%, transparent);
+  background: color-mix(in srgb, var(--accent-primary, var(--text-primary)) 24%, transparent);
   color: inherit;
   border-radius: 2px;
   padding: 0 1px;

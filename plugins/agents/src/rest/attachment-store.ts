@@ -103,8 +103,7 @@ export function sanitizeAttachmentFilename(raw: unknown): string {
   if (trimmed.includes('\0') || trimmed.includes('/') || trimmed.includes('\\') || trimmed === '.' || trimmed === '..' || trimmed.includes('..')) {
     throw new PluginError('Attachment filename contains forbidden path characters.', 'KB_RUNTIME_INPUT_INVALID', { field: 'name' });
   }
-  // eslint-disable-next-line no-control-regex
-  if (/[\x00-\x1f\x7f]/.test(trimmed)) {
+  if (Array.from(trimmed).some((ch) => { const c = ch.charCodeAt(0); return c < 0x20 || c === 0x7f; })) {
     throw new PluginError('Attachment filename contains control characters.', 'KB_RUNTIME_INPUT_INVALID', { field: 'name' });
   }
   return trimmed;
