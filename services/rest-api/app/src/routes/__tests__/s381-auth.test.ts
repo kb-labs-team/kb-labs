@@ -488,4 +488,46 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
     expect(mockLogs.query).not.toHaveBeenCalled();
     expect(mockLogs.getStats).not.toHaveBeenCalled();
   });
+
+  // case: S-381.9
+  it('omits wildcard Access-Control-Allow-Origin on /logs/stream in local mode for untrusted origins', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', '');
+    vi.stubEnv('KB_SECURED_MODE', '');
+    vi.stubEnv('KB_TOPOLOGY', '');
+    vi.stubEnv('KB_MCP_AUTH_MODE', 'local');
+    const origin = await app.listen({ port: 0, host: '127.0.0.1' });
+    const abort = new AbortController();
+    try {
+      const response = await fetch(`${origin}/api/v1/logs/stream`, {
+        headers: { origin: 'https://evil.example' },
+        signal: abort.signal,
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('access-control-allow-origin')).toBeNull();
+      expect(response.headers.get('access-control-allow-credentials')).toBeNull();
+      expect(response.headers.get('vary')).toBe('Origin');
+    } finally {
+      abort.abort();
+    }
+  });
+
+  // case: S-381.9
+  it('omits localhost credentialed CORS reflection on /logs/stream in secured mode', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret);
+    vi.stubEnv('KB_SECURED_MODE', 'true');
+    const origin = await app.listen({ port: 0, host: '127.0.0.1' });
+    const abort = new AbortController();
+    try {
+      const response = await fetch(`${origin}/api/v1/logs/stream`, {
+        headers: { ...logOperatorHeaders, origin: 'http://localhost:5173' },
+        signal: abort.signal,
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('access-control-allow-origin')).toBeNull();
+      expect(response.headers.get('access-control-allow-credentials')).toBeNull();
+      expect(response.headers.get('vary')).toBe('Origin');
+    } finally {
+      abort.abort();
+    }
+  });
 });
