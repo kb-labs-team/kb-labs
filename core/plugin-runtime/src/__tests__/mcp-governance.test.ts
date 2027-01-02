@@ -43,6 +43,14 @@ function makeFakeMcp(): IMcpClient {
       operation: input.operation,
       createdAt: '2026-12-25T00:00:00.000Z',
     })),
+    acquireRunnerLease: vi.fn(async () => ({
+      leaseId: 'lease-1',
+      token: ['kbl_pat', 'test', 'fixture'].join('_'),
+      envVarName: 'KB_MCP_TOKEN',
+      isolatedEnvVarName: 'KB_MCP_TOKEN_01234567',
+      expiresAt: Date.now() + 60_000,
+    })),
+    revokeRunnerLease: vi.fn(async () => undefined),
   };
 }
 
@@ -61,6 +69,30 @@ describe('wrapMcpClient & IPC governance (ADR-0068 / S-428)', () => {
     await expect(
       wrapped.proposeChange({ operation: 'add', serverId: 'x' }),
     ).rejects.toBeInstanceOf(PermissionError);
+    await expect(
+      wrapped.acquireRunnerLease!({ runId: 'r-1', backendId: 'agy', executionScope: 'all' }),
+    ).rejects.toBeInstanceOf(PermissionError);
+    await expect(wrapped.revokeRunnerLease!('lease-1')).rejects.toBeInstanceOf(PermissionError);
+  });
+
+  // case: S-508.6
+  it('allows acquireRunnerLease and revokeRunnerLease only when platform.mcp discover or call is granted', async () => {
+    const raw = makeFakeMcp();
+    const proposeOnly = wrapMcpClient(raw, { platform: { mcp: { propose: true } } }, 'propose-only');
+    await expect(
+      proposeOnly.acquireRunnerLease!({ runId: 'r-1', backendId: 'agy', executionScope: 'all' }),
+    ).rejects.toBeInstanceOf(PermissionError);
+    await expect(proposeOnly.revokeRunnerLease!('lease-1')).rejects.toBeInstanceOf(PermissionError);
+
+    const discoverGranted = wrapMcpClient(raw, { platform: { mcp: { discover: true } } }, '@kb-labs/agents');
+    const receipt = await discoverGranted.acquireRunnerLease!({
+      runId: 'r-1',
+      backendId: 'agy',
+      executionScope: 'all',
+    });
+    expect(receipt?.leaseId).toBe('lease-1');
+    await discoverGranted.revokeRunnerLease!('lease-1', { runId: 'r-1' });
+    expect(raw.revokeRunnerLease).toHaveBeenCalledWith('lease-1', { runId: 'r-1' });
   });
 
   // case: S-428.2

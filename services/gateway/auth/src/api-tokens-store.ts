@@ -12,6 +12,14 @@ const TOKEN_PREFIX = 'kbl_pat_';
 
 export type ApiTokenRealm = 'local' | 'secured';
 
+export type ApiTokenCredentialKind = 'pat' | 'runner-lease';
+
+export interface ApiTokenLeaseMeta {
+  readonly runId: string;
+  readonly projectId: string;
+  readonly backendId: string;
+}
+
 export interface ApiTokenRecord {
   tokenId: string;
   userId: string;
@@ -25,6 +33,8 @@ export interface ApiTokenRecord {
   allowedPermissions?: string[] | null;
   profileId?: string;
   purpose?: TokenPurpose;
+  credentialKind?: ApiTokenCredentialKind;
+  leaseMeta?: ApiTokenLeaseMeta;
 }
 
 export interface CreateApiTokenInput {
@@ -37,6 +47,8 @@ export interface CreateApiTokenInput {
   allowedPermissions?: readonly string[] | null;
   profileId?: string;
   purpose?: TokenPurpose;
+  credentialKind?: ApiTokenCredentialKind;
+  leaseMeta?: ApiTokenLeaseMeta;
 }
 
 interface ApiTokenDoc extends BaseDocument, ApiTokenRecord {
@@ -122,6 +134,8 @@ export class ApiTokensStore {
           }),
       ...(input.profileId === undefined ? {} : { profileId: input.profileId }),
       ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+      ...(input.credentialKind === undefined ? {} : { credentialKind: input.credentialKind }),
+      ...(input.leaseMeta === undefined ? {} : { leaseMeta: { ...input.leaseMeta } }),
     };
     await store.insertOne<ApiTokenDoc>(COLLECTION, { ...record, tokenHash: hash(token) });
     return { record, token };
@@ -204,12 +218,22 @@ export class ApiTokensStore {
 
   async listByUser(
     userId: string,
-    txOrOptions?: IDocumentTransaction | { tx?: IDocumentTransaction; tenantId?: string; realm?: ApiTokenRealm },
+    txOrOptions?:
+      | IDocumentTransaction
+      | {
+          tx?: IDocumentTransaction;
+          tenantId?: string;
+          realm?: ApiTokenRealm;
+          includeRunnerLeases?: boolean;
+        },
   ): Promise<ApiTokenRecord[]> {
     const isOptions =
       txOrOptions !== undefined &&
       typeof txOrOptions === 'object' &&
-      ('realm' in txOrOptions || 'tenantId' in txOrOptions || 'tx' in txOrOptions);
+      ('realm' in txOrOptions ||
+        'tenantId' in txOrOptions ||
+        'tx' in txOrOptions ||
+        'includeRunnerLeases' in txOrOptions);
     const tx = isOptions
       ? (txOrOptions as { tx?: IDocumentTransaction }).tx
       : (txOrOptions as IDocumentTransaction | undefined);
@@ -219,6 +243,9 @@ export class ApiTokensStore {
     const realm = isOptions
       ? (txOrOptions as { realm?: ApiTokenRealm }).realm
       : undefined;
+    const includeRunnerLeases = isOptions
+      ? Boolean((txOrOptions as { includeRunnerLeases?: boolean }).includeRunnerLeases)
+      : false;
     if (!tx) {
       await this.ensureSchema();
     }
@@ -231,7 +258,62 @@ export class ApiTokensStore {
     return records
       .filter((record) => (tenantId === undefined || record.tenantId === tenantId))
       .filter((record) => (realm === undefined || (record.realm ?? 'secured') === realm))
+      .filter((record) => (includeRunnerLeases || record.credentialKind !== 'runner-lease'))
       .map(toPublicRecord);
+  }
+
+  /**
+   * Dedicated revocation restricted strictly to immutable `runner-lease` records.
+   * Never revokes ordinary user PATs (even those carrying `purpose: 'agent'`).
+   */
+  async revokeRunnerLease(
+    tokenId: string,
+    scope: {
+      tenantId: string;
+      userId: string;
+      projectId: string;
+      runId?: string;
+      realm: ApiTokenRealm;
+      tx?: IDocumentTransaction;
+    },
+  ): Promise<{ status: 'revoked' | 'already_revoked' | 'not_found'; leaseMeta?: ApiTokenLeaseMeta }> {
+    if (!scope.tx) {
+      await this.ensureSchema();
+    }
+    const existing = await this.getById(tokenId, scope.tx);
+    if (
+      !existing ||
+      existing.credentialKind !== 'runner-lease' ||
+      existing.userId !== scope.userId ||
+      existing.tenantId !== scope.tenantId ||
+      (existing.realm ?? 'secured') !== scope.realm ||
+      existing.leaseMeta?.projectId !== scope.projectId ||
+      !existing.allowedProjectIds?.includes(scope.projectId) ||
+      (scope.runId !== undefined && existing.leaseMeta?.runId !== scope.runId)
+    ) {
+      return { status: 'not_found' };
+    }
+    if (existing.revokedAt !== undefined) {
+      return { status: 'already_revoked', leaseMeta: existing.leaseMeta };
+    }
+    const store = this.target(scope.tx);
+    const updated = await store.updateMany<ApiTokenDoc>(
+      COLLECTION,
+      {
+        $and: [
+          { tokenId: { $eq: tokenId } },
+          { userId: { $eq: scope.userId } },
+          { tenantId: { $eq: scope.tenantId } },
+          { credentialKind: { $eq: 'runner-lease' } },
+          { revokedAt: { $exists: false } },
+        ],
+      },
+      { $set: { revokedAt: this.now() } },
+    );
+    return {
+      status: updated > 0 ? 'revoked' : 'already_revoked',
+      leaseMeta: existing.leaseMeta,
+    };
   }
 
   async revokeByUser(
@@ -242,17 +324,19 @@ export class ApiTokensStore {
     if (!options.tx) {
       await this.ensureSchema();
     }
-    if (options.realm !== undefined || options.tenantId !== undefined) {
-      const existing = await this.getById(tokenId, options.tx);
-      if (!existing || existing.userId !== userId) {
-        return false;
-      }
-      if (options.tenantId !== undefined && existing.tenantId !== options.tenantId) {
-        return false;
-      }
-      if (options.realm !== undefined && (existing.realm ?? 'secured') !== options.realm) {
-        return false;
-      }
+    const existing = await this.getById(tokenId, options.tx);
+    if (!existing || existing.userId !== userId) {
+      return false;
+    }
+    // Runner leases must always revoke through `revokeRunnerLease` inside the atomic transaction.
+    if (existing.credentialKind === 'runner-lease') {
+      return false;
+    }
+    if (options.tenantId !== undefined && existing.tenantId !== options.tenantId) {
+      return false;
+    }
+    if (options.realm !== undefined && (existing.realm ?? 'secured') !== options.realm) {
+      return false;
     }
     const store = this.target(options.tx);
     const result = await store.updateMany<ApiTokenDoc>(

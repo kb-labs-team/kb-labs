@@ -8,6 +8,9 @@ import type {
   IMcpClient,
   McpChangeProposalInput,
   McpProposalReceipt,
+  McpRunnerLeaseInput,
+  McpRunnerLeaseReceipt,
+  McpRunnerLeaseRevokeOptions,
   McpServerSummary,
   McpToolCallInput,
   McpToolCallResult,
@@ -18,7 +21,10 @@ import type { ITransport } from '../transport/transport.js';
 import { RemoteAdapter } from './remote-adapter.js';
 
 export class McpProxy
-  extends RemoteAdapter<IMcpClient, 'listServers' | 'searchTools' | 'callTool' | 'proposeChange'>
+  extends RemoteAdapter<
+    IMcpClient,
+    'listServers' | 'searchTools' | 'callTool' | 'proposeChange' | 'acquireRunnerLease' | 'revokeRunnerLease'
+  >
   implements IMcpClient
 {
   constructor(transport: ITransport) {
@@ -40,5 +46,13 @@ export class McpProxy
 
   proposeChange(input: McpChangeProposalInput): Promise<McpProposalReceipt> {
     return this.callRemote('proposeChange', [input]) as Promise<McpProposalReceipt>;
+  }
+
+  acquireRunnerLease(input: McpRunnerLeaseInput): Promise<McpRunnerLeaseReceipt | null> {
+    return this.callRemote('acquireRunnerLease', [input]) as Promise<McpRunnerLeaseReceipt | null>;
+  }
+
+  revokeRunnerLease(leaseId: string, options?: McpRunnerLeaseRevokeOptions): Promise<void> {
+    return this.callRemote('revokeRunnerLease', options ? [leaseId, options] : [leaseId]) as Promise<void>;
   }
 }

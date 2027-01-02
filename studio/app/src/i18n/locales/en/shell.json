@@ -286,6 +286,9 @@
     "accountSessions": "Sessions",
     "signInMethods": "Sign-in methods",
     "changePassword": "Change password",
+    "system": {
+      "openFullPage": "Open full page →"
+    },
     "surface": {
       "unavailable": "Surface unavailable",
       "accessDenied": "Access required to view this surface",

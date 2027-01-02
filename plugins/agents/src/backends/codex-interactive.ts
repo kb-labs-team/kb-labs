@@ -9,9 +9,10 @@ import { PendingOperations } from '../core/tools/pending-operations.js';
 import { isToolPermittedByAccessProfile } from '../core/tools/access-profile.js';
 import { toolCallTouchesBuildManifest } from '../core/tools/safe-commands.js';
 import { authorizeTool } from '../core/tools/tool-authority.js';
+import { createWireToolRegistry } from '../core/tools/wire-tool-name.js';
 import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
-import { buildCliAllowedEnv } from './env-allowlist.js';
-import { sanitizeSafeIdentifier, sanitizeToolMetadata } from './base-cli-runner.js';
+import { mergeCliEphemeralEnv } from './runner-mcp-lease.js';
+import { sanitizeSafeIdentifier, sanitizeToolInput, sanitizeToolMetadata } from './base-cli-runner.js';
 import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
 import type { CliRunnerConfig } from './types.js';
 
@@ -68,6 +69,7 @@ export async function runIsolatedTurn(
       name: tool.shortName, capability: tool.capability, readOnly: tool.readOnly, isMcp,
     }).allowed;
   }).map(tool => [tool.qualifiedName, tool]));
+  const wireRegistry = createWireToolRegistry([...tools.values()]);
   const unresolved = new Map<string, string>();
   const common = { agentId: 'codex-cli', runId: config.runId, sessionId: config.sessionId };
   const event = () => ({ ...common, timestamp: new Date().toISOString() });
@@ -89,12 +91,12 @@ export async function runIsolatedTurn(
   const streamRedactor = new StreamingSecretRedactor();
   const thinkingRedactor = new StreamingSecretRedactor();
   let lastStreamKind: 'text' | 'thinking' | null = null;
-  const flushStream = () => {
-    const safe = streamRedactor.flush();
+  const flushStream = (force = true) => {
+    const safe = force ? streamRedactor.flush() : streamRedactor.flushIfSafe();
     if (safe) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: safe } }); }
   };
-  const flushThinking = () => {
-    const safe = thinkingRedactor.flush();
+  const flushThinking = (force = true) => {
+    const safe = force ? thinkingRedactor.flush() : thinkingRedactor.flushIfSafe();
     if (safe) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safe } }); }
   };
   const flushAllBuffers = () => {
@@ -108,20 +110,29 @@ export async function runIsolatedTurn(
     lastStreamKind = null;
   };
   const pending = new PendingOperations();
+  const MAX_STDERR_BYTES = 64 * 1024;
+  let capturedStderr = '';
+  const stderrRedactor = new StreamingSecretRedactor();
   const child = spawn(executable, ['app-server', '--listen', 'stdio://'], {
-    env: buildCliAllowedEnv(process.env), cwd: config.workingDir, detached: process.platform !== 'win32',
+    env: mergeCliEphemeralEnv(process.env, config.ephemeralEnv), cwd: config.workingDir, detached: process.platform !== 'win32',
     stdio: 'pipe',
   });
   attach(child);
-  const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
+  const closed = new Promise<void>(resolve => { child.once('close', () => resolve()); });
   const abort = (error: Error) => { failure ||= redactSecrets(error.message); stop(); };
   child.on('error', abort);
   child.stdin.on('error', abort);
-  child.stderr.resume();
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk: string) => {
+    const safe = stderrRedactor.push(chunk);
+    if (safe && capturedStderr.length < MAX_STDERR_BYTES) {
+      capturedStderr += safe.slice(0, MAX_STDERR_BYTES - capturedStderr.length);
+    }
+  });
   const timer = setTimeout(() => abort(new Error('Codex App Server timed out.')), config.timeoutMs ?? 600000);
   timer.unref();
   const send = (payload: unknown) => {
-    if (signal.aborted || child.stdin.destroyed) throw new Error('Codex turn stopped.');
+    if (signal.aborted || child.stdin.destroyed) {throw new Error('Codex turn stopped.');}
     child.stdin.write(JSON.stringify(payload) + '\n');
   };
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -131,10 +142,10 @@ export async function runIsolatedTurn(
     } });
     // Process serially so two simultaneous requests cannot share a decision.
     for await (const line of lines) {
-      if (signal.aborted) break;
-      if (line.length > 4_000_000) throw new Error('Codex frame exceeds the size limit.');
+      if (signal.aborted) {break;}
+      if (line.length > 4_000_000) {throw new Error('Codex frame exceeds the size limit.');}
       const msg = frame.parse(JSON.parse(line));
-      if (msg.error) throw new Error(msg.error.message);
+      if (msg.error) {throw new Error(msg.error.message);}
       const params = msg.params ?? {};
       if (!msg.method && msg.id === 1) {
         send({ method: 'initialized' });
@@ -142,12 +153,12 @@ export async function runIsolatedTurn(
           ephemeral: true, isolatedDynamicTools: true, environments: [], model: config.model,
           baseInstructions: 'You are a project agent in KB Labs Studio. Use the supplied tools for real work. Verify the result. Never claim activation without evidence. Respect declined actions.',
           developerInstructions: config.systemInstructions || 'Stay inside the selected project.',
-          dynamicTools: Array.from(tools.values(), ({ definition: { function: fn } }) => ({
-            type: 'function', name: fn.name, description: fn.description, inputSchema: fn.parameters,
+          dynamicTools: Array.from(tools.values(), ({ qualifiedName, definition: { function: fn } }) => ({
+            type: 'function', name: wireRegistry.toWire(qualifiedName), description: fn.description, inputSchema: fn.parameters,
           })),
         } });
       } else if (!msg.method && msg.id === 2) {
-        if (msg.result?.isolatedDynamicTools !== true) throw new Error('Codex did not confirm isolated tools. Update Codex CLI.');
+        if (msg.result?.isolatedDynamicTools !== true) {throw new Error('Codex did not confirm isolated tools. Update Codex CLI.');}
         thread = z.object({ id: z.string().min(1) }).parse(msg.result.thread).id;
         const text = interactive.history ? 'Prior conversation:\n' + interactive.history + '\nCurrent request:\n' + task : task;
         send({ id: 3, method: 'turn/start', params: {
@@ -163,18 +174,24 @@ export async function runIsolatedTurn(
           throw new Error('Unexpected Codex tool request.');
         }
         calls.add(input.callId);
-        const tool = tools.get(input.tool);
-        if (!tool) throw new Error('Codex requested an unavailable tool.');
+        const internalToolName = wireRegistry.fromWire(input.tool);
+        const tool = tools.get(internalToolName);
+        if (!tool) {throw new Error('Codex requested an unavailable tool.');}
         const startedTool = Date.now();
-        const toolName = input.tool;
+        const toolName = internalToolName;
         const args = input.arguments;
-        const visible = Object.fromEntries(['command','path','cwd','directory'].flatMap(key =>
-          typeof args[key] === 'string' ? [[key, redactSecrets(args[key]).slice(0, 1000)]] : []));
+        const visible = tool.source === 'mcp'
+          ? sanitizeToolInput(args)
+          : Object.fromEntries(['command','path','cwd','directory'].flatMap(key =>
+            typeof args[key] === 'string' ? [[key, redactSecrets(args[key]).slice(0, 1000)]] : []));
+        const mcpIdentity = tool.source === 'mcp' && tool.mcpServerId
+          ? { mcpServerId: tool.mcpServerId, ...(tool.mcpOperation ? { mcpOperation: tool.mcpOperation } : {}) }
+          : undefined;
         flushAllBuffers();
         const safeCallId = sanitizeSafeIdentifier(input.callId);
-        emit?.({ ...event(), ...(safeCallId ? { toolCallId: safeCallId } : {}), type: 'tool:start', data: { toolName, input: visible } });
+        emit?.({ ...event(), ...(safeCallId ? { toolCallId: safeCallId } : {}), type: 'tool:start', data: { toolName, input: visible, ...(mcpIdentity ? { metadata: mcpIdentity } : {}) } });
         const result = await manager.execute(toolName, args);
-        if (signal.aborted || child.exitCode !== null || child.signalCode !== null) break;
+        if (signal.aborted || child.exitCode !== null || child.signalCode !== null) {break;}
         if (result.metadata?.policyDenied) { failure = result.error ?? 'Tool access denied'; }
         const output = redactSecrets(result.output || result.error || (result.success ? 'Done' : 'Tool failed')).slice(0, 24000);
         if (tool.source === 'mcp') {
@@ -182,27 +199,30 @@ export async function runIsolatedTurn(
           if (result.success) { unresolved.delete(key); }
           else { unresolved.set(key, toolName); }
         } else {
-          if (result.success && tool.shortName === 'fs_read' && typeof args.path === 'string') filesRead.add(args.path);
+          if (result.success && tool.shortName === 'fs_read' && typeof args.path === 'string') {filesRead.add(args.path);}
           const changes = await tracker.capture(config.sessionId, config.runId, tool.shortName, args, result);
           fileChanges.push(...changes);
           if (!tool.readOnly) { pending.record(tool.shortName, args, result.success, output, result.metadata); }
         }
-        const safeMetadata = sanitizeToolMetadata(result.metadata);
+        const safeMetadata = sanitizeToolMetadata({
+          ...(mcpIdentity ?? {}),
+          ...(result.metadata ?? {}),
+        });
         emit?.({ ...event(), ...(safeCallId ? { toolCallId: safeCallId } : {}), type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output, ...(safeMetadata ? { metadata: safeMetadata } : {}) } });
         send({ id: msg.id, result: { success: result.success, contentItems: [{ type: 'inputText', text: output }] } });
-        if (failure) break;
+        if (failure) {break;}
       } else if (msg.method && msg.id !== undefined) {
-        throw new Error('Unsupported Codex server request.');
+        send({ id: msg.id, error: { code: -32601, message: 'Unsupported Codex server request.' } });
       } else if (thread && params.threadId === thread) {
         if (msg.method === 'thread/tokenUsage/updated') {
           counts = usage.safeParse(params.tokenUsage).data?.total ?? counts;
         } else if (msg.method === 'item/agentMessage/delta' && turn && params.turnId === turn && typeof params.delta === 'string') {
-          if (lastStreamKind === 'thinking') { flushThinking(); }
+          if (lastStreamKind === 'thinking') { flushThinking(false); }
           lastStreamKind = 'text';
           const safeChunk = streamRedactor.push(params.delta);
           if (safeChunk) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: safeChunk } }); }
         } else if ((msg.method === 'item/reasoning/summaryTextDelta' || msg.method === 'item/reasoning/textDelta') && turn && params.turnId === turn && typeof params.delta === 'string') {
-          if (lastStreamKind === 'text') { flushStream(); }
+          if (lastStreamKind === 'text') { flushStream(false); }
           lastStreamKind = 'thinking';
           if (typeof params.itemId === 'string' && params.itemId) { streamedReasoningItems.add(params.itemId); }
           const safeThinking = thinkingRedactor.push(params.delta);
@@ -221,7 +241,7 @@ export async function runIsolatedTurn(
                   ? item.text
                   : '';
               if (summaryText) {
-                if (lastStreamKind === 'text') { flushStream(); }
+                if (lastStreamKind === 'text') { flushStream(false); }
                 lastStreamKind = 'thinking';
                 const safeThinking = thinkingRedactor.push(summaryText);
                 if (safeThinking) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safeThinking } }); }
@@ -231,9 +251,9 @@ export async function runIsolatedTurn(
         } else if (msg.method === 'turn/completed') {
           flushAllBuffers();
           const end = object.parse(params.turn);
-          if (!turn || end.id !== turn) throw new Error('Unexpected Codex turn.');
+          if (!turn || end.id !== turn) {throw new Error('Unexpected Codex turn.');}
           completed = end.status === 'completed';
-          if (!completed) failure = redactSecrets(String(object.safeParse(end.error).data?.message ?? 'Codex turn failed.'));
+          if (!completed) {failure = redactSecrets(String(object.safeParse(end.error).data?.message ?? 'Codex turn failed.'));}
           break;
         }
       }
@@ -244,12 +264,21 @@ export async function runIsolatedTurn(
     clearTimeout(timer);
     lines.close();
     flushAllBuffers();
-    if (signal.aborted) failure ||= 'Run stopped.';
-    if (child.exitCode === null && child.signalCode === null) terminate();
+    if (signal.aborted) {failure ||= 'Run stopped.';}
+    if (child.exitCode === null && child.signalCode === null) {terminate();}
     await closed;
+    const tailStderr = stderrRedactor.flush();
+    if (tailStderr && capturedStderr.length < MAX_STDERR_BYTES) {
+      capturedStderr += tailStderr.slice(0, MAX_STDERR_BYTES - capturedStderr.length);
+    }
     attach(null);
   }
-  if (!completed || !summary.trim()) failure ||= 'Codex did not finish with a final answer.';
+  if (!completed || !summary.trim()) {
+    const stderrHint = capturedStderr.trim().slice(-500);
+    failure ||= stderrHint
+      ? `Codex did not finish with a final answer. ${stderrHint}`
+      : 'Codex did not finish with a final answer.';
+  }
   const pendingFailure = pending.error();
   // Preserve the completed vendor explanation separately from the tool outcome.
   // Never recover output from a denied, aborted or unfinished turn.

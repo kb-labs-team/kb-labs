@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLAUDE_BACKEND_CAPABILITIES, ClaudeCodeCliRunner } from '../../src/backends/claude-cli-runner.js';
+import { CLAUDE_BACKEND_CAPABILITIES, ClaudeCodeCliRunner, normalizeClaudeMcpName } from '../../src/backends/claude-cli-runner.js';
 import type { ParsedVendorEvent } from '../../src/backends/base-cli-runner.js';
 import type { CliRunnerConfig } from '../../src/backends/types.js';
 
@@ -42,6 +42,7 @@ describe('CLAUDE_BACKEND_CAPABILITIES', () => {
     expect(CLAUDE_BACKEND_CAPABILITIES.supportsResume).toBe(true);
     expect(CLAUDE_BACKEND_CAPABILITIES.supportsModelSelection).toBe(true);
     expect(CLAUDE_BACKEND_CAPABILITIES.supportsEffortSelection).toBe(false);
+    expect(CLAUDE_BACKEND_CAPABILITIES.usageSemantics).toBe('turn');
     expect(CLAUDE_BACKEND_CAPABILITIES.supportsExecuteWithPolicy).toEqual(['full']);
   });
 });
@@ -51,7 +52,7 @@ describe('ClaudeCodeCliRunner', () => {
     const runner = makeRunner();
     expect(runner.agentId).toBe('claude-cli');
     expect(runner.exposeBuildArgs({ readOnly: false })).toEqual([
-      '-p', '--output-format', 'stream-json', '--verbose',
+      '-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions',
     ]);
     expect(runner.exposeBuildArgs({ readOnly: true, resumeVendorSessionId: 'sess-xyz' })).toEqual([
       '-p', '--output-format', 'stream-json', '--verbose',
@@ -119,6 +120,22 @@ describe('ClaudeCodeCliRunner', () => {
     }))).toEqual({ error: 'Claude Code CLI error' });
 
     expect(runner.exposeParseJsonLine(JSON.stringify({ type: 'rate_limit_event' }))).toEqual({ ignore: true });
+  });
+
+  it('parses multi-__ KB Labs MCP tool names and hyphenated MCP tool names accurately', () => {
+    expect(normalizeClaudeMcpName('mcp__kb-a1b2c3__kb-labs-steward__steward_commitment_done_set')).toEqual({
+      name: 'mcp.kb-a1b2c3.kb-labs-steward__steward_commitment_done_set',
+      metadata: { mcpServerId: 'kb-a1b2c3', mcpOperation: 'direct' },
+    });
+    expect(normalizeClaudeMcpName('mcp__kb-a1b2c3__kb-labs__logs_summary')).toEqual({
+      name: 'mcp.kb-a1b2c3.kb-labs__logs_summary',
+      metadata: { mcpServerId: 'kb-a1b2c3', mcpOperation: 'direct' },
+    });
+    expect(normalizeClaudeMcpName('mcp__github__create-pull-request')).toEqual({
+      name: 'mcp.github.create-pull-request',
+      metadata: { mcpServerId: 'github', mcpOperation: 'direct' },
+    });
+    expect(normalizeClaudeMcpName('Read')).toEqual({ name: 'Read' });
   });
 
   // case: S-413.7

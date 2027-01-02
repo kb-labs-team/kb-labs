@@ -75,6 +75,17 @@ export {
   type StudioSurfaceHostRenderer,
 } from './surface-context.js';
 export {
+  STUDIO_SYSTEM_CLIENTS,
+  StudioSystemHostProvider,
+  useStudioSystem,
+  isValidStudioSystemTarget,
+  type StudioSystemExternalMcpClient,
+  type StudioSystemTarget,
+  type StudioSystemOpenOptions,
+  type StudioSystemOpenResult,
+  type StudioSystemBridge,
+} from './system-context.js';
+export {
   useNativeAppUpdate,
   type UseNativeAppUpdateResult,
 } from './use-native-app-update.js';

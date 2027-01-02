@@ -104,9 +104,30 @@ export interface McpProposalReceipt {
   readonly createdAt: string;
 }
 
+export interface McpRunnerLeaseInput {
+  readonly runId: string;
+  readonly backendId: 'agy' | 'codex' | 'claude' | 'gemini';
+  readonly executionScope: 'all' | 'dev' | 'read-only';
+  readonly ttlMs?: number;
+}
+
+export interface McpRunnerLeaseRevokeOptions {
+  readonly runId?: string;
+}
+
+export interface McpRunnerLeaseReceipt {
+  readonly leaseId: string;
+  readonly token: string;
+  readonly expiresAt: number;
+  readonly envVarName: string;
+  readonly isolatedEnvVarName?: string;
+}
+
 export interface IMcpClient {
   listServers(): Promise<readonly McpServerSummary[]>;
   searchTools(input?: McpToolSearchInput): Promise<McpToolPage>;
   callTool(input: McpToolCallInput): Promise<McpToolCallResult>;
   proposeChange(input: McpChangeProposalInput): Promise<McpProposalReceipt>;
+  acquireRunnerLease?(input: McpRunnerLeaseInput): Promise<McpRunnerLeaseReceipt | null>;
+  revokeRunnerLease?(leaseId: string, options?: McpRunnerLeaseRevokeOptions): Promise<void>;
 }

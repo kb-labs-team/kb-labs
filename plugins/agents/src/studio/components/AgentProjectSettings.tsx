@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   UIButton, UICopyButton, UIField, UIFlex, UIInput, UISelect, UIStatusMark, UISwitch, UITag, UITypographyText, UITabs, UIList, UIListItem,
   UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISkeleton, UISkeletonDetail, UISkeletonList, UIPage, UIPageHeader, UIModal,
-  UIMarkdownEditor, useData, useMutateData, usePluginI18n, useProjectScope, useShellBack,
+  UIMarkdownEditor, useData, useMutateData, usePluginI18n, useProjectScope, useShellBack, useStudioSystem,
+  type StudioSystemExternalMcpClient,
 } from '@kb-labs/sdk/studio';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import type { ProjectSkill, InstructionFile, EffectiveInstructions, WorkspaceContextResponse } from '../../contracts/index.js';
@@ -58,9 +58,7 @@ export function AgentProjectSettings({
   workspaceContext?: WorkspaceContextQueryLike;
 }) {
   const { t } = usePluginI18n('@kb-labs/agents');
-  const navigate = useNavigate();
   useShellBack({ onBack, label: t('settings.backToChat', undefined, 'Back to chat') });
-  void navigate;
   const activeSection = VALID_SECTIONS.has(section) ? section : 'runners';
   const projectId = useProjectScope();
   const internalHarness = useAgentHarness(harnessProp ? null : projectId);
@@ -155,7 +153,9 @@ function RunnersSettings({
   workspaceContext: WorkspaceContextQueryLike;
 }) {
   const { t } = usePluginI18n('@kb-labs/agents');
-  const navigate = useNavigate();
+  const studioSystem = useStudioSystem();
+  const canOpenPersonalConnections = studioSystem.canOpen({ kind: 'account.connections', tab: 'servers' });
+  const canOpenPlatformMcp = studioSystem.canOpen({ kind: 'admin.mcp' });
   const fallbackErr = t('common.requestFailed', undefined, 'Request failed');
   const allBackends = (harness.backendsQuery.data?.backends ?? []).filter((b) => b.implemented);
   const visibleRunners = harness.securedMode
@@ -482,11 +482,22 @@ function RunnersSettings({
             />
           )}
           <div style={settingsPanelDividerStyle} className={styles.mcpLinksRow}>
-            {externalRunnerWithoutMcp && (
+            {externalRunnerWithoutMcp && studioSystem.canOpen({
+              kind: 'account.connections',
+              tab: 'connect',
+              client: externalRunnerWithoutMcp.id as StudioSystemExternalMcpClient,
+            }) && (
               <UIButton
                 size="small"
                 variant="default"
-                onClick={() => navigate(`/account/connections?tab=connect&client=${encodeURIComponent(externalRunnerWithoutMcp.id)}`)}
+                onClick={() => studioSystem.open(
+                  {
+                    kind: 'account.connections',
+                    tab: 'connect',
+                    client: externalRunnerWithoutMcp.id as StudioSystemExternalMcpClient,
+                  },
+                  { presentation: 'drawer' },
+                )}
               >
                 {t(
                   'settings.connectMcpForRunner',
@@ -495,20 +506,27 @@ function RunnersSettings({
                 )}
               </UIButton>
             )}
-            <UIButton
-              size="small"
-              variant="default"
-              onClick={() => navigate('/account/connections')}
-            >
-              {t('settings.openPersonalMcp', undefined, 'Personal MCP servers →')}
-            </UIButton>
-            <UIButton
-              size="small"
-              variant="text"
-              onClick={() => navigate('/admin/platform/mcp')}
-            >
-              {t('settings.openPlatformMcp', undefined, 'Platform MCP →')}
-            </UIButton>
+            {canOpenPersonalConnections && (
+              <UIButton
+                size="small"
+                variant="default"
+                onClick={() => studioSystem.open(
+                  { kind: 'account.connections', tab: 'servers' },
+                  { presentation: 'navigate' },
+                )}
+              >
+                {t('settings.openPersonalMcp', undefined, 'Personal MCP servers →')}
+              </UIButton>
+            )}
+            {canOpenPlatformMcp && (
+              <UIButton
+                size="small"
+                variant="text"
+                onClick={() => studioSystem.open({ kind: 'admin.mcp' }, { presentation: 'navigate' })}
+              >
+                {t('settings.openPlatformMcp', undefined, 'Platform MCP →')}
+              </UIButton>
+            )}
           </div>
         </UIStack>
       </SettingsPanel>

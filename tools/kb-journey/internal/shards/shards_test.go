@@ -83,7 +83,7 @@ func TestRepoShardsManifestCoversEverySuiteExactlyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FilterByTier(harness) failed: %v", err)
 	}
-	if len(harnessShards) != 1 || harnessShards[0].Name != "workspace-harnesses" || len(harnessShards[0].Specs) != 6 {
+	if len(harnessShards) != 1 || harnessShards[0].Name != "workspace-harnesses" || len(harnessShards[0].Specs) != 7 {
 		t.Fatalf("unexpected harness shards: %+v", harnessShards)
 	}
 	if _, err := m.FilterByTier("unknown"); err == nil {

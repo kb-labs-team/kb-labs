@@ -74,6 +74,7 @@ const COOKIE_ACCESS = "kb_access";
 const COOKIE_CSRF = "kb_csrf";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
 import { pickNativeFolder } from "./native-folder-picker.js";
+import { verifyTenantProjectOwnership } from "./project-ownership.js";
 import type { ProjectRuntimeManager } from "./project-runtime/manager.js";
 import { ProjectRuntimeError } from "./project-runtime/errors.js";
 
@@ -98,6 +99,7 @@ export interface ProjectsRoutesOptions {
   /** Injectable for tests; production opens a native chooser on the Host machine. */
   pickFolder?: () => Promise<string | null>;
   authEnabled?: boolean;
+  multiTenantHost?: boolean;
   getRbac?: () => HostRbacDeps | undefined;
 }
 
@@ -1621,6 +1623,43 @@ export function createProjectsRoutes(
         }
         try {
           const outcome = await addProject(registry, { path, name });
+          const rbac = options.getRbac?.();
+          if (rbac) {
+            const tenantId = requestAuth(request)?.namespaceId?.trim() || (authEnabled ? rbac.bootstrapTenantId : "local");
+            if (!outcome.alreadyExisted) {
+              if (tenantId) {
+                const existingAccess = await rbac.projectMemberships.getProjectAccess(tenantId, outcome.project.id);
+                if (!existingAccess || existingAccess.deleted === true) {
+                  await rbac.projectMemberships.setProjectVisibility(tenantId, outcome.project.id, "organization");
+                  if (existingAccess?.deleted === true) {
+                    rbac.pdp.clearCaches();
+                  }
+                }
+              }
+            } else if (authEnabled && tenantId) {
+              // Repeated registration of an existing project path MUST NOT grant ownership to a foreign tenant.
+              const ownedByCaller = await verifyTenantProjectOwnership(
+                {
+                  authEnabled: true,
+                  multiTenantHost: Boolean(options.multiTenantHost),
+                  bootstrapTenantId: rbac.bootstrapTenantId,
+                  getProjectById: async () => ({ project: outcome.project }),
+                  getProjectAccess: (tId, pId) => rbac.projectMemberships.getProjectAccess(tId, pId),
+                },
+                tenantId,
+                outcome.project.id,
+              );
+              if (!ownedByCaller) {
+                return sendEnvelope(
+                  reply,
+                  createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                    details: { permission: PERMISSIONS.PROJECTS_WRITE },
+                    message: "Project path is already registered to another organization.",
+                  }),
+                );
+              }
+            }
+          }
           // `status === "planned"` cannot happen: this route never passes `dryRun`.
           const summary = await showProject(registry, outcome.project.id);
           return sendData(reply, { ...toEntry(manager, summary), alreadyExisted: outcome.alreadyExisted }, outcome.alreadyExisted ? 200 : 201);
@@ -1777,6 +1816,19 @@ export function createProjectsRoutes(
         }
 
         try {
+          const rbac = options.getRbac?.();
+          if (rbac && !outcome.alreadyExisted) {
+            const tenantId = requestAuth(request)?.namespaceId?.trim() || (authEnabled ? rbac.bootstrapTenantId : "local");
+            if (tenantId) {
+              const existingAccess = await rbac.projectMemberships.getProjectAccess(tenantId, outcome.project.id);
+              if (!existingAccess || existingAccess.deleted === true) {
+                await rbac.projectMemberships.setProjectVisibility(tenantId, outcome.project.id, "organization");
+                if (existingAccess?.deleted === true) {
+                  rbac.pdp.clearCaches();
+                }
+              }
+            }
+          }
           const summary = await showProject(registry, outcome.project.id);
           return sendData(reply, toEntry(manager, summary), 201);
         } catch {

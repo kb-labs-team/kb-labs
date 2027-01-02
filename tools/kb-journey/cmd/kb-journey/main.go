@@ -1560,6 +1560,9 @@ func existingNodeHarnessForSpec(specPath, workspaceRoot string) (harnessScript s
 		strings.HasSuffix(norm, "suites/auth/plugin-perimeter-and-capabilities.journey.yaml"):
 		return filepath.Join(workspaceRoot, "tools", "kb-journey", "suites", "auth", "testdata", "yaml_live_harness.mjs"),
 			filepath.Join(workspaceRoot, "services", "gateway", "app", "dist", "index.js"), true
+	case strings.HasSuffix(norm, "suites/auth/runner-leases.journey.yaml"):
+		return filepath.Join(workspaceRoot, "tools", "kb-journey", "suites", "auth", "testdata", "runner_leases_live_harness.mjs"),
+			filepath.Join(workspaceRoot, "services", "gateway", "app", "dist", "index.js"), true
 	case strings.HasSuffix(norm, "suites/execution/distributed-nodes-and-logs.journey.yaml"):
 		return filepath.Join(workspaceRoot, "tools", "kb-journey", "suites", "execution", "testdata", "yaml_live_execution_harness.mjs"),
 			filepath.Join(workspaceRoot, "services", "host-agent", "app", "dist", "index.js"), true

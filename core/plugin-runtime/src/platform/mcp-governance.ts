@@ -9,6 +9,8 @@ import type {
   IMcpClient,
   McpChangeProposalInput,
   McpProposalReceipt,
+  McpRunnerLeaseInput,
+  McpRunnerLeaseReceipt,
   McpServerSummary,
   McpToolCallInput,
   McpToolCallResult,
@@ -253,6 +255,32 @@ export function wrapMcpClient(
         throw new Error('Platform MCP client is not configured in this runtime.');
       }
       return raw.proposeChange(input);
+    },
+
+    async acquireRunnerLease(input: McpRunnerLeaseInput): Promise<McpRunnerLeaseReceipt | null> {
+      if (!grant?.discover && !grant?.call) {
+        return deny(
+          'platform.mcp.runnerLease',
+          `Plugin "${pluginId}" lacks permissions.platform.mcp.discover or call required for runner leases.`,
+        );
+      }
+      if (!raw?.acquireRunnerLease) {
+        return null;
+      }
+      return raw.acquireRunnerLease(input);
+    },
+
+    async revokeRunnerLease(leaseId: string, options?: { runId?: string }): Promise<void> {
+      if (!grant?.discover && !grant?.call) {
+        return deny(
+          'platform.mcp.runnerLease',
+          `Plugin "${pluginId}" lacks permissions.platform.mcp.discover or call required for runner leases.`,
+        );
+      }
+      if (!raw?.revokeRunnerLease) {
+        return;
+      }
+      await raw.revokeRunnerLease(leaseId, options);
     },
   };
 }

@@ -83,6 +83,7 @@ import {
 import { createProjectRouting } from "./project-runtime/routing.js";
 import { findScheduledProjects } from "./project-runtime/workflow-schedules.js";
 import { createProjectsRoutes, buildHostPrincipalFromRequest, type HostRbacDeps } from "./projects-routes.js";
+import { verifyTenantProjectOwnership } from "./project-ownership.js";
 import {
   collectRegisteredProjectPluginManifests,
   createPluginsRoutes,
@@ -1151,6 +1152,7 @@ export async function createHostConfig(
         oauthService: mcpOAuthService,
         catalogService: mcpCatalogService,
         getGatewayOrigin: resolveGatewayOrigin,
+        getInternalSecret: () => gatewayInternalSecret,
         getPluginManifests: () => ctx.runtime.catalog.snapshot().manifests,
         getRbac: () =>
           hostRbacDeps
@@ -1238,9 +1240,21 @@ export async function createHostConfig(
               }),
           },
           persistentDocumentDatabase: Boolean(configuredDocsAdapter),
-          projectExists: async (_tenantId, projectId) => {
+          projectExists: async (tenantId, projectId) => {
             try {
-              return Boolean(await registry.getById(projectId));
+              return await verifyTenantProjectOwnership(
+                {
+                  authEnabled,
+                  multiTenantHost,
+                  bootstrapTenantId: hostRbacDeps?.bootstrapTenantId,
+                  getProjectById: (id) => registry.getById(id),
+                  getProjectAccess: hostRbacDeps?.projectMemberships
+                    ? (tId, pId) => hostRbacDeps!.projectMemberships.getProjectAccess(tId, pId)
+                    : undefined,
+                },
+                tenantId,
+                projectId,
+              );
             } catch {
               return false;
             }
@@ -1339,7 +1353,7 @@ export async function createHostConfig(
             createProjectServiceTransport(projectRouting),
           hostRoutes: combineHostRoutes(
             drainGateRoutes,
-            createProjectsRoutes({ registry, manager, authEnabled, getRbac }),
+            createProjectsRoutes({ registry, manager, authEnabled, multiTenantHost, getRbac }),
             createOnboardingRoute({ platformRoot: ctx.platformRoot }),
             pluginRegistryRoutes,
             pluginSettingsRoutes,

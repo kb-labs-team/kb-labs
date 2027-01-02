@@ -162,17 +162,12 @@ function sha256Hex8(input: string): string {
 }
 
 /**
- * Deterministic multi-project MCP server slot name: `kb-labs-<slug>-<hash8>` (<= 41 chars <= 48).
+ * Compact deterministic multi-project MCP server slot name: `kb-<hash6>` (9 chars).
+ * Keeps `mcp__kb-<hash6>__` (16 chars) + 48-char tool name strictly within the
+ * 64-character LLM tool-name API ceiling and survives project renames.
  */
-export function buildExternalMcpSlotName(projectId: string, projectName?: string): string {
-  const slug =
-    (projectName || projectId)
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 24)
-      .replace(/-+$/g, "") || "project";
-  return `kb-labs-${slug}-${sha256Hex8(projectId)}`;
+export function buildExternalMcpSlotName(projectId: string): string {
+  return `kb-${sha256Hex8(projectId).slice(0, 6)}`;
 }
 
 /**
@@ -647,6 +642,7 @@ function resolveMatchedSlot(
 function classifyStatus(input: {
   readonly installed: boolean;
   readonly matchedSlot: string | null;
+  readonly expectedSlot: string;
   readonly configuredUrl: string | null;
   readonly builtinUrl: string;
   readonly authRequired: boolean;
@@ -659,6 +655,9 @@ function classifyStatus(input: {
   }
   if (!input.matchedSlot) {
     return "not_configured";
+  }
+  if (input.matchedSlot !== input.expectedSlot) {
+    return "configured_drift";
   }
   if (input.configuredUrl !== input.builtinUrl) {
     return "configured_drift";
@@ -684,7 +683,7 @@ export async function inspectSingleExternalMcpClient(input: {
   const env = input.options?.env ?? process.env;
   const homeDir = input.options?.homeDir ?? os.homedir();
   const descriptor = CLIENT_DESCRIPTORS[input.client];
-  const slotName = buildExternalMcpSlotName(input.projectId, input.projectName);
+  const slotName = buildExternalMcpSlotName(input.projectId);
   const envVarName = buildExternalMcpEnvVarName(input.projectId, input.tokenMode);
   const binaryPath = detectCliBinary(input.client, env, homeDir, input.options?.binaryOverrides);
   const installed = binaryPath !== null;
@@ -696,6 +695,7 @@ export async function inspectSingleExternalMcpClient(input: {
   const status = classifyStatus({
     installed,
     matchedSlot,
+    expectedSlot: slotName,
     configuredUrl,
     builtinUrl: input.builtinUrl,
     authRequired: input.authRequired,
@@ -799,7 +799,7 @@ export async function installExternalMcpClient(input: {
         `${CLIENT_DESCRIPTORS[input.client].label} CLI was not found on this machine.`,
       );
     }
-    const slotName = buildExternalMcpSlotName(input.projectId, input.projectName);
+    const slotName = buildExternalMcpSlotName(input.projectId);
     const envVarName = buildExternalMcpEnvVarName(input.projectId, input.tokenMode);
     const { entries } = await readClientConfigEntries(input.client, homeDir);
 
@@ -879,7 +879,7 @@ export async function removeExternalMcpClient(input: {
         `${CLIENT_DESCRIPTORS[input.client].label} CLI was not found on this machine.`,
       );
     }
-    const slotName = buildExternalMcpSlotName(input.projectId, input.projectName);
+    const slotName = buildExternalMcpSlotName(input.projectId);
     const { entries } = await readClientConfigEntries(input.client, homeDir);
     const { matchedSlot } = resolveMatchedSlot(entries, slotName, input.projectId, input.builtinUrl);
     if (!matchedSlot) {

@@ -41,7 +41,7 @@ async function setupHost(opts: { authEnabled?: boolean; permissions?: string[]; 
   } as unknown as IProjectRegistry;
 
   const app = Fastify();
-  const permissions = opts.permissions ?? [PERMISSIONS.PLATFORM_SETTINGS_READ, PERMISSIONS.PLATFORM_SETTINGS_WRITE, PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_WRITE];
+  const permissions = opts.permissions ?? [PERMISSIONS.PLATFORM_SETTINGS_READ, PERMISSIONS.PLATFORM_SETTINGS_WRITE, PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_WRITE, PERMISSIONS.ACCOUNT_WRITE];
   const authContext: AuthContext = {
     type: 'user',
     source: opts.source ?? 'browser-session',

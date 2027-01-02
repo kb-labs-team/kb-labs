@@ -31,7 +31,7 @@ describe('S-413.1 external MCP client renderer', () => {
   // case: S-413.1
   it('renders secured configs with client-native fields and single-quoted env-var refs', () => {
     const claude = renderExternalMcpSetup('claude', url, true);
-    expect(JSON.parse(claude.config).mcpServers['kb-labs']).toEqual({
+    expect(JSON.parse(claude.config).mcpServers.kb).toEqual({
       type: 'http',
       url,
       headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
@@ -41,16 +41,16 @@ describe('S-413.1 external MCP client renderer', () => {
     expect(claude.configPathHint).toBe('.mcp.json');
 
     const gemini = renderExternalMcpSetup('gemini', url, true);
-    expect(JSON.parse(gemini.config).mcpServers['kb-labs']).toEqual({
+    expect(JSON.parse(gemini.config).mcpServers.kb).toEqual({
       httpUrl: url,
       headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
     });
     expect(gemini.command).toContain('--scope user');
-    expect(gemini.command).toContain("'Authorization: Bearer ${KB_MCP_TOKEN}'");
+    expect(gemini.command).toContain(" -H 'Authorization: Bearer ${KB_MCP_TOKEN}'");
     expect(gemini.configPathHint).toBe('.gemini/settings.json');
 
     const agy = renderExternalMcpSetup('agy', url, true);
-    expect(JSON.parse(agy.config).mcpServers['kb-labs']).toEqual({
+    expect(JSON.parse(agy.config).mcpServers.kb).toEqual({
       serverUrl: url,
       headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
     });
@@ -58,13 +58,16 @@ describe('S-413.1 external MCP client renderer', () => {
     expect(agy.configPathHint).toBe('~/.gemini/config/mcp_config.json');
 
     const codex = renderExternalMcpSetup('codex', url, true);
-    expect(codex.config).toContain('[mcp_servers.kb-labs]');
+    expect(codex.config).toContain('[mcp_servers.kb]');
     expect(codex.config).toContain('bearer_token_env_var = "KB_MCP_TOKEN"');
     expect(codex.command).toContain('--bearer-token-env-var KB_MCP_TOKEN');
     expect(codex.configPathHint).toBe('.codex/config.toml');
 
+    const codexQuoted = renderExternalMcpSetup('codex', url, true, { serverName: 'kb.dotted' });
+    expect(codexQuoted.config).toContain('[mcp_servers."kb.dotted"]');
+
     const cursor = renderExternalMcpSetup('cursor', url, true);
-    expect(JSON.parse(cursor.config).mcpServers['kb-labs']).toEqual({
+    expect(JSON.parse(cursor.config).mcpServers.kb).toEqual({
       url,
       headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
     });

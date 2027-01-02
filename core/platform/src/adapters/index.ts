@@ -214,6 +214,9 @@ export type {
   McpServerDefinitionInput,
   McpChangeProposalInput,
   McpProposalReceipt,
+  McpRunnerLeaseInput,
+  McpRunnerLeaseReceipt,
+  McpRunnerLeaseRevokeOptions,
 } from "./mcp.js";
 
 // Artifacts (plugin outputs)

@@ -38,6 +38,9 @@ import type {
   IMcpClient,
   McpChangeProposalInput,
   McpProposalReceipt,
+  McpRunnerLeaseInput,
+  McpRunnerLeaseReceipt,
+  McpRunnerLeaseRevokeOptions,
   McpServerSummary,
   McpToolCallInput,
   McpToolCallResult,
@@ -96,6 +99,8 @@ export interface PlatformMcpClientOptions {
   readonly trustedBuiltinUrl?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly proposeHandler?: (input: McpChangeProposalInput) => Promise<McpProposalReceipt>;
+  readonly acquireRunnerLeaseHandler?: (input: McpRunnerLeaseInput) => Promise<McpRunnerLeaseReceipt | null>;
+  readonly revokeRunnerLeaseHandler?: (leaseId: string, options?: McpRunnerLeaseRevokeOptions) => Promise<void>;
   /**
    * Host-side RPC delegate for the trusted project endpoint and OAuth servers
    * so raw credentials never enter `project-runtime` (ADR-0069 / S-437).
@@ -962,5 +967,22 @@ export class PlatformMcpClient implements IMcpClient {
       throw new Error("MCP proposal submission is unavailable in this execution context.");
     }
     return this.options.proposeHandler(input);
+  }
+
+  async acquireRunnerLease(input: McpRunnerLeaseInput): Promise<McpRunnerLeaseReceipt | null> {
+    if (this.options.automationContext || this.options.allowPersonalServers !== true) {
+      return null;
+    }
+    if (!this.options.acquireRunnerLeaseHandler) {
+      return null;
+    }
+    return this.options.acquireRunnerLeaseHandler(input);
+  }
+
+  async revokeRunnerLease(leaseId: string, options?: McpRunnerLeaseRevokeOptions): Promise<void> {
+    if (!this.options.revokeRunnerLeaseHandler) {
+      return;
+    }
+    await this.options.revokeRunnerLeaseHandler(leaseId, options);
   }
 }

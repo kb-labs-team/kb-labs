@@ -62,6 +62,8 @@
 }
 
 .panel {
+  min-width: 0;
+  max-width: 100%;
   background: var(--bg-secondary);
   border: 1px solid var(--border-primary);
   border-radius: 10px;
@@ -104,6 +106,8 @@
 }
 
 .panelBodyStack {
+  min-width: 0;
+  max-width: 100%;
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -320,6 +324,8 @@
 }
 
 .segmentedScroll {
+  min-width: 0;
+  width: 100%;
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;

@@ -27,11 +27,23 @@ function singleQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+function formatTomlServerHeader(serverName: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(serverName)
+    ? `[mcp_servers.${serverName}]`
+    : `[mcp_servers.${JSON.stringify(serverName)}]`;
+}
+
+export interface RenderMcpConfigOptions {
+  readonly serverName?: string;
+}
+
 export function renderMcpClientConfig(
   client: ExternalMcpClient,
   url: string,
   secured: boolean,
+  options?: RenderMcpConfigOptions,
 ): string {
+  const serverName = options?.serverName ?? 'kb';
   const headers = secured
     ? { Authorization: 'Bearer ${KB_MCP_TOKEN}' }
     : undefined;
@@ -40,7 +52,7 @@ export function renderMcpClientConfig(
     return JSON.stringify(
       {
         mcpServers: {
-          'kb-labs': { type: 'http', url, ...(headers ? { headers } : {}) },
+          [serverName]: { type: 'http', url, ...(headers ? { headers } : {}) },
         },
       },
       null,
@@ -51,7 +63,7 @@ export function renderMcpClientConfig(
     return JSON.stringify(
       {
         mcpServers: {
-          'kb-labs': { httpUrl: url, ...(headers ? { headers } : {}) },
+          [serverName]: { httpUrl: url, ...(headers ? { headers } : {}) },
         },
       },
       null,
@@ -62,7 +74,7 @@ export function renderMcpClientConfig(
     return JSON.stringify(
       {
         mcpServers: {
-          'kb-labs': { serverUrl: url, ...(headers ? { headers } : {}) },
+          [serverName]: { serverUrl: url, ...(headers ? { headers } : {}) },
         },
       },
       null,
@@ -71,13 +83,13 @@ export function renderMcpClientConfig(
   }
   if (client === 'cursor') {
     return JSON.stringify(
-      { mcpServers: { 'kb-labs': { url, ...(headers ? { headers } : {}) } } },
+      { mcpServers: { [serverName]: { url, ...(headers ? { headers } : {}) } } },
       null,
       2,
     );
   }
   return [
-    '[mcp_servers.kb-labs]',
+    formatTomlServerHeader(serverName),
     `url = ${JSON.stringify(url)}`,
     ...(secured ? ['bearer_token_env_var = "KB_MCP_TOKEN"'] : []),
   ].join('\n');
@@ -87,9 +99,12 @@ export function renderExternalMcpSetup(
   client: ExternalMcpClient,
   url: string,
   secured: boolean,
+  options?: RenderMcpConfigOptions,
 ): ExternalMcpSetup {
+  const serverName = options?.serverName ?? 'kb';
+  const quotedServer = /^[A-Za-z0-9_-]+$/.test(serverName) ? serverName : singleQuote(serverName);
   const auth = secured ? 'Bearer ${KB_MCP_TOKEN}' : 'none';
-  const config = renderMcpClientConfig(client, url, secured);
+  const config = renderMcpClientConfig(client, url, secured, options);
   const quotedUrl = singleQuote(url);
   const quotedAuthHeader = singleQuote('Authorization: Bearer ${KB_MCP_TOKEN}');
 
@@ -101,8 +116,8 @@ export function renderExternalMcpSetup(
         configPathHint: '.mcp.json',
         config,
         command: secured
-          ? `claude mcp add --scope user --transport http --header ${quotedAuthHeader} kb-labs ${quotedUrl}`
-          : `claude mcp add --scope user --transport http kb-labs ${quotedUrl}`,
+          ? `claude mcp add --scope user --transport http --header ${quotedAuthHeader} ${quotedServer} ${quotedUrl}`
+          : `claude mcp add --scope user --transport http ${quotedServer} ${quotedUrl}`,
         auth,
       };
     case 'codex':
@@ -112,8 +127,8 @@ export function renderExternalMcpSetup(
         configPathHint: '.codex/config.toml',
         config,
         command: secured
-          ? `codex mcp add kb-labs --url ${quotedUrl} --bearer-token-env-var KB_MCP_TOKEN`
-          : `codex mcp add kb-labs --url ${quotedUrl}`,
+          ? `codex mcp add ${quotedServer} --url ${quotedUrl} --bearer-token-env-var KB_MCP_TOKEN`
+          : `codex mcp add ${quotedServer} --url ${quotedUrl}`,
         auth,
       };
     case 'gemini':
@@ -123,8 +138,8 @@ export function renderExternalMcpSetup(
         configPathHint: '.gemini/settings.json',
         config,
         command: secured
-          ? `gemini mcp add --scope user --transport http --header ${quotedAuthHeader} kb-labs ${quotedUrl}`
-          : `gemini mcp add --scope user --transport http kb-labs ${quotedUrl}`,
+          ? `gemini mcp add --scope user --transport http -H ${quotedAuthHeader} ${quotedServer} ${quotedUrl}`
+          : `gemini mcp add --scope user --transport http ${quotedServer} ${quotedUrl}`,
         auth,
       };
     case 'agy':
@@ -134,8 +149,8 @@ export function renderExternalMcpSetup(
         configPathHint: '~/.gemini/config/mcp_config.json',
         config,
         command: secured
-          ? `agy mcp add --type http --header ${quotedAuthHeader} kb-labs ${quotedUrl}`
-          : `agy mcp add --type http kb-labs ${quotedUrl}`,
+          ? `agy mcp add --type http --header ${quotedAuthHeader} ${quotedServer} ${quotedUrl}`
+          : `agy mcp add --type http ${quotedServer} ${quotedUrl}`,
         auth,
       };
     case 'cursor':

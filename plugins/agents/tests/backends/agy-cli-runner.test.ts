@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   AGY_BACKEND_CAPABILITIES,
   AgyCliRunner,
+  buildCliAllowedEnv,
   clearAgyModelCacheForTests,
   listAvailableBackends,
+  normalizeAgyToolCall,
   parseAgyModelsOutput,
   resolveRunnerAccess,
   verifyCliBackend,
@@ -148,6 +150,56 @@ console.log(JSON.stringify({ event: 'result', result: { conversation_id: 'conv-e
     expect(result.success).toBe(false);
     expect(result.error).toContain('Quota exceeded');
     expect(bindingSaved).toBe(false);
+  });
+
+  it('normalizes direct eager mcp_<slot>_<tool> calls, falls back to streamed textDelta, and allows only config-dir env vars', async () => {
+    expect(normalizeAgyToolCall('mcp_kb-a1b2c3_kb-labs__logs_summary', { limit: 5 })).toEqual({
+      name: 'mcp.kb-a1b2c3.kb-labs__logs_summary',
+      input: { limit: 5 },
+      metadata: { mcpServerId: 'kb-a1b2c3', mcpOperation: 'direct' },
+    });
+
+    const filteredEnv = buildCliAllowedEnv({
+      PATH: '/usr/bin',
+      HOME: '/home/dev',
+      XDG_CONFIG_HOME: '/home/dev/.config',
+      CODEX_HOME: '/home/dev/.codex',
+      CLAUDE_CONFIG_DIR: '/home/dev/.claude',
+      KB_MCP_TOKEN: 'secret-token',
+      GATEWAY_SECRET: 'secret-gw',
+      OPENAI_API_KEY: 'sk-secret',
+    });
+    expect(filteredEnv.XDG_CONFIG_HOME).toBe('/home/dev/.config');
+    expect(filteredEnv.CODEX_HOME).toBe('/home/dev/.codex');
+    expect(filteredEnv.CLAUDE_CONFIG_DIR).toBe('/home/dev/.claude');
+    expect(filteredEnv.KB_MCP_TOKEN).toBeUndefined();
+    expect(filteredEnv.GATEWAY_SECRET).toBeUndefined();
+    expect(filteredEnv.OPENAI_API_KEY).toBeUndefined();
+
+    const dir = makeTempDir();
+    const mockBin = writeExecutable(dir, 'mock-agy-stream-only', `#!/usr/bin/env node
+console.log(JSON.stringify({ event: 'init', conversation_id: 'conv-stream' }));
+console.log(JSON.stringify({ event: 'step_update', step_update: { step_type: 'agent_response', text_delta: 'Streamed fallback answer' } }));
+console.log(JSON.stringify({ event: 'result', result: { conversation_id: 'conv-stream', status: 'SUCCESS', response: '' } }));
+`);
+    const runner = new AgyCliRunner({
+      sessionId: 'sess-s',
+      runId: 'run-s',
+      tenantId: 't1',
+      projectId: 'p1',
+      userId: 'u1',
+      workspaceId: 'checkout',
+      workingDir: dir,
+      securedMode: false,
+      mode: 'execute',
+      toolPolicyMode: 'full',
+      accessProfileId: 'all',
+      policyRevision: 1,
+      binaryPath: mockBin,
+    });
+    const result = await runner.execute('Hi');
+    expect(result.success).toBe(true);
+    expect(result.summary).toBe('Streamed fallback answer');
   });
 
   it('blocks Ask and Plan mode on AGY because controlledReadOnly=false and interactive approval is unavailable', async () => {
