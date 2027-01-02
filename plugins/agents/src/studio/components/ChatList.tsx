@@ -15,9 +15,36 @@ import {
   useUIMessage,
   useUITheme,
 } from '@kb-labs/sdk/studio';
-import type { AgentSessionInfo } from '../../contracts/index.js';
+import type { AgentSessionInfo, SearchSessionsResponse } from '../../contracts/index.js';
 import { filterChats } from '../chat-workspace';
 import styles from './ChatList.module.css';
+
+function renderHighlightedSnippet(text: string, query: string): React.ReactNode {
+  const needle = query.trim();
+  if (!needle) { return text; }
+  const lowerText = text.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  let matchIdx = lowerText.indexOf(lowerNeedle, cursor);
+  let key = 0;
+  while (matchIdx >= 0) {
+    if (matchIdx > cursor) {
+      parts.push(text.slice(cursor, matchIdx));
+    }
+    parts.push(
+      <mark key={key++} className={styles.searchMark}>
+        {text.slice(matchIdx, matchIdx + needle.length)}
+      </mark>,
+    );
+    cursor = matchIdx + needle.length;
+    matchIdx = lowerText.indexOf(lowerNeedle, cursor);
+  }
+  if (cursor < text.length) {
+    parts.push(text.slice(cursor));
+  }
+  return parts;
+}
 
 type Chat = AgentSessionInfo & { pinned?: boolean; archived?: boolean; unread?: boolean; runStatus?: string };
 type HubFilter = 'all' | 'mine' | 'automations' | 'attention';
@@ -68,6 +95,7 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
   const [hovered, setHovered] = useState<string | null>(null);
   const [messageApi, holder] = useUIMessage();
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [filter, setFilter] = useState<HubFilter>('all');
   const [archived, setArchived] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -75,6 +103,24 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
   const [renameError, setRenameError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<Chat | null>(null);
   const markingRead = useRef<string | null>(null);
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed.length < 2) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedSearch(trimmed), 220);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const useServerSearch = debouncedSearch.length >= 2;
+  const searchQuery = useData<SearchSessionsResponse>(
+    useServerSearch
+      ? `/v1/plugins/agents/sessions/search?q=${encodeURIComponent(debouncedSearch)}&archived=${archived}&limit=30`
+      : '',
+    { enabled: useServerSearch, staleTime: 10_000 },
+  );
 
   const { data, isLoading, isError, refetch } = useData<{ sessions: Chat[] }>(
     '/v1/plugins/agents/sessions?limit=1000', { pollingMs: 15000 });
@@ -152,6 +198,18 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
   }, [selected, data, read.mutateAsync, refetch, messageApi]);
 
   const rawSessions = data?.sessions ?? [];
+  const sessionsById = useMemo(() => new Map(rawSessions.map((item) => [item.id, item])), [rawSessions]);
+  const visibleSearchMatches = useMemo(() => {
+    const matches = searchQuery.data?.matches ?? [];
+    if (archived || filter === 'all') { return matches; }
+    return matches.filter((match) => {
+      const chat = sessionsById.get(match.sessionId);
+      if (!chat) { return false; }
+      if (filter === 'mine') { return isMine(chat); }
+      if (filter === 'automations') { return isAutomation(chat); }
+      return needsAction(chat);
+    });
+  }, [searchQuery.data?.matches, archived, filter, sessionsById]);
   const chats = useMemo(() => {
     const searched = filterChats(rawSessions, search, archived);
     if (archived) { return searched; }
@@ -304,6 +362,64 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
             <UIButton size="small" onClick={() => void refetch()}>{t('chatList.retry', undefined, 'Retry chats')}</UIButton>
           </div>
         )}
+        {useServerSearch ? (
+          <div className={styles.searchResults} aria-label={t('chatList.searchResultsAria', undefined, 'Search results')}>
+            {searchQuery.isLoading && (
+              <div className={styles.skeletonWrap} aria-label={t('chatList.searching', undefined, 'Searching chats…')}>
+                <UISkeleton active lines={3} />
+              </div>
+            )}
+            {searchQuery.isError && (
+              <div className={styles.emptyWrap}>
+                <UITypographyText type="secondary">
+                  {t('chatList.searchError', undefined, 'Search failed')}
+                </UITypographyText>
+                <UIButton size="small" variant="link" onClick={() => void searchQuery.refetch()}>
+                  {t('common.retry', undefined, 'Retry')}
+                </UIButton>
+              </div>
+            )}
+            {!searchQuery.isLoading && !searchQuery.isError && !visibleSearchMatches.length && (
+              <div className={styles.emptyWrap}>
+                <UITypographyText type="secondary">
+                  {t('chatList.emptySearch', undefined, 'No chats match your search')}
+                </UITypographyText>
+                <UIButton size="small" variant="link" onClick={() => setSearch('')}>
+                  {t('chatList.clearSearch', undefined, 'Clear search')}
+                </UIButton>
+              </div>
+            )}
+            {!searchQuery.isLoading && !searchQuery.isError && visibleSearchMatches.map((match) => {
+              const title = match.name || match.task || t('chatList.untitled', undefined, 'Untitled');
+              const isSelected = !settingsSelected && selected === match.sessionId;
+              const matchFieldLabel = match.matchField === 'title'
+                ? t('chatList.matchTitle', undefined, 'Title')
+                : match.matchField === 'task'
+                  ? t('chatList.matchTask', undefined, 'Task')
+                  : t('chatList.matchMessage', undefined, 'Message');
+              return (
+                <button
+                  key={`${match.sessionId}:${match.turnId ?? match.matchField}`}
+                  type="button"
+                  className={styles.searchResultItem}
+                  style={{
+                    background: isSelected ? token.colorFillSecondary : undefined,
+                  }}
+                  onClick={() => onSelect(match.sessionId)}
+                >
+                  <div className={styles.searchResultHead}>
+                    <span className={styles.searchResultTitle}>{title}</span>
+                    <span className={styles.searchResultField}>{matchFieldLabel}</span>
+                  </div>
+                  <div className={styles.searchResultSnippet}>
+                    {renderHighlightedSnippet(match.matchSnippet, debouncedSearch)}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+        <>
         {!showSkeleton && !(isError && !rawSessions.length) && !chats.length && (
           <div className={styles.emptyWrap}>
             <UITypographyText type="secondary">
@@ -465,6 +581,8 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
             })}
           </section>
         ))}
+        </>
+        )}
       </div>
 
       <div className={styles.footer} style={{ borderTop: `1px solid ${token.colorBorderSecondary}`, background: token.colorBgContainer }}>

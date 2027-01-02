@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { StudioSurfaceDescriptor } from '@kb-labs/sdk/studio';
+import type { FileLineRange } from '../workspace-link';
 import { useAgentInspector, type InspectorTab } from './useAgentInspector';
 
 export type CoreInspectorTabId = InspectorTab;
@@ -21,7 +22,8 @@ export type WorkspaceTab =
   | { id: 'runs'; kind: 'runs' }
   | { id: 'context'; kind: 'context' }
   | { id: `agent:${string}`; kind: 'agent'; agent: AgentTabSnapshot }
-  | { id: `surface:${string}`; kind: 'surface'; instanceId: string; descriptor: StudioSurfaceDescriptor };
+  | { id: `surface:${string}`; kind: 'surface'; instanceId: string; descriptor: StudioSurfaceDescriptor }
+  | { id: `file:${string}`; kind: 'file'; path: string; highlightLines?: FileLineRange };
 
 export interface SessionTabState {
   tabs: WorkspaceTab[];
@@ -49,6 +51,10 @@ export function agentTabId(runId: string): `agent:${string}` {
 
 export function surfaceTabId(instanceId: string): `surface:${string}` {
   return `surface:${instanceId}`;
+}
+
+export function fileTabId(filePath: string): `file:${string}` {
+  return `file:${filePath}`;
 }
 
 export function addOrUpdateTab(state: SessionTabState, nextTab: WorkspaceTab): SessionTabState {
@@ -188,6 +194,23 @@ export function useWorkspaceTabs(sessionId: string | null) {
     }
   }, [inspector, updateSession]);
 
+  const openFileTab = useCallback((filePath: string, highlightLines?: FileLineRange) => {
+    const sid = sessionIdRef.current;
+    if (!sid) { return; }
+    const id = fileTabId(filePath);
+    updateSession(sid, (state) =>
+      addOrUpdateTab(state, {
+        id,
+        kind: 'file',
+        path: filePath,
+        ...(highlightLines ? { highlightLines } : {}),
+      }),
+    );
+    if (!inspector.isOpen) {
+      inspector.openTab('changes');
+    }
+  }, [inspector, updateSession]);
+
   const selectTab = useCallback((tabId: string) => {
     const sid = sessionIdRef.current;
     if (!sid) { return; }
@@ -267,6 +290,7 @@ export function useWorkspaceTabs(sessionId: string | null) {
     openCoreTab,
     openAgentTab,
     openSurfaceTab,
+    openFileTab,
     selectTab,
     closeTab,
     collapsePane,

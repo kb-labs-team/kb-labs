@@ -347,6 +347,19 @@ export const ContextHistory = {
   copySummary(root: string, id: string, summary: ContextSummary): Promise<void> {
     return change(root, id, state => { state.summary = summary; });
   },
+  invalidateSummaryFromSequence(root: string, id: string, fromSequence: number): Promise<boolean> {
+    return change(root, id, state => {
+      if (state.summary && state.summary.throughSequence >= fromSequence) {
+        delete state.summary;
+        delete state.proposal;
+        return true;
+      }
+      if (state.proposal && state.proposal.throughSequence >= fromSequence) {
+        delete state.proposal;
+      }
+      return false;
+    });
+  },
   recordUsage(root: string, id: string, usage: UsageRecord): Promise<void> {
     return change(root, id, state => { (state.usage ??= []).push(usage); });
   },

@@ -5,14 +5,25 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   useData, useMutateData, useWebSocket, usePluginI18n,
   UIInput, UIInputTextArea, UIDropzone, UIButton, UIDropdown, UIPopover, UIModal, useUIMessage, useProjectScope,
-  UISegmented, UISwitch, UITypographyText, UIIcon, UITooltip, useUITheme,
+  UISegmented, UISwitch, UITag, UITypographyText, UIIcon, UITooltip, useUITheme,
   type StudioSurfaceAttention,
   type StudioSurfaceDescriptor,
 } from '@kb-labs/sdk/studio';
 import type { WebSocketStatus } from '@kb-labs/sdk/studio';
 import { initialQueue, updateQueue, updateCorrection, type CorrectionState } from '../control-state';
 import { initialRunRecovery, reduceRunRecovery, type StopOutcome } from '../run-recovery';
-import { attachmentKind, draftKey, readAttachment, readDraft, writeDraft, type DraftAttachment } from '../chat-workspace';
+import {
+  MAX_ATTACHMENTS_PER_DRAFT,
+  MAX_ATTACHMENT_BYTES,
+  attachmentKind,
+  draftKey,
+  fileToBase64,
+  formatBytes,
+  inferAttachmentMime,
+  readDraft,
+  writeDraft,
+  type DraftAttachment,
+} from '../chat-workspace';
 import { ContextInspector } from '../components/ContextInspector';
 import { SLASH_COMMANDS, resolveSlashCommand, parseSlashCommand, type SlashCommandDescriptor } from '../../shared/slash-commands';
 import { WorkspaceControls, WorkspaceChoice, type WorkspaceOptions, type ToolAccess, type ThreadAccessProfileOption } from '../components/WorkspaceControls';
@@ -34,12 +45,33 @@ import { useWorkspaceContext } from '../hooks/useWorkspaceContext';
 import { useAgentPopoverMutex } from '../hooks/useAgentPopoverMutex';
 import { useAgentHotkeys } from '../hooks/useAgentHotkeys';
 import { useWorkspaceTabs, type AgentTabSnapshot, type CoreInspectorTabId } from '../hooks/useWorkspaceTabs';
+import { WorkspaceFileOpenerProvider } from '../components/WorkspaceMarkdown';
+import type { FileLineRange } from '../workspace-link';
 import { ComposerDock, extractSwarmDockWave } from '../components/ComposerDock';
 import { OnboardingCard } from '../components/OnboardingCard';
+import { PlanApprovalCard } from '../components/PlanApprovalCard';
+import { PlanReview } from '../components/PlanReview';
 import { RightInspector } from '../components/RightInspector';
 import { isSafeStudioRelativePath } from '../../mcp/client/surface-guard.js';
 import type { SessionNetDiffResponse } from '../../rest/handlers/session-net-diff-handler.js';
-import type { AgentSessionInfo, SessionRunsResponse, SessionToolApprovalsResponse, Turn, AgentResponseMode, ServerMessage, CorrectionResponse, QueueMutationResult } from '../../contracts/index.js';
+import type {
+  AgentContextRef,
+  AgentSessionInfo,
+  EditRerunTurnRequest,
+  EditRerunTurnResponse,
+  SessionRunsResponse,
+  SessionToolApprovalsResponse,
+  TaskPlan,
+  Turn,
+  AgentResponseMode,
+  ServerMessage,
+  CorrectionResponse,
+  QueueMutationResult,
+  UploadAttachmentRequest,
+  UploadAttachmentResponse,
+  WorkspaceMentionItem,
+  WorkspaceMentionsResponse,
+} from '../../contracts/index.js';
 import styles from './AgentsPage.module.css';
 
 
@@ -341,6 +373,11 @@ function AgentsPage() {
   const handleOpenSurface = useCallback((descriptor: StudioSurfaceDescriptor) => {
     workspaceTabs.openSurfaceTab(descriptor);
   }, [workspaceTabs]);
+  const handleOpenFile = useCallback((filePath: string, highlightLines?: FileLineRange) => {
+    workspaceTabs.openFileTab(filePath, highlightLines);
+  }, [workspaceTabs]);
+  const [fileRefreshNonce, setFileRefreshNonce] = useState(0);
+  const prevRunningRef = useRef(false);
   const [backendId, setBackendId] = useState<string>('native');
   const [externalModel, setExternalModel] = useState<string | undefined>(undefined);
   const [externalEffort, setExternalEffort] = useState<string | undefined>(undefined);
@@ -446,9 +483,14 @@ function AgentsPage() {
     return () => document.removeEventListener('keydown', onKey, true);
   }, [settingsView, searchParams, setSearchParams]);
   const [attachments, setAttachments] = useState<DraftAttachment[]>(() => readDraft(draftKey(projectId, currentSessionId)).attachments);
+  const [contextRefs, setContextRefs] = useState<AgentContextRef[]>(() => readDraft(draftKey(projectId, currentSessionId)).contextRefs ?? []);
+  const [debouncedMentionQuery, setDebouncedMentionQuery] = useState<string | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
+  const [planModalOpen, setPlanModalOpen] = useState(false);
   useEffect(() => {
-    writeDraft(draftKey(projectId, currentSessionId), { text: task, attachments });
-  }, [projectId, currentSessionId, task, attachments]);
+    writeDraft(draftKey(projectId, currentSessionId), { text: task, attachments, contextRefs });
+  }, [projectId, currentSessionId, task, attachments, contextRefs]);
   const [queue, setQueue] = useState(() => initialQueue(currentSessionId));
   const [correction, setCorrection] = useState<CorrectionState>();
   const submittingControl = useRef(false);
@@ -618,6 +660,75 @@ function AgentsPage() {
   const wsUrl = currentSessionId ? buildAgentWsUrl(currentSessionId) : null;
 
   const startRunMutation = useMutateData<RunRequest, RunResponse>('/v1/plugins/agents/run', 'POST');
+  const uploadAttachmentMutation = useMutateData<UploadAttachmentRequest, UploadAttachmentResponse>(
+    '/v1/plugins/agents/attachments',
+    'POST',
+  );
+  const deleteAttachmentMutation = useMutateData<{ attachmentId: string }, { deleted: true }>(
+    (input) => `/v1/plugins/agents/attachments/${input.attachmentId}`,
+    { method: 'DELETE', mapBody: () => undefined },
+  );
+  const editRerunMutation = useMutateData<
+    { sessionId: string; turnId: string; body: EditRerunTurnRequest },
+    EditRerunTurnResponse
+  >(
+    (input) => `/v1/plugins/agents/sessions/${input.sessionId}/turns/${input.turnId}/edit-rerun`,
+    { method: 'POST', mapBody: (input) => input.body },
+  );
+  const activeMentionMatch = !suggestionsOpen ? /(?:^|\s)@([^\s@]{0,120})$/.exec(task) : null;
+  const activeMentionQuery = activeMentionMatch ? activeMentionMatch[1]! : null;
+  useEffect(() => {
+    if (activeMentionQuery === null) {
+      setDebouncedMentionQuery(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedMentionQuery(activeMentionQuery), 150);
+    return () => window.clearTimeout(timer);
+  }, [activeMentionQuery]);
+  const mentionsUrl = debouncedMentionQuery !== null
+    ? `/v1/plugins/agents/workspace/mentions?q=${encodeURIComponent(debouncedMentionQuery)}${currentSessionId ? `&sessionId=${encodeURIComponent(currentSessionId)}` : ''}`
+    : '';
+  const mentionsQuery = useData<WorkspaceMentionsResponse>(mentionsUrl, {
+    enabled: debouncedMentionQuery !== null && !mentionDismissed,
+    staleTime: 10_000,
+  });
+  const mentionItems: WorkspaceMentionItem[] = activeMentionQuery !== null && !mentionDismissed
+    ? (mentionsQuery.data?.items ?? [])
+    : [];
+  const mentionsOpen = Boolean(activeMentionQuery !== null && !mentionDismissed && mentionItems.length > 0 && !suggestionsOpen);
+  const sessionPlanQuery = useData<{ plan: TaskPlan | null; revision?: string; specMarkdown?: string }>(
+    currentSessionId ? `/v1/plugins/agents/sessions/${currentSessionId}/plan` : '',
+    { enabled: Boolean(currentSessionId), staleTime: 5_000 },
+  );
+  useEffect(() => {
+    if (mentionsOpen) {
+      setSwarmRosterOpen(false);
+      popovers.closeAll();
+    }
+  }, [mentionsOpen, popovers]);
+  useEffect(() => {
+    if (!mentionsOpen || !mentionItems.length) { return; }
+    const list = document.getElementById('agent-mention-options');
+    const selected = document.getElementById(`agent-mention-${mentionIndex % mentionItems.length}`);
+    if (list && selected) {
+      const bounds = list.getBoundingClientRect();
+      const item = selected.getBoundingClientRect();
+      if (item.bottom > bounds.bottom) { list.scrollTop += item.bottom - bounds.bottom; }
+      else if (item.top < bounds.top) { list.scrollTop -= bounds.top - item.top; }
+    }
+  }, [mentionsOpen, mentionIndex, mentionItems.length]);
+  const selectMention = useCallback((item: WorkspaceMentionItem) => {
+    setTask((prev) => prev.replace(/(^|\s)@[^\s@]{0,120}$/, '$1'));
+    setContextRefs((prev) => {
+      if (prev.some((r) => r.kind === item.kind && r.value === item.value) || prev.length >= 10) {
+        return prev;
+      }
+      return [...prev, { kind: item.kind, value: item.value, label: item.label }];
+    });
+    setMentionDismissed(false);
+    setMentionIndex(0);
+    focusComposer();
+  }, []);
   const stopMutation = useMutateData<StopRequest, { stopped: boolean; runId: string; finalStatus: StopOutcome }>(
     currentRunId ? `/v1/plugins/agents/run/${currentRunId}/stop` : '/v1/plugins/agents/run/noop/stop',
     'POST',
@@ -818,6 +929,10 @@ function AgentsPage() {
     const draft = readDraft(draftKey(projectId, sessionId));
     setTask(draft.text);
     setAttachments(draft.attachments);
+    setContextRefs(draft.contextRefs ?? []);
+    setMentionDismissed(false);
+    setMentionIndex(0);
+    setPlanModalOpen(false);
     setOptimisticTurns(new Map());
     setReducerState(createInitialState());
     setHasSnapshot(false);
@@ -830,6 +945,7 @@ function AgentsPage() {
     onTogglePlanMode: () => setAgentMode(prev => prev === 'plan' ? 'execute' : 'plan'),
     onEscapeLayer: () => {
       if (suggestionsOpen) { setSuggestionsDismissed(true); return true; }
+      if (mentionsOpen) { setMentionDismissed(true); return true; }
       if (swarmRosterOpen) { setSwarmRosterOpen(false); return true; }
       if (popovers.activePopover) { popovers.closeAll(); return true; }
       if (helpOpen) { setHelpOpen(false); return true; }
@@ -885,15 +1001,17 @@ function AgentsPage() {
 
   const handleStart = useCallback(async () => {
     if (!task.trim() && !attachments.length) { return; }
-    if (attachments.some(file => attachmentKind(file.mimeType) !== 'text')) {
-      messageApi.error(t('page.imageUnavailableSend', undefined, 'Image input is unavailable for this model. Remove the image before sending.'));
+    if (attachments.some(file => file.uploading)) {
+      messageApi.info(t('page.msg.attachmentsUploading', undefined, 'Wait for attachments to finish uploading.'));
       return;
     }
+    const readyAttachments = attachments.filter((file): file is DraftAttachment & { attachmentId: string } => Boolean(file.attachmentId));
     const userMessage = task.trim() || t('page.reviewAttachedFiles', undefined, 'Review attached files');
     jumpToLatest();
-    const originalDraft = { text: task, attachments };
+    const originalDraft = { text: task, attachments, contextRefs };
     setTask('');
     setAttachments([]);
+    setContextRefs([]);
     const version = selectionVersion.current;
     dispatchRun({ type: 'starting', sessionId: currentSessionId });
     setCorrection(undefined);
@@ -907,7 +1025,21 @@ function AgentsPage() {
       completedAt: new Date().toISOString(),
       status: 'completed',
       steps: [{ type: 'text', id: 'opt-1', timestamp: new Date().toISOString(), content: userMessage, role: 'user' }],
-      metadata: { agentId: 'user', clientId },
+      metadata: {
+        agentId: 'user',
+        clientId,
+        ...(readyAttachments.length ? {
+          attachments: readyAttachments.map((file) => ({
+            id: file.attachmentId,
+            name: file.name,
+            mimeType: file.mimeType,
+            kind: file.kind,
+            sizeBytes: file.sizeBytes,
+            sha256: file.sha256 ?? '',
+          })),
+        } : {}),
+        ...(contextRefs.length ? { contextRefs } : {}),
+      },
     };
     setOptimisticTurns((prev) => new Map(prev).set(clientId, optimisticTurn));
 
@@ -933,10 +1065,8 @@ function AgentsPage() {
         responseMode,
         mode: agentMode,
         clientId,
-        attachments: attachments.map(file => ({
-          name: file.name, mimeType: 'text/plain',
-          dataUrl: file.dataUrl.replace(/^data:text\/markdown;/, 'data:text/plain;'),
-        })),
+        ...(readyAttachments.length ? { attachmentIds: readyAttachments.map((file) => file.attachmentId) } : {}),
+        ...(contextRefs.length ? { contextRefs } : {}),
       });
 
       if (version !== selectionVersion.current) { return; }
@@ -969,12 +1099,13 @@ function AgentsPage() {
       });
       setTask(prev => prev || originalDraft.text);
       setAttachments(prev => prev.length ? prev : originalDraft.attachments);
+      setContextRefs(prev => prev.length ? prev : originalDraft.contextRefs);
       dispatchRun({ type: 'start-failed', sessionId: currentSessionId });
       messageApi.error(t('page.msg.failedStart', { message: error instanceof Error ? error.message : String(error) }, `Failed to start: ${error instanceof Error ? error.message : String(error)}`));
     }
   }, [
     task, agentId, currentSessionId, tier, modelSettings.effort, workspace, toolAccess, accessProfile, backendId, externalModel, externalEffort, enableEscalation,
-    responseMode, agentMode, setSearchParams, startRunMutation, messageApi, attachments, jumpToLatest, t,
+    responseMode, agentMode, setSearchParams, startRunMutation, messageApi, attachments, contextRefs, jumpToLatest, t,
   ]);
 
   const handleResumeQuota = useCallback(async () => {
@@ -1089,19 +1220,79 @@ function AgentsPage() {
 
   const addFiles = async (files: FileList | File[]) => {
     const version = selectionVersion.current;
-    const accepted: DraftAttachment[] = [];
-    for (const file of Array.from(files)) {
-      if (attachmentKind(file.type) === 'unsupported' || file.size > 1024 * 1024) {
-        messageApi.error(t('page.msg.fileTooLarge', { name: file.name }, `${file.name}: only text or image files up to 1 MB can be attached`));
+    const incoming = Array.from(files);
+    const availableSlots = Math.max(0, MAX_ATTACHMENTS_PER_DRAFT - attachments.length);
+    for (const file of incoming.slice(0, availableSlots)) {
+      const mimeType = inferAttachmentMime(file);
+      const kind = attachmentKind(mimeType);
+      if (kind === 'unsupported' || file.size === 0 || file.size > MAX_ATTACHMENT_BYTES) {
+        messageApi.error(
+          t(
+            'page.msg.fileTooLarge',
+            { name: file.name },
+            `${file.name}: supported images, PDFs, or text files up to 5 MB only.`,
+          ),
+        );
         continue;
       }
-      try { accepted.push(await readAttachment(file)); }
-      catch { messageApi.error(t('page.msg.fileReadError', { name: file.name }, `Could not read ${file.name}`)); }
-    }
-    if (version === selectionVersion.current) {
-      setAttachments(prev => [...prev, ...accepted].slice(0, 5));
+      const localId = crypto.randomUUID();
+      let encoded: { contentBase64: string; previewUrl?: string };
+      try {
+        encoded = await fileToBase64(file, kind);
+      } catch {
+        messageApi.error(t('page.msg.fileReadError', { name: file.name }, `Could not read ${file.name}`));
+        continue;
+      }
+      if (version !== selectionVersion.current) { return; }
+      const optimistic: DraftAttachment = {
+        id: localId,
+        name: file.name,
+        mimeType,
+        kind,
+        sizeBytes: file.size,
+        previewUrl: encoded.previewUrl,
+        uploading: true,
+      };
+      setAttachments((prev) => [...prev, optimistic].slice(0, MAX_ATTACHMENTS_PER_DRAFT));
+      try {
+        const uploaded = await uploadAttachmentMutation.mutateAsync({
+          name: file.name,
+          mimeType,
+          contentBase64: encoded.contentBase64,
+          ...(currentSessionId ? { sessionId: currentSessionId } : {}),
+        });
+        if (version !== selectionVersion.current) { return; }
+        setAttachments((prev) =>
+          prev.map((item) =>
+            item.id === localId
+              ? {
+                  ...item,
+                  attachmentId: uploaded.attachment.id,
+                  sizeBytes: uploaded.attachment.sizeBytes,
+                  sha256: uploaded.attachment.sha256,
+                  uploading: false,
+                }
+              : item,
+          ),
+        );
+      } catch (error) {
+        if (version !== selectionVersion.current) { return; }
+        setAttachments((prev) => prev.filter((item) => item.id !== localId));
+        messageApi.error(
+          error instanceof Error
+            ? error.message
+            : t('page.msg.fileUploadError', { name: file.name }, `Could not upload ${file.name}`),
+        );
+      }
     }
   };
+
+  const removeAttachment = useCallback((file: DraftAttachment) => {
+    setAttachments((prev) => prev.filter((item) => item.id !== file.id));
+    if (file.attachmentId) {
+      void deleteAttachmentMutation.mutateAsync({ attachmentId: file.attachmentId }).catch(() => undefined);
+    }
+  }, [deleteAttachmentMutation]);
 
   const handleCorrection = async () => {
     if (submittingControl.current) { return; }
@@ -1165,6 +1356,20 @@ function AgentsPage() {
       }
       if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
         e.preventDefault(); selectSuggestion(suggestionIndex % suggestionCount); return;
+      }
+    }
+    if (mentionsOpen) {
+      if (e.key === 'Escape') { e.preventDefault(); setMentionDismissed(true); return; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionIndex((idx) => (idx + (e.key === 'ArrowDown' ? 1 : -1) + mentionItems.length) % mentionItems.length);
+        return;
+      }
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+        e.preventDefault();
+        const chosen = mentionItems[mentionIndex % mentionItems.length];
+        if (chosen) { selectMention(chosen); }
+        return;
       }
     }
     if (e.key === 'Enter' && !e.shiftKey && !startRunMutation.isLoading) {
@@ -1310,8 +1515,9 @@ function AgentsPage() {
     if (currentSessionId && prev === 'running' && runStatus !== 'running') {
       void netDiffDockQuery.refetch?.();
       void sessionRunsDockQuery.refetch?.();
+      void sessionPlanQuery.refetch?.();
     }
-  }, [currentSessionId, runStatus, netDiffDockQuery.refetch, sessionRunsDockQuery.refetch]);
+  }, [currentSessionId, runStatus, netDiffDockQuery.refetch, sessionRunsDockQuery.refetch, sessionPlanQuery.refetch]);
   const swarmWave = useMemo(
     () => extractSwarmDockWave(turns, sessionRunsDockQuery.data?.runs),
     [turns, sessionRunsDockQuery.data?.runs],
@@ -1376,12 +1582,71 @@ function AgentsPage() {
     && backendId === 'native'
     && !harness.detectedCliHarness,
   );
+  const hasUploadingAttachments = attachments.some((file) => file.uploading);
   const canSend = (!!task.trim() || attachments.length > 0)
+    && !hasUploadingAttachments
     && !startRunMutation.isLoading
     && !llmUnconfigured
     && !runnerPolicyIncompatible
     && !runnerReadOnlyIncompatible
     && !quotaExhausted;
+
+  const handleEditRerunTurn = useCallback(async (targetTurn: Turn, nextTask: string) => {
+    if (!currentSessionId) { return; }
+    try {
+      const existingAttachmentIds = targetTurn.metadata?.attachments?.map((a) => a.id);
+      const existingContextRefs = targetTurn.metadata?.contextRefs;
+      const response = await editRerunMutation.mutateAsync({
+        sessionId: currentSessionId,
+        turnId: targetTurn.id,
+        body: {
+          task: nextTask,
+          ...(existingAttachmentIds?.length ? { attachmentIds: existingAttachmentIds } : {}),
+          ...(existingContextRefs?.length ? { contextRefs: existingContextRefs } : {}),
+          toolPolicy: { mode: toolAccess },
+          tier,
+          effort: modelSettings.effort,
+          backendId: backendId as RunRequest['backendId'],
+          ...(backendId !== 'native' && externalModel ? { model: externalModel } : {}),
+          ...(backendId !== 'native' && externalEffort ? { backendEffort: externalEffort } : {}),
+          responseMode,
+          enableEscalation,
+        },
+      });
+      dispatchRun({ type: 'started', sessionId: response.sessionId, runId: response.runId });
+      setReducerState((prev) => {
+        const nextTurns = new Map<string, Turn>();
+        for (const [id, tItem] of prev.turnsById.entries()) {
+          if (tItem.sequence < targetTurn.sequence || tItem.metadata?.runId === response.runId) {
+            nextTurns.set(id, tItem);
+          }
+        }
+        nextTurns.set(response.userTurn.id, response.userTurn);
+        return { ...prev, turnsById: nextTurns };
+      });
+    } catch (error) {
+      messageApi.error(
+        error instanceof Error
+          ? error.message
+          : t('conversation.editTurnError', undefined, 'Could not edit and rerun message'),
+      );
+      throw error;
+    }
+  }, [
+    currentSessionId,
+    editRerunMutation,
+    toolAccess,
+    tier,
+    modelSettings.effort,
+    backendId,
+    externalModel,
+    externalEffort,
+    responseMode,
+    enableEscalation,
+    refetchTurns,
+    messageApi,
+    t,
+  ]);
 
   const handleRetryTurn = useCallback((failedTurn: Turn) => {
     const failedIndex = turns.findIndex(item => item.id === failedTurn.id);
@@ -1404,9 +1669,17 @@ function AgentsPage() {
   const skillsGroupLabel = t('page.groupSkills', undefined, 'Skills');
   const jumpToLatestLabel = t('page.jumpToLatest', undefined, 'Jump to latest');
 
+  useEffect(() => {
+    if (prevRunningRef.current && !isRunning) {
+      setFileRefreshNonce((n) => n + 1);
+    }
+    prevRunningRef.current = isRunning;
+  }, [isRunning]);
+
   return (
     <div className={styles.pageRoot}>
       {contextHolder}
+      <WorkspaceFileOpenerProvider onOpenFile={handleOpenFile}>
       <div className={styles.pageRow}>
       <main className={`${styles.mainPane} ${settingsView ? '' : currentSessionId ? styles.mainSession : styles.mainCentered}`}>
       {settingsView ? <AgentProjectSettings onBack={returnToChat}
@@ -1487,6 +1760,8 @@ function AgentsPage() {
             isError={!!currentSessionId && turnsError}
             onRetry={() => void refetchTurns()}
             onRetryTurn={handleRetryTurn}
+            onEditRerunTurn={handleEditRerunTurn}
+            canEditTurns={runStatus !== 'running' && runStatus !== 'stopping' && !selectedIsAutomation}
             onInsertDraft={handleInsertDraft}
             onOpenSurface={handleOpenSurface}
             onInspectRun={handleInspectRun}
@@ -1542,6 +1817,34 @@ function AgentsPage() {
         </UITypographyText>}
       </div>
       <McpProposals sessionId={currentSessionId} />
+      {currentSessionId && sessionPlanQuery.data?.plan && sessionPlanQuery.data.revision
+        && (sessionPlanQuery.data.plan.status === 'draft'
+          || sessionPlanQuery.data.plan.status === 'approved'
+          || sessionPlanQuery.data.plan.status === 'spec_ready') && (
+          <PlanApprovalCard
+            sessionId={currentSessionId}
+            plan={sessionPlanQuery.data.plan}
+            revision={sessionPlanQuery.data.revision}
+            specMarkdown={sessionPlanQuery.data.specMarkdown}
+            disabled={isRunning || selectedIsAutomation}
+            access={toolAccess}
+            model={modelSettings}
+            onStarted={(runId) => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })}
+            onChanged={() => void sessionPlanQuery.refetch?.()}
+            onOpenFullPlan={() => setPlanModalOpen(true)}
+          />
+        )}
+      {currentSessionId && planModalOpen && (
+        <PlanReview
+          sessionId={currentSessionId}
+          disabled={isRunning || selectedIsAutomation}
+          access={toolAccess}
+          model={modelSettings}
+          open={planModalOpen}
+          onOpenChange={setPlanModalOpen}
+          onStarted={(runId) => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })}
+        />
+      )}
       {projectId && currentSessionId && offeredPlugin && lastTurn?.completedAt && <LocalPluginOffer
         key={[projectId, currentSessionId, lastTurn.id].join('/')}
         projectId={projectId} slug={offeredPlugin}
@@ -1646,7 +1949,7 @@ function AgentsPage() {
             </div>
           )}
           <UIDropzone label={t('page.dropzoneLabel', undefined, 'Drop files to attach')} disabled={runStatus === 'stopping'}
-            accept="text/plain,text/markdown,image/png,image/jpeg,image/webp" multiple
+            accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,text/markdown,application/json,text/csv,.ts,.tsx,.js,.jsx,.yaml,.yml" multiple
             onFiles={files => void addFiles(files)}>
           {({ openFilePicker }) => (
           <div className={styles.composerStage}>
@@ -1703,6 +2006,46 @@ function AgentsPage() {
                 </div>
               </div>
             )}
+            {mentionsOpen && (
+              <div
+                className={styles.suggestionsFloat}
+                style={{ border: `1px solid ${token.colorBorderSecondary}` }}
+              >
+                <div
+                  role="listbox"
+                  id="agent-mention-options"
+                  aria-label={t('page.mentionsAria', undefined, 'Context mentions')}
+                  className={styles.suggestionsList}
+                >
+                  {mentionItems.map((item, index) => (
+                    <div
+                      key={`${item.kind}:${item.value}`}
+                      id={`agent-mention-${index}`}
+                      role="option"
+                      aria-selected={index === mentionIndex % mentionItems.length}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => selectMention(item)}
+                      className={styles.suggestionItem}
+                      style={{ background: index === mentionIndex % mentionItems.length ? token.colorFillSecondary : undefined }}
+                    >
+                      <UIIcon
+                        name={item.kind === 'folder' ? 'FolderOutlined' : item.kind === 'git' ? 'BranchesOutlined' : 'FileOutlined'}
+                        size="xs"
+                      />
+                      <span className={styles.suggestionName}>@{item.label}</span>
+                      {item.description && (
+                        <span className={styles.suggestionDesc} style={{ color: token.colorTextSecondary }}>
+                          {item.description}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div className={styles.suggestionsFooter}>
+                  {t('page.suggestionsFooterHint', undefined, '↑↓ Navigate · ↵ Select · Esc Close')}
+                </div>
+              </div>
+            )}
             {currentSessionId && (
               <ComposerDock
                 wave={swarmWave}
@@ -1741,18 +2084,37 @@ function AgentsPage() {
                   turn.status === 'streaming' && turn.metadata.runId === currentRunId ? turn.metadata.toolConfirmations ?? [] : [])}
               />
             )}
-            {attachments.length > 0 && (
+            {(attachments.length > 0 || contextRefs.length > 0) && (
               <div aria-label={t('page.draftAttachmentsAria', undefined, 'Draft attachments')} className={styles.attachmentsRow}>
+                {contextRefs.map((ref) => (
+                  <UITag
+                    key={`${ref.kind}:${ref.value}`}
+                    closable
+                    icon={
+                      <UIIcon
+                        name={ref.kind === 'folder' ? 'FolderOutlined' : ref.kind === 'git' ? 'BranchesOutlined' : 'FileOutlined'}
+                        size="xs"
+                      />
+                    }
+                    onClose={() => {
+                      setContextRefs((prev) => prev.filter((item) => !(item.kind === ref.kind && item.value === ref.value)));
+                    }}
+                  >
+                    @{ref.label ?? (ref.kind === 'git' ? `git:${ref.value}` : ref.value)}
+                  </UITag>
+                ))}
                 {attachments.map(file => (
                   <div key={file.id} className={styles.attachmentItem}>
-                    {attachmentKind(file.mimeType) === 'image' && <img src={file.dataUrl} alt="" className={styles.attachmentThumb} />}
+                    {file.kind === 'image' && file.previewUrl && <img src={file.previewUrl} alt="" className={styles.attachmentThumb} />}
+                    {file.kind !== 'image' && (
+                      <UIIcon name={file.kind === 'pdf' ? 'FilePdfOutlined' : 'PaperClipOutlined'} size="xs" />
+                    )}
                     <UITypographyText>{file.name}</UITypographyText>
+                    <UITypographyText type="secondary">{file.uploading ? t('page.uploading', undefined, 'Uploading…') : formatBytes(file.sizeBytes)}</UITypographyText>
                     <UIButton size="small" variant="text" aria-label={t('page.removeFileAria', { name: file.name }, `Remove ${file.name}`)}
-                      onClick={() => setAttachments(prev => prev.filter(item => item.id !== file.id))}>{t('page.remove', undefined, 'Remove')}</UIButton>
+                      onClick={() => removeAttachment(file)}>{t('page.remove', undefined, 'Remove')}</UIButton>
                   </div>
                 ))}
-                {attachments.some(file => attachmentKind(file.mimeType) === 'image') &&
-                  <UITypographyText type="secondary">{t('page.imageUnavailable', undefined, 'Image input is unavailable for this model. Remove images before sending.')}</UITypographyText>}
               </div>
             )}
             <UIInputTextArea
@@ -1764,10 +2126,16 @@ function AgentsPage() {
                   void addFiles(event.clipboardData.files);
                 }
               }}
-              onChange={(e) => { setTask(e.target.value); setSuggestionsDismissed(false); setSuggestionIndex(0); }}
+              onChange={(e) => { setTask(e.target.value); setSuggestionsDismissed(false); setMentionDismissed(false); setSuggestionIndex(0); setMentionIndex(0); }}
               aria-autocomplete="list"
-              aria-controls={suggestionsOpen ? 'agent-composer-options' : undefined}
-              aria-activedescendant={suggestionsOpen ? 'agent-suggestion-' + (suggestionIndex % suggestionCount) : undefined}
+              aria-controls={suggestionsOpen ? 'agent-composer-options' : mentionsOpen ? 'agent-mention-options' : undefined}
+              aria-activedescendant={
+                suggestionsOpen
+                  ? 'agent-suggestion-' + (suggestionIndex % suggestionCount)
+                  : mentionsOpen
+                    ? 'agent-mention-' + (mentionIndex % mentionItems.length)
+                    : undefined
+              }
               onKeyDown={handleKeyDown}
               placeholder={runStatus === 'running' ? t('page.placeholderRunning', undefined, 'Message the agent... Enter to queue') : t('page.placeholderIdle', undefined, 'Message the agent...')}
               autoSize={{ minRows: currentSessionId ? 1 : 2, maxRows: 8 }}
@@ -1832,6 +2200,22 @@ function AgentsPage() {
                         }}
                       >
                         {t('page.insertSkill', undefined, 'Skills ($)')}
+                      </UIButton>
+                      <UIButton
+                        size="small"
+                        variant="text"
+                        role="menuitem"
+                        icon={<UIIcon name="FileOutlined" size="sm" />}
+                        className={styles.addMenuItem}
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          setTask(previous => previous ? previous + ' @' : '@');
+                          setMentionDismissed(false);
+                          setMentionIndex(0);
+                          focusComposer();
+                        }}
+                      >
+                        {t('page.insertContext', undefined, 'Add context (@)')}
                       </UIButton>
                     </div>
                   }
@@ -2171,10 +2555,13 @@ function AgentsPage() {
           onPlanRunStarted={(runId) => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })}
           surfaceAttention={surfaceAttention}
           onSurfaceAttentionChange={handleSurfaceAttentionChange}
+          onOpenFile={handleOpenFile}
+          fileRefreshNonce={fileRefreshNonce}
           onInsertDraft={handleInsertDraft}
         />
       )}
       </div>
+      </WorkspaceFileOpenerProvider>
     </div>
   );
 }

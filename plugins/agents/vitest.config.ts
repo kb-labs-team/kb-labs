@@ -17,6 +17,7 @@ export default defineConfig({
     include: [
       'tests/**/*.{test,spec}.ts',
       'src/**/*.test.ts',
+      'src/studio/**/*.test.tsx',
       'src/__tests__/**/*.{test,spec}.ts',
       'src/studio/**/__tests__/*.{test,spec}.{ts,tsx}',
       'src/core/execution/__tests__/*.{test,spec}.ts',
