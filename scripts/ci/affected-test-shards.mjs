@@ -74,7 +74,9 @@ export function buildPrerequisitesForTestPackages(packages) {
 }
 
 const DEFAULT_PACKAGE_TEST_WEIGHT = 5;
+export const DEFAULT_MAX_SHARDS = 8;
 const PACKAGE_TEST_WEIGHTS = new Map([
+  ['github.com/kb-labs/kb-journey', 120],
   ['@kb-labs/release', 110],
   ['github.com/kb-labs/clikit', 100],
   ['@kb-labs/gateway-app', 95],
@@ -224,12 +226,12 @@ export function parseAffectedTestSelection(output) {
   return { packages, testPackages, testCliPackages, selectionReason: data.selectionReason };
 }
 
-export function createAffectedTestPlan({ sha, baseSha, changedPaths, selection, shardLimit = 4 }) {
+export function createAffectedTestPlan({ sha, baseSha, changedPaths, selection, shardLimit = DEFAULT_MAX_SHARDS }) {
   if (!validSha(sha) || !validSha(baseSha) || sha === baseSha) throw new Error('Affected test plan requires distinct immutable 40-character tested and base SHAs.');
   if (!Array.isArray(changedPaths) || changedPaths.some((file) => typeof file !== 'string' || !file) || new Set(changedPaths).size !== changedPaths.length) {
     throw new Error('Changed-path manifest must be a unique string array.');
   }
-  if (!Number.isSafeInteger(shardLimit) || shardLimit !== 4) throw new Error('Affected PR test plan requires exactly four maximum shards.');
+  if (!Number.isSafeInteger(shardLimit) || shardLimit < 1 || shardLimit > 8) throw new Error('Affected PR test plan requires shardLimit between 1 and 8.');
   const selected = parseAffectedTestSelection(JSON.stringify({ ok: true, data: selection }));
   if (changedPaths.length === 0 && selected.packages.length > 0) {
     throw new Error('Affected selection returned packages for an empty diff; refusing inconsistent test scope.');
@@ -310,7 +312,7 @@ export function verifyAffectedTestArtifacts({ plan, shardResults }) {
   const packages = uniqueStrings(plan.packages, 'planned test package union');
   const expectedPackages = [...new Set([...testPackages, ...testCliPackages])].sort();
   if (JSON.stringify(packages) !== JSON.stringify(expectedPackages)) throw new Error('Affected test plan package union differs from its unit/CLI task selections.');
-  if (!Array.isArray(plan.shards) || plan.shards.length < 1 || plan.shards.length > 4) throw new Error('Affected test plan must contain between one and four shards.');
+  if (!Array.isArray(plan.shards) || plan.shards.length < 1 || plan.shards.length > 8) throw new Error('Affected test plan must contain between one and eight shards.');
   const seenShards = new Set();
   const planned = [];
   for (const shard of plan.shards) {

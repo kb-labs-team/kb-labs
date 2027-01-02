@@ -331,7 +331,7 @@ jobs:
           NODE
           node scripts/ci/filter-ci-only-affected-paths.mjs --json .ci/affected-changed-paths.json .ci/affected-selection-paths.json
           ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/affected-selection-paths.json --json > .ci/affected-selection.json
-      - name: Create exact four-way affected test plan
+      - name: Create exact affected test shard plan (up to 8 shards)
         id: plan
         env:
           EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
@@ -794,7 +794,7 @@ jobs:
     needs: [build-tools, affected-check-zone-plan]
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 8
       matrix: ${{ fromJSON(needs.affected-check-zone-plan.outputs.lint_matrix) }}
     permissions:
       contents: read
@@ -886,8 +886,8 @@ jobs:
     permissions:
       contents: read
     strategy:
-      fail-fast: false
-      max-parallel: 3
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      max-parallel: 8
       matrix: ${{ fromJSON(needs.affected-check-zone-plan.outputs.quality_matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -1032,7 +1032,7 @@ jobs:
     timeout-minutes: 45
     needs: [build-tools, build, affected-test-plan]
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix: ${{ fromJSON(needs.affected-test-plan.outputs.test_matrix) }}
     permissions:
       contents: read

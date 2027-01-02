@@ -40,7 +40,7 @@ test('master CI builds once, runs sharded --no-deps unit tests, and emits source
   const ci = workflow('ci.yml');
   assert.ok(ci.jobs.build);
   assert.ok(ci.jobs['unit-shards']);
-  assert.equal(ci.jobs['unit-shards'].strategy.matrix.shard.length, 4);
+  assert.equal(ci.jobs['unit-shards'].strategy.matrix.shard.length, 8);
   assert.match(
     ci.jobs['unit-shards'].steps.find((s) => s.name === 'Run unit test shard').run,
     /--no-deps --concurrency 2/,

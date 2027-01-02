@@ -45,12 +45,16 @@ func TestRepoShardsManifestCoversEverySuiteExactlyOnce(t *testing.T) {
 	wantNames := []string{
 		"foundation",
 		"platform",
+		"platform-cli",
 		"auth-secured",
+		"auth-secured-quotas",
 		"marketplace",
+		"marketplace-trust",
 		"runtime-mcp",
 		"runtime-workflows",
 		"studio-live-agents",
 		"studio-live-ui",
+		"studio-live-ui-extended",
 		"foreign-repo-smoke",
 		"plugin-mind",
 		"plugin-commit",
@@ -69,8 +73,8 @@ func TestRepoShardsManifestCoversEverySuiteExactlyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FilterByTier(core) failed: %v", err)
 	}
-	if len(coreShards) != 9 {
-		t.Fatalf("expected 9 core shards, got %d: %+v", len(coreShards), coreShards)
+	if len(coreShards) != 13 {
+		t.Fatalf("expected 13 core shards, got %d: %+v", len(coreShards), coreShards)
 	}
 	pluginShards, err := m.FilterByTier(TierPlugin)
 	if err != nil {

@@ -62,13 +62,22 @@ export function parseAffectedSelection(output, profileName) {
 }
 
 const HEAVY_TEST_WEIGHTS = new Map([
-  ['kb-journey', 12],
-  ['kb-create', 10],
+  ['github.com/kb-labs/kb-journey', 20],
+  ['kb-journey', 20],
+  ['github.com/kb-labs/clikit', 12],
+  ['github.com/kb-labs/create', 12],
+  ['kb-create', 12],
+  ['@kb-labs/e2e-platform', 10],
+  ['@kb-labs/gateway-app', 10],
+  ['@kb-labs/studio-ui-kit', 9],
   ['@kb-labs/host-app', 8],
-  ['@kb-labs/cli-bin', 7],
-  ['@kb-labs/agents', 7],
-  ['@kb-labs/studio-app', 7],
-  ['@kb-labs/release', 6],
+  ['@kb-labs/cli-bin', 8],
+  ['@kb-labs/agents', 8],
+  ['@kb-labs/studio-app', 8],
+  ['@kb-labs/release', 8],
+  ['@kb-labs/marketplace-npm', 6],
+  ['@kb-labs/mind-engine', 6],
+  ['@kb-labs/workflow-engine', 6],
   ['@kb-labs/workflow-daemon', 6],
   ['@kb-labs/rest-api-app', 5],
   ['@kb-labs/core-state-daemon', 5],
@@ -76,7 +85,7 @@ const HEAVY_TEST_WEIGHTS = new Map([
 
 function packageWeight(name) {
   if (HEAVY_TEST_WEIGHTS.has(name)) return HEAVY_TEST_WEIGHTS.get(name);
-  if (/^kb-/.test(name)) return 4;
+  if (/^(?:github\.com\/kb-labs\/|kb-)/.test(name)) return 5;
   if (/^@kb-labs\/(?:studio|workflow|marketplace)-/.test(name)) return 2;
   return 1;
 }

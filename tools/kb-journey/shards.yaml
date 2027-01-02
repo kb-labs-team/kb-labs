@@ -7,15 +7,19 @@ shards:
       - suites/installer/lifecycle-and-boundaries.journey.yaml
   - name: platform
     tier: core
-    description: Projects, adapter bindings, and CLI diagnostics/developer flows
+    description: Projects, worktrees, adapter bindings, and local mode access
     specs:
       - suites/adapters/adapter-binding.journey.yaml
       - suites/auth/local-mode-access.journey.yaml
+      - suites/projects/multi-project-isolation.journey.yaml
+      - suites/projects/worktree-scope.journey.yaml
+  - name: platform-cli
+    tier: core
+    description: CLI config, tracing, diagnostics, developer flows, and local quota guardrails
+    specs:
       - suites/cli/config-local-and-tracing.journey.yaml
       - suites/cli/diagnostics-and-observability.journey.yaml
       - suites/cli/help-and-developer-flows.journey.yaml
-      - suites/projects/multi-project-isolation.journey.yaml
-      - suites/projects/worktree-scope.journey.yaml
       - suites/quotas/local-personal-guardrails.journey.yaml
   - name: auth-secured
     tier: core
@@ -24,16 +28,24 @@ shards:
       - suites/auth/access-and-invites.journey.yaml
       - suites/auth/admin-and-settings-secured.journey.yaml
       - suites/auth/audit-and-actor-logs.journey.yaml
+  - name: auth-secured-quotas
+    tier: core
+    description: Secured hub-and-spokes quotas, CLI quota storage, and Studio audit logs
+    specs:
       - suites/auth/quotas-hub-and-spokes-secured.journey.yaml
       - suites/quotas/secured-quotas-cli-and-storage.journey.yaml
       - suites/studio/audit-and-logs.journey.yaml
   - name: marketplace
     tier: core
-    description: Local plugin loop, project plugin isolation, RBAC/Trust, and unified Marketplace CLI
+    description: Local plugin loop, DX versioning, and unified Marketplace CLI
     specs:
       - suites/cli/local-plugin-dx-and-versioning.journey.yaml
       - suites/cli/marketplace-unified-cli.journey.yaml
       - suites/plugins/local-plugin-loop.journey.yaml
+  - name: marketplace-trust
+    tier: core
+    description: External author hub loop, RBAC/Trust sources, and project plugin isolation
+    specs:
       - suites/plugins/external-author-hub-loop.journey.yaml
       - suites/plugins/marketplace-trust-and-sources.journey.yaml
       - suites/plugins/project-plugin-isolation.journey.yaml
@@ -57,11 +69,15 @@ shards:
       - suites/studio/agent-rethink-experience.journey.yaml
   - name: studio-live-ui
     tier: core
-    description: Studio visuals, navigation, responsive routes, live i18n, release train UI, and parity
+    description: Studio local admin, marketplace UX, adapters, and local quota guardrails UI
     specs:
       - suites/studio/admin-and-settings-local.journey.yaml
       - suites/studio/marketplace-ux-and-adapters.journey.yaml
       - suites/studio/quotas-local-guardrails-ui.journey.yaml
+  - name: studio-live-ui-extended
+    tier: core
+    description: Studio release train UI, parity, responsive routes, live i18n, visuals, and navigation
+    specs:
       - suites/studio/release-train-and-parity.journey.yaml
       - suites/studio/responsive-i18n-and-plugins.journey.yaml
       - suites/studio/visual-and-navigation.journey.yaml

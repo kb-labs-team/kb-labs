@@ -100,7 +100,7 @@ test('affected unit and CLI shards partition the exact planned package union', (
     selectionReason: '',
   };
   const plan = createAffectedTestPlan({ sha, baseSha, changedPaths: ['plugins/p/src/a.ts'], selection });
-  assert.equal(plan.shards.length, 4);
+  assert.equal(plan.shards.length, 5);
   assert.deepEqual(plan.packages, ['@p/a', '@p/b', '@p/c', '@p/d', '@p/e']);
   assert.deepEqual(plan.shards.flatMap((shard) => shard.packages).sort(), plan.packages);
   assert.equal(new Set(plan.shards.flatMap((shard) => shard.packages)).size, plan.packages.length);
@@ -219,9 +219,9 @@ test('shard aggregate requires every planned shard with matching source and exac
   const results = plan.shards.map((shard) => ({
     version: 1, sha, baseSha, shard: shard.shard, packages: shard.packages, status: 'success',
   }));
-  assert.match(verifyAffectedTestArtifacts({ plan, shardResults: results }), /all 4 shard result/);
-  assert.throws(() => verifyAffectedTestArtifacts({ plan, shardResults: results.slice(1) }), /Expected 4 shard result artifacts/);
-  assert.throws(() => verifyAffectedTestArtifacts({ plan, shardResults: [...results, results[0]] }), /Expected 4 shard result artifacts/);
+  assert.match(verifyAffectedTestArtifacts({ plan, shardResults: results }), /all 5 shard result/);
+  assert.throws(() => verifyAffectedTestArtifacts({ plan, shardResults: results.slice(1) }), /Expected 5 shard result artifacts/);
+  assert.throws(() => verifyAffectedTestArtifacts({ plan, shardResults: [...results, results[0]] }), /Expected 5 shard result artifacts/);
   assert.throws(() => verifyAffectedTestArtifacts({ plan, shardResults: results.map((item, index) => index ? item : { ...item, sha: baseSha }) }), /SHA\/base/);
   assert.throws(() => verifyAffectedTestArtifacts({ plan, shardResults: results.map((item, index) => index ? item : { ...item, packages: [] }) }), /package list does not match/);
 });
@@ -244,12 +244,12 @@ test('weighted LPT balancing spreads heavy packages across distinct shards deter
     changedPaths: ['devkit.yaml'],
     selection: { packages: all, testPackages: all, testCliPackages: [], selectionReason: 'full' },
   });
-  assert.equal(plan.shards.length, 4);
+  assert.equal(plan.shards.length, 8);
   assert.deepEqual(plan.shards.flatMap((shard) => shard.packages).sort(), all);
-  // Every shard must carry exactly 2 of the 8 heavy packages (no shard gets all heavyweights).
+  // Every shard must carry exactly 1 of the 8 heavy packages (no shard gets all heavyweights).
   for (const shard of plan.shards) {
     const heavyCount = shard.packages.filter((name) => heavy.includes(name)).length;
-    assert.equal(heavyCount, 2, `shard ${shard.shard} got ${heavyCount} heavy packages: ${shard.packages.join(', ')}`);
+    assert.equal(heavyCount, 1, `shard ${shard.shard} got ${heavyCount} heavy packages: ${shard.packages.join(', ')}`);
     assert.deepEqual(shard.packages, [...shard.packages].sort(), `shard ${shard.shard} packages must remain sorted`);
   }
   const second = createAffectedTestPlan({
