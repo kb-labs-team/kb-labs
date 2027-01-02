@@ -421,12 +421,15 @@ const server = createServer(async (req, res) => {
     const cache = isHtml ? 'no-cache' : 'public, max-age=31536000, immutable';
 
     if (isHtml) {
+      const reqPathOnly = (req.url ?? '/').split('?')[0];
+      const isActivateRoute = reqPathOnly === '/activate' || reqPathOnly.startsWith('/activate/');
       // Inject runtime config before </head> so it's available when the bundle runs
       const html = (await readFile(filePath, 'utf-8')).replace('</head>', `${configScript}</head>`);
       res.writeHead(200, {
         'Content-Type': mime,
         'Cache-Control': cache,
         ...SECURITY_HEADERS,
+        'Referrer-Policy': isActivateRoute ? 'no-referrer' : SECURITY_HEADERS['Referrer-Policy'],
         'Content-Security-Policy': htmlCspHeader,
       });
       res.end(html);

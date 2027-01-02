@@ -58,6 +58,7 @@ describe('IAM Guards, Full-Impact Privilege Ceiling, Non-Guessing Migration, and
   let roleBindings: RoleBindingsStore;
   let projectMemberships: ProjectMembershipsStore;
   let idpGroupMappings: IdpGroupMappingsStore;
+  let authProviderInstances: AuthProviderInstancesStore;
   let policyRevisions: PolicyRevisionsStore;
   let pluginCatalog: RbacPluginCatalogStore;
   let userIdentities: UserIdentitiesStore;
@@ -72,12 +73,18 @@ describe('IAM Guards, Full-Impact Privilege Ceiling, Non-Guessing Migration, and
     now = 1_700_000_000_000;
     tmpDirs = [];
     policyRevisions = new PolicyRevisionsStore(docs);
+    await policyRevisions.initializeForNewTenant(TENANT);
     audit = new SecurityAuditStore(docs, () => now);
     users = new UsersStore(docs);
     roles = new RolesStore(docs, { policyRevisions });
     roleBindings = new RoleBindingsStore(docs, { policyRevisions, now: () => now });
     projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions, now: () => now });
     idpGroupMappings = new IdpGroupMappingsStore(docs, { policyRevisions, now: () => now });
+    authProviderInstances = new AuthProviderInstancesStore(docs, {
+      audit,
+      policyRevisions,
+      now: () => now,
+    });
     pluginCatalog = new RbacPluginCatalogStore(docs, {
       roles,
       policyRevisions,
@@ -98,12 +105,21 @@ describe('IAM Guards, Full-Impact Privilege Ceiling, Non-Guessing Migration, and
       roleBindings,
       projectMemberships,
       idpGroupMappings,
+      authProviderInstances,
       policyRevisions,
       pluginCatalog,
       userIdentities,
       apiTokens,
       sessions,
       now: () => now,
+    });
+
+    await authProviderInstances.registerOrVerifyInstance({
+      providerNamespaceId: 'ns-1',
+      tenantId: TENANT,
+      providerId: 'corp-sso',
+      adapterPackageId: 'builtin:oidc',
+      issuerOrDirectoryId: 'https://idp.corp.test',
     });
 
     await pluginCatalog.syncInstalledPlugins(TENANT, [

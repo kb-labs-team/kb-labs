@@ -284,6 +284,7 @@
     "apiTokens": "API-токены",
     "switchServer": "Сменить сервер…",
     "accountSessions": "Сессии",
+    "signInMethods": "Способы входа",
     "changePassword": "Сменить пароль",
     "surface": {
       "unavailable": "Виджет недоступен",
@@ -341,7 +342,8 @@
       "changePassword": "Пароль",
       "password": "Пароль",
       "usageAndLimits": "Мои лимиты и расход",
-      "projectAccess": "Доступ к проекту"
+      "projectAccess": "Доступ к проекту",
+      "signInMethods": "Способы входа"
     },
     "observabilityTabs": {
       "metrics": "Метрики",

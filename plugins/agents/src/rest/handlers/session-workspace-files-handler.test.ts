@@ -1,5 +1,5 @@
 /**
- * Zero-mock full-path security & git-diff integration tests (`S-507.1`, `S-507.2`, `S-507.3`).
+ * Zero-mock full-path security & git-diff integration tests (`S-511.1`, `S-511.2`, `S-511.3`).
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -90,8 +90,8 @@ afterEach(() => {
   }
 });
 
-describe('session workspace file & git-diff handlers (S-507.1, S-507.2, S-507.3)', () => {
-  // case: S-507.1
+describe('session workspace file & git-diff handlers (S-511.1, S-511.2, S-511.3)', () => {
+  // case: S-511.1
   it('enforces secret denylist, symlink escape protection, truncation, redaction, PNG raster & SVG-as-text', async () => {
     expect(isSecretWorkspacePath('apps/web/.env.local')).toBe(true);
     expect(isSecretWorkspacePath('.env.example')).toBe(false);
@@ -132,7 +132,7 @@ describe('session workspace file & git-diff handlers (S-507.1, S-507.2, S-507.3)
     await expect(sessionFileHandler.execute(ctx, { params: { sessionId }, query: { path: '../secret.txt' } })).rejects.toMatchObject({ code: 'KB_RUNTIME_INPUT_INVALID' });
   });
 
-  // case: S-507.2
+  // case: S-511.2
   it('lists workspace files excluding .env, .git, node_modules, and supports substring filtering', async () => {
     const { ctx, sessionId } = await createRepoSession();
 
@@ -148,7 +148,7 @@ describe('session workspace file & git-diff handlers (S-507.1, S-507.2, S-507.3)
     expect(filtered.files.map((f) => f.path)).toEqual(['src/app.ts']);
   });
 
-  // case: S-507.3
+  // case: S-511.3
   it('returns multi-runner git diff across tracked edits and untracked files, skips .env, and redacts secrets', async () => {
     const { ctx, sessionId, fakeToken } = await createRepoSession();
 

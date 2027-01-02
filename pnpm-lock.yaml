@@ -2136,9 +2136,15 @@ importers:
 
   e2e/auth:
     devDependencies:
+      '@kb-labs/adapters-sqlite':
+        specifier: workspace:*
+        version: link:../../adapters/sqlite
       '@kb-labs/core-contracts':
         specifier: workspace:*
         version: link:../../core/contracts
+      '@kb-labs/core-discovery':
+        specifier: workspace:*
+        version: link:../../core/discovery
       '@kb-labs/core-platform':
         specifier: workspace:*
         version: link:../../core/platform
@@ -2163,9 +2169,15 @@ importers:
       '@kb-labs/shared-http':
         specifier: workspace:*
         version: link:../../shared/http
+      '@kb-labs/shared-testing':
+        specifier: workspace:*
+        version: link:../../shared/testing
       '@playwright/test':
         specifier: ^1.52.0
         version: 1.59.1
+      bcryptjs:
+        specifier: ^2.4.3
+        version: 2.4.3
       typescript:
         specifier: ^5.4.0
         version: 5.9.3
@@ -4022,6 +4034,9 @@ importers:
       jose:
         specifier: ^5.9.6
         version: 5.10.0
+      undici:
+        specifier: 7.30.2
+        version: 7.30.2
       zod:
         specifier: ^4.6.7
         version: 4.6.7

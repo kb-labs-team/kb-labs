@@ -81,10 +81,7 @@ function InvitesList({ hideHeader = false }: { hideHeader?: boolean }) {
     setActionError(null);
     setCopyMessage(null);
     try {
-      const payload =
-        authMode === 'password'
-          ? { email: email.trim(), role }
-          : { email: email.trim(), role, authMode };
+      const payload = { email: email.trim(), role, authMode };
 
       const data = await authClient.fetch<{ activationUrl?: string }>('/auth/invites', {
         method: 'POST',
@@ -210,7 +207,7 @@ function InvitesList({ hideHeader = false }: { hideHeader?: boolean }) {
           <UIField label={t('admin.invites.roleAriaLabel', undefined, 'Invite role')} htmlFor="invite-role">
             <UISelect
               id="invite-role"
-              style={{ width: '100%' }}
+              fullWidth
               value={role}
               options={[
                 { value: 'member', label: t('admin.invites.roleMember', undefined, 'Member') },
@@ -222,7 +219,7 @@ function InvitesList({ hideHeader = false }: { hideHeader?: boolean }) {
           <UIField label={t('admin.invites.authModeAriaLabel', undefined, 'Invite auth mode')} htmlFor="invite-auth-mode">
             <UISelect
               id="invite-auth-mode"
-              style={{ width: '100%' }}
+              fullWidth
               value={authMode}
               options={[
                 { value: 'password', label: t('admin.invites.authModePassword', undefined, 'Password link') },

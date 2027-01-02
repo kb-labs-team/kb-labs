@@ -6,11 +6,13 @@ import {
 } from '@kb-labs/core-contracts';
 import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import type {
+  BaseDocument,
   IDocumentDatabase,
   IEventBus,
   IKVStore,
 } from '@kb-labs/core-platform/adapters';
 import { ApiTokensStore } from '../api-tokens-store.js';
+import { AuthProviderInstancesStore } from '../auth-provider-instances-store.js';
 import { AutomationGrantsStore } from '../automation-grants-store.js';
 import { IdpGroupMappingsStore } from '../idp-group-mappings-store.js';
 import { createPolicyPDP, type UnifiedPolicyDecisionPoint } from '../policy-pdp.js';
@@ -33,6 +35,7 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
   let roleBindings: RoleBindingsStore;
   let projectMemberships: ProjectMembershipsStore;
   let idpGroupMappings: IdpGroupMappingsStore;
+  let authProviderInstances: AuthProviderInstancesStore;
   let policyRevisions: PolicyRevisionsStore;
   let pluginCatalog: RbacPluginCatalogStore;
   let automationGrants: AutomationGrantsStore;
@@ -45,11 +48,16 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
     docs = createInMemoryDocumentDatabase();
     now = 1_700_000_000_000;
     policyRevisions = new PolicyRevisionsStore(docs);
+    await policyRevisions.initializeForNewTenant(TENANT);
     users = new UsersStore(docs);
     roles = new RolesStore(docs, { policyRevisions });
     roleBindings = new RoleBindingsStore(docs, { policyRevisions, now: () => now });
     projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions, now: () => now });
     idpGroupMappings = new IdpGroupMappingsStore(docs, { policyRevisions, now: () => now });
+    authProviderInstances = new AuthProviderInstancesStore(docs, {
+      policyRevisions,
+      now: () => now,
+    });
     pluginCatalog = new RbacPluginCatalogStore(docs, {
       roles,
       policyRevisions,
@@ -70,6 +78,7 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
       roleBindings,
       projectMemberships,
       idpGroupMappings,
+      authProviderInstances,
       policyRevisions,
       pluginCatalog,
       automationGrants,
@@ -77,6 +86,14 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
       apiTokens,
       sessions,
       now: () => now,
+    });
+
+    await authProviderInstances.registerOrVerifyInstance({
+      providerNamespaceId: 'ns-corp-1',
+      tenantId: TENANT,
+      providerId: 'corp-sso',
+      adapterPackageId: 'builtin:oidc',
+      issuerOrDirectoryId: 'https://idp.corp.test',
     });
 
     await pluginCatalog.syncInstalledPlugins(TENANT, [
@@ -874,5 +891,91 @@ describe('Unified createPolicyPDP, explicit exclusion vs IdP sync, PAT caches & 
         })
       ).allow,
     ).toBe(false);
+  });
+
+  // case: S-507.11
+  it('immediately revokes idp-sync grants when provider instance is disabled and restores on re-enable', async () => {
+    await idpGroupMappings.createMapping({
+      mappingId: 'M-disable-test',
+      tenantId: TENANT,
+      providerNamespaceId: 'ns-corp-1',
+      externalGroupId: 'eng-leads',
+      scopeType: 'project',
+      projectId: 'project-secret',
+      roleId: 'developer',
+      updatedBy: 'u-owner',
+    });
+    await userIdentities.create({
+      tenantId: TENANT,
+      userId: 'u-alice',
+      providerNamespaceId: 'ns-corp-1',
+      providerId: 'corp-sso',
+      externalId: 'alice-sub',
+      lastAuthoritativeGroupsAt: now,
+    });
+    await roleBindings.addBinding({
+      tenantId: TENANT,
+      scopeType: 'project',
+      projectId: 'project-secret',
+      userId: 'u-alice',
+      roleId: 'developer',
+      originType: 'idp-sync',
+      originRef: 'M-disable-test',
+      grantedBy: 'system:idp',
+    });
+    await projectMemberships.setMembership({
+      tenantId: TENANT,
+      projectId: 'project-secret',
+      userId: 'u-alice',
+      mode: 'inherit',
+      updatedBy: 'u-owner',
+    });
+
+    const alice: AuthenticatedPrincipal = {
+      kind: 'human',
+      userId: 'u-alice',
+      tenantId: TENANT,
+      assurance: 'browser-operator',
+    };
+    const req = {
+      principal: alice,
+      action: PERMISSIONS.WORKFLOWS_WRITE,
+      resource: { type: 'workflow' as const, scope: 'project' as const, projectId: 'project-secret' },
+    };
+
+    expect((await pdp.authorize(req)).allow).toBe(true);
+
+    await authProviderInstances.setStatus(TENANT, 'corp-sso', 'disabled');
+    expect((await pdp.authorize(req)).allow).toBe(false);
+
+    await authProviderInstances.setStatus(TENANT, 'corp-sso', 'active');
+    expect((await pdp.authorize(req)).allow).toBe(true);
+  });
+
+  // case: S-507.9
+  it('fails closed with KB_AUTH_CONFIG_SYNC_FAILED if policy_revisions doc disappears in secured mode', async () => {
+    const alice: AuthenticatedPrincipal = {
+      kind: 'human',
+      userId: 'u-alice',
+      tenantId: TENANT,
+      assurance: 'browser-operator',
+    };
+    // Warm caches first
+    expect((await pdp.enumerateScopedPermissions(alice)).policyRevision).toBeGreaterThanOrEqual(1);
+    await docs.deleteMany<BaseDocument & { tenantId: string }>('policy_revisions', {
+      tenantId: { $eq: TENANT },
+    });
+
+    await expect(
+      pdp.authorize({
+        principal: alice,
+        action: PERMISSIONS.PROJECTS_READ,
+        resource: { type: 'project', scope: 'organization' },
+      }),
+    ).rejects.toMatchObject({ code: 'KB_AUTH_CONFIG_SYNC_FAILED', httpStatus: 503 });
+    await expect(pdp.enumerateScopedPermissions(alice)).rejects.toMatchObject({
+      code: 'KB_AUTH_CONFIG_SYNC_FAILED',
+      httpStatus: 503,
+    });
   });
 });

@@ -653,14 +653,16 @@ func exportExtractedSecrets(out map[string]any, res any) {
 	case *primitives.HTTPResult:
 		if r != nil {
 			extracted = r.ExtractedSecrets
-			if r.NoFollowRedirects {
-				out["location"] = r.ExtractedLocation
+			if len(r.ExtractedCookies) > 0 || r.NoFollowRedirects {
 				cookies := make(map[string]any, len(r.ExtractedCookies))
 				for k, v := range r.ExtractedCookies {
 					cookies[k] = v
 				}
 				out["cookies"] = cookies
 				out["cookieHeader"] = r.ExtractedCookieHeader
+			}
+			if r.NoFollowRedirects {
+				out["location"] = r.ExtractedLocation
 				rq := make(map[string]any, len(r.ExtractedRedirectQuery))
 				for k, v := range r.ExtractedRedirectQuery {
 					rq[k] = v

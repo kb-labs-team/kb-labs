@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { ApiTokensStore } from '../api-tokens-store.js';
+import { AuthProviderInstancesStore } from '../auth-provider-instances-store.js';
 import { AutomationGrantsStore } from '../automation-grants-store.js';
 import { IdpGroupMappingsStore } from '../idp-group-mappings-store.js';
 import { createPolicyPDP, type UnifiedPolicyDecisionPoint } from '../policy-pdp.js';
@@ -34,6 +35,10 @@ describe('Real createPolicyPDP matrix for platform-updates:manage (ADR-0073 / S-
     const roleBindings = new RoleBindingsStore(docs, { policyRevisions, now: () => now });
     const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions, now: () => now });
     const idpGroupMappings = new IdpGroupMappingsStore(docs, { policyRevisions, now: () => now });
+    const authProviderInstances = new AuthProviderInstancesStore(docs, {
+      policyRevisions,
+      now: () => now,
+    });
     const pluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions, now: () => now });
     const automationGrants = new AutomationGrantsStore(docs, { policyRevisions, now: () => now });
     const userIdentities = new UserIdentitiesStore(docs, () => now);
@@ -46,6 +51,7 @@ describe('Real createPolicyPDP matrix for platform-updates:manage (ADR-0073 / S-
       roleBindings,
       projectMemberships,
       idpGroupMappings,
+      authProviderInstances,
       policyRevisions,
       pluginCatalog,
       automationGrants,
@@ -55,6 +61,7 @@ describe('Real createPolicyPDP matrix for platform-updates:manage (ADR-0073 / S-
       now: () => now,
     });
 
+    await policyRevisions.initializeForNewTenant(TENANT);
     await roles.ensureBuiltInRoles(TENANT);
     const owner = await users.create({ userId: 'usr_owner', email: 'owner@example.com', tenantId: TENANT, status: 'active', isOwner: true });
     const admin = await users.create({ userId: 'usr_admin', email: 'admin@example.com', tenantId: TENANT, status: 'active' });

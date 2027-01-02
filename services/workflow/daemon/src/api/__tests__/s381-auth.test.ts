@@ -231,6 +231,7 @@ describe('Workflow daemon API auth guards (S-381.2)', () => {
     const rbac = createWorkflowDaemonRbacDeps(createInMemoryDocumentDatabase(), undefined, {
       defaultTenantId: 'ns-real',
     });
+    await rbac.policyRevisions.initializeForNewTenant('ns-real');
     await rbac.roles.ensureBuiltInRoles('ns-real');
     await rbac.users.create({
       userId: 'user-1',

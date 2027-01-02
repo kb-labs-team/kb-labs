@@ -19,7 +19,7 @@ import type { MembershipsStore } from './memberships-store.js';
 import type { CredentialsStore } from './credentials-store.js';
 import type { BootstrapOutcome } from './bootstrap-admin.js';
 import type { ProviderInfo } from './provider-registry.js';
-import { isUsableAdmin } from './usable-admin.js';
+import { isBootstrapAdminUsable } from './usable-admin.js';
 
 export type AuthIssueCode =
   | 'no_active_admin'
@@ -74,7 +74,7 @@ const countActiveAdmins = async (
   credentials: AuthReadinessInput['credentials'],
   providers: ProviderInfo[],
   tenantId: string,
-): ReturnType<typeof Promise.all<ReturnType<typeof isUsableAdmin>[]>> => {
+): ReturnType<typeof Promise.all<ReturnType<typeof isBootstrapAdminUsable>[]>> => {
   const admins = (await memberships.listByTenant(tenantId)).filter((m) => m.groupId === 'tenant-admin');
   return Promise.all(admins.map(async (membership) => {
     const user = await users.getById(membership.userId);
@@ -84,7 +84,7 @@ const countActiveAdmins = async (
         .map((provider) => credentials.getCredential(user.userId, provider.id)))
       : [];
     const userMemberships = admins.filter((candidate) => candidate.userId === membership.userId);
-    return isUsableAdmin(user, userCredentials.filter((credential) => credential !== null), userMemberships, {
+    return isBootstrapAdminUsable(user, userCredentials.filter((credential) => credential !== null), userMemberships, {
       tenantId,
       providers,
     });

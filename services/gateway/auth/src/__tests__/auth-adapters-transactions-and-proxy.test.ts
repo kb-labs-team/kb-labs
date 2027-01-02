@@ -803,6 +803,7 @@ describe('Privileged IAuthAdapter loader (INV-15/INV-02), AuthTransaction (GET/P
     // Full authenticateTrustedProxyRequest flow
     const docs = createInMemoryDocumentDatabase();
     const policyRevisions = new PolicyRevisionsStore(docs);
+    await policyRevisions.initializeForNewTenant(TENANT);
     const users = new UsersStore(docs);
     const userIdentities = new UserIdentitiesStore(docs, () => now);
     const providerInstances = new AuthProviderInstancesStore(docs, {
@@ -820,6 +821,7 @@ describe('Privileged IAuthAdapter loader (INV-15/INV-02), AuthTransaction (GET/P
       roleBindings,
       projectMemberships,
       idpGroupMappings,
+      authProviderInstances: providerInstances,
       policyRevisions,
       userIdentities,
       now: () => now,

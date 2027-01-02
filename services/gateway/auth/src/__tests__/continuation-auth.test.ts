@@ -34,6 +34,7 @@ describe('authorizePausedRunContinuation (>24h paused runs, ADR-0063)', () => {
     docs = createInMemoryDocumentDatabase();
     now = 1_700_000_000_000;
     policyRevisions = new PolicyRevisionsStore(docs);
+    await policyRevisions.initializeForNewTenant(TENANT);
     users = new UsersStore(docs);
     apiTokens = new ApiTokensStore(docs, () => now);
     roles = new RolesStore(docs, { policyRevisions });

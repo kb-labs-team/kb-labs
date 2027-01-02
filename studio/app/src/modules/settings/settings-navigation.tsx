@@ -53,6 +53,12 @@ export function buildSettingsNavigation(options: {
         icon: <UIIcon name="monitor" size="base" />,
       },
       {
+        key: 'account-identities',
+        path: '/account/identities',
+        label: t('nav.settingsTabs.signInMethods', undefined, 'Sign-in methods'),
+        icon: <UIIcon name="shield-check" size="base" />,
+      },
+      {
         key: 'account-password',
         path: '/account/password',
         label: t('nav.settingsTabs.password', undefined, 'Password'),

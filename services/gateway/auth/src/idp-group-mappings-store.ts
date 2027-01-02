@@ -306,6 +306,62 @@ export class IdpGroupMappingsStore {
     return this.updateMapping(tenantId, mappingId, { enabled, updatedBy }, options);
   }
 
+  /**
+   * Disable every enabled mapping bound to `providerNamespaceId` (used when a
+   * UI-managed provider is deleted so stale grants never reactivate, `S-507.11`).
+   */
+  async disableMappingsForNamespace(
+    tenantId: string,
+    providerNamespaceId: string,
+    updatedBy: string,
+    options: IdpMappingMutationOptions = {},
+  ): Promise<number> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const existing = await this.listMappings(tenantId, {
+      providerNamespaceId,
+      enabledOnly: true,
+      tx: options.tx,
+    });
+    if (existing.length === 0) {
+      return 0;
+    }
+    const store = this.target(options.tx);
+    const ts = this.now();
+    let disabledCount = 0;
+    for (const mapping of existing) {
+      const updated = await store.updateOne<IdpGroupMappingDoc>(
+        COLLECTION,
+        {
+          $and: [
+            { tenantId: { $eq: tenantId } },
+            { mappingId: { $eq: mapping.mappingId } },
+            { enabled: { $eq: true } },
+          ],
+        },
+        {
+          $set: {
+            enabled: false,
+            updatedBy,
+            recordedUpdatedAt: ts,
+          },
+          $inc: { revision: 1 },
+        },
+      );
+      if (updated) {
+        disabledCount += 1;
+      }
+    }
+    if (disabledCount > 0 && options.bumpRevision !== false && this.policyRevisions) {
+      await this.policyRevisions.bumpRevision(tenantId, {
+        tx: options.tx,
+        deferPublish: Boolean(options.tx),
+      });
+    }
+    return disabledCount;
+  }
+
   async deleteMapping(
     tenantId: string,
     mappingId: string,

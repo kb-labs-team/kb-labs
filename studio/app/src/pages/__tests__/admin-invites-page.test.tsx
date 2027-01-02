@@ -135,7 +135,7 @@ describe('AdminInvitesPage', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     expect(writeText.mock.calls[0]?.[0]).toContain('activate/tok-xyz');
     const postCall = realMockF.mock.calls.find(([url, init]) => String(url).includes('/api/auth/invites') && (init as RequestInit | undefined)?.method === 'POST');
-    expect(JSON.parse((postCall?.[1] as RequestInit).body as string)).toEqual({ email: 'newbie@test.com', role: 'member' });
+    expect(JSON.parse((postCall?.[1] as RequestInit).body as string)).toEqual({ email: 'newbie@test.com', role: 'member', authMode: 'password' });
 
     // Toast / success message
     await waitFor(() => expect(screen.getByText(/copied/i)).toBeDefined());

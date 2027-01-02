@@ -50,7 +50,7 @@ beforeEach(() => {
   mockUseMutateData.mockReturnValue({ mutateAsync: vi.fn(), isLoading: false });
 });
 
-describe('RightInspector v2 (S-507.4, S-507.5)', () => {
+describe('RightInspector v2 (S-511.4, S-511.5)', () => {
   it('auto-selects Working tree when net-diff is empty, supports width toggle, batched inline review, and Copy Markdown/Commit changes', async () => {
     const onInsertDraft = vi.fn();
     const writeText = vi.fn().mockResolvedValue(undefined);

@@ -195,7 +195,7 @@ export interface InviteRecord {
   tenantId: string;
   groupId: GroupId;
   status: InviteStatus;
-  authMode?: InviteAuthMode;
+  authMode: InviteAuthMode;
   requireVerifiedEmail?: boolean;
   allowedProviderNamespaces?: string[];
   orgRoleIds?: string[];
@@ -217,7 +217,7 @@ interface InviteDoc extends BaseDocument {
   tenantId: string;
   groupId: GroupId;
   status: InviteStatus;
-  authMode?: InviteAuthMode;
+  authMode: InviteAuthMode;
   requireVerifiedEmail?: boolean;
   allowedProviderNamespaces?: string[];
   orgRoleIds?: string[];
@@ -236,7 +236,7 @@ export interface CreateInviteInput {
   username?: string;
   tenantId: string;
   groupId?: GroupId;
-  authMode?: InviteAuthMode;
+  authMode: InviteAuthMode;
   requireVerifiedEmail?: boolean;
   allowedProviderNamespaces?: readonly string[];
   orgRoleIds?: readonly string[];
@@ -248,6 +248,87 @@ export interface CreateInviteInput {
   durableInviteDelegation?: boolean;
   createdBy: string;
   ttlMs: number;
+}
+
+export interface InviteEligibilityContext {
+  readonly passwordEnabled: boolean;
+  readonly providerNamespaceId?: string;
+  readonly activeExternalProviderNamespaces?: ReadonlySet<string>;
+}
+
+/**
+ * Shared invite mode & provider eligibility check used at BOTH inspection
+ * (`POST /auth/invites/inspect`, `start-sso`) AND transactional consumption
+ * (`AccountResolver`, `UserAuthService.activate`, `S-507.13`).
+ */
+export function assertInviteEligibleForMode(
+  invite: Pick<InviteRecord, 'inviteId' | 'authMode' | 'allowedProviderNamespaces'>,
+  requestedMode: 'password' | 'sso',
+  context: InviteEligibilityContext,
+): void {
+  if (!isValidInviteAuthMode(invite.authMode)) {
+    throw new GatewayAuthError(
+      'KB_AUTH_INVALID_INVITE',
+      `Invitation "${invite.inviteId}" has invalid authMode.`,
+      { details: { reason: 'invalid_auth_mode' } },
+    );
+  }
+
+  if (requestedMode === 'password') {
+    if (invite.authMode === 'sso-only') {
+      throw new GatewayAuthError(
+        'KB_AUTH_INVALID_INVITE',
+        'Invitation requires SSO activation and cannot be completed with a password.',
+        { details: { reason: 'mode_mismatch' } },
+      );
+    }
+    if (!context.passwordEnabled) {
+      throw new GatewayAuthError(
+        'KB_AUTH_INVALID_INVITE',
+        'Password sign-in is disabled; this invitation cannot be activated with a password.',
+        { details: { reason: 'password_disabled' } },
+      );
+    }
+    return;
+  }
+
+  // requestedMode === 'sso'
+  if (invite.authMode === 'password') {
+    throw new GatewayAuthError(
+      'KB_AUTH_INVALID_INVITE',
+      'Invitation requires password activation and cannot be completed via SSO.',
+      { details: { reason: 'mode_mismatch' } },
+    );
+  }
+  const ns = context.providerNamespaceId;
+  if (!ns) {
+    throw new GatewayAuthError(
+      'KB_AUTH_INVALID_INVITE',
+      'An external SSO provider namespace is required for SSO invite activation.',
+      { details: { reason: 'provider_not_allowed' } },
+    );
+  }
+  if (
+    invite.allowedProviderNamespaces &&
+    invite.allowedProviderNamespaces.length > 0 &&
+    !invite.allowedProviderNamespaces.includes(ns)
+  ) {
+    throw new GatewayAuthError(
+      'KB_AUTH_INVALID_INVITE',
+      `Invitation cannot be activated via provider namespace "${ns}".`,
+      { details: { reason: 'provider_not_allowed' } },
+    );
+  }
+  if (
+    context.activeExternalProviderNamespaces &&
+    !context.activeExternalProviderNamespaces.has(ns)
+  ) {
+    throw new GatewayAuthError(
+      'KB_AUTH_INVALID_INVITE',
+      `Selected SSO provider namespace "${ns}" is not active.`,
+      { details: { reason: 'provider_unavailable' } },
+    );
+  }
 }
 
 export interface CreateInviteResult {
@@ -272,7 +353,7 @@ const docToInvite = (doc: InviteDoc): InviteRecord => ({
   tenantId: doc.tenantId,
   groupId: doc.groupId,
   status: doc.status,
-  ...(doc.authMode !== undefined ? { authMode: doc.authMode } : {}),
+  authMode: doc.authMode,
   ...(doc.requireVerifiedEmail !== undefined
     ? { requireVerifiedEmail: doc.requireVerifiedEmail }
     : {}),
@@ -343,10 +424,10 @@ export class InvitesStore {
       await this.ensureSchema();
     }
     assertInviteExcludesSystemOwner(input);
-    if (input.authMode !== undefined && !isValidInviteAuthMode(input.authMode)) {
+    if (!isValidInviteAuthMode(input.authMode)) {
       throw new GatewayAuthError(
         'KB_RUNTIME_INPUT_INVALID',
-        `invites-store: invalid authMode "${String(input.authMode)}".`,
+        `invites-store: explicit valid authMode ('password' | 'sso-only' | 'any') is required; got "${String(input.authMode)}".`,
         { details: { field: 'authMode' } },
       );
     }
@@ -434,7 +515,7 @@ export class InvitesStore {
       tenantId: input.tenantId,
       groupId,
       status: 'active',
-      ...(input.authMode !== undefined ? { authMode: input.authMode } : {}),
+      authMode: input.authMode,
       ...(input.requireVerifiedEmail !== undefined
         ? { requireVerifiedEmail: input.requireVerifiedEmail }
         : {}),

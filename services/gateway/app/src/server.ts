@@ -52,10 +52,12 @@ import {
   type AccountResolver,
   type AdapterPackagePolicyOptions,
   type ApiTokensStore,
+  type AuthConfigurationService,
   type AuthProviderInstancesStore,
   type AuthReadiness,
   type AuthTransactionStore,
   type AutomationGrantsStore,
+  type CredentialsStore,
   type IPolicyDecisionPoint,
   type IdpGroupMappingsStore,
   type InvitesStore,
@@ -73,6 +75,7 @@ import {
   type RegistryAuthorService,
   type RoleBindingsStore,
   type RolesStore,
+  type RuntimeAuthConfigManager,
   type SecurityAuditStore,
   type SessionsStore,
   type TenantResolver,
@@ -247,6 +250,11 @@ export interface UserAuthServerDeps {
   accountResolver?: AccountResolver;
   trustedProxyCidrs?: readonly string[];
   provisioning?: AccountProvisioningConfig;
+  getProvisioning?: (tenantId?: string) => AccountProvisioningConfig;
+  ensureAuthConfigFresh?: (tenantId: string) => Promise<unknown>;
+  credentials?: CredentialsStore;
+  runtimeAuthConfig?: RuntimeAuthConfigManager;
+  authConfigurationService?: AuthConfigurationService;
   adapterPackagePolicy?: AdapterPackagePolicyOptions;
   projectExists?: (
     tenantId: string,
@@ -479,6 +487,8 @@ export async function createServer(
       authProviderInstances: userAuth.authProviderInstances,
       trustedProxyCidrs: userAuth.trustedProxyCidrs ?? config.auth?.trustedProxyCidrs,
       provisioning: userAuth.provisioning ?? config.auth?.provisioning,
+      getProvisioning: userAuth.getProvisioning,
+      ensureAuthConfigFresh: userAuth.ensureAuthConfigFresh,
       cookieSecure: userAuth.cookieSecure,
       publicUrl: effectivePublicUrl,
     } } : {}),
@@ -823,6 +833,10 @@ export async function createServer(
           getProviders: userAuth.getProviders,
           setProviders: userAuth.setProviders,
           providerDeps: userAuth.providerDeps,
+          credentials: userAuth.credentials,
+          runtimeAuthConfig: userAuth.runtimeAuthConfig,
+          authConfigurationService: userAuth.authConfigurationService,
+          getProvisioning: userAuth.getProvisioning,
           pdp: userAuth.pdp,
           tenantResolver: userAuth.tenantResolver,
           bootstrapTenantId: userAuth.bootstrapTenantId,
@@ -4022,6 +4036,8 @@ export async function createServer(
           authProviderInstances: userAuth.authProviderInstances,
           trustedProxyCidrs: userAuth.trustedProxyCidrs ?? config.auth?.trustedProxyCidrs,
           provisioning: userAuth.provisioning ?? config.auth?.provisioning,
+          getProvisioning: userAuth.getProvisioning,
+          ensureAuthConfigFresh: userAuth.ensureAuthConfigFresh,
         },
       } : {}),
     },

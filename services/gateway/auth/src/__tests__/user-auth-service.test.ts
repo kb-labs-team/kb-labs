@@ -395,7 +395,7 @@ describe('activate', () => {
     // admin issues invite
     const { activationToken } = await invites.createInvite({
       email: 'bob@x.com', tenantId: tenant,
-      groupId: 'tenant-member', createdBy: 'admin', ttlMs: HOUR,
+      groupId: 'tenant-member', authMode: 'password', createdBy: 'admin', ttlMs: HOUR,
     });
 
     const r = await svc.activate({
@@ -429,7 +429,7 @@ describe('activate', () => {
   it('expired invite → catalogued invalid invite', async () => {
     const { activationToken } = await invites.createInvite({
       email: 'bob@x.com', tenantId: tenant,
-      groupId: 'tenant-member', createdBy: 'admin', ttlMs: 1,
+      groupId: 'tenant-member', authMode: 'password', createdBy: 'admin', ttlMs: 1,
     });
     nowMs += 10;
     await expect(svc.activate({
@@ -440,7 +440,7 @@ describe('activate', () => {
   it('weak password → weak_password and invite stays usable', async () => {
     const { activationToken } = await invites.createInvite({
       email: 'bob@x.com', tenantId: tenant,
-      groupId: 'tenant-member', createdBy: 'admin', ttlMs: HOUR,
+      groupId: 'tenant-member', authMode: 'password', createdBy: 'admin', ttlMs: HOUR,
     });
     await expect(svc.activate({
       activationToken, password: 'short', deviceCtx: {},
@@ -453,7 +453,7 @@ describe('activate', () => {
   it('two parallel activations of the same token → exactly one account, one winner (TOCTOU)', async () => {
     const { activationToken } = await invites.createInvite({
       email: 'race@x.com', tenantId: tenant,
-      groupId: 'tenant-member', createdBy: 'admin', ttlMs: HOUR,
+      groupId: 'tenant-member', authMode: 'password', createdBy: 'admin', ttlMs: HOUR,
     });
 
     // Fire both with the identical valid token + password concurrently.
@@ -632,6 +632,7 @@ describe('activate (RBAC transactional) & session surface (R2-C2, R2-M2, R2-M3)'
       now: () => nowMs,
     });
 
+    await policyRevisions.initializeForNewTenant(tenant);
     await roles.ensureBuiltInRoles(tenant);
     await policyRevisions.ensureRevision(tenant);
     await users.create({
@@ -809,6 +810,7 @@ describe('activate (RBAC transactional) & session surface (R2-C2, R2-M2, R2-M3)'
       now: () => nowMs,
     });
 
+    await policyRevisions.initializeForNewTenant(tenant);
     await roles.ensureBuiltInRoles(tenant);
     await users.create({
       userId: 'u-issuer-r4h2',

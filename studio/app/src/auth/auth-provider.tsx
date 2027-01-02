@@ -27,6 +27,15 @@ export interface AuthCapabilities {
   manageApiTokens: boolean;
   manageUsers: boolean;
   manageSessions: boolean;
+  viewAuthProviders?: boolean;
+  manageAuthProviders?: boolean;
+  manageIdpMappings?: boolean;
+}
+
+export interface AccountWarning {
+  code: 'email_collision' | string;
+  providerNamespaceId?: string;
+  message?: string;
 }
 
 export interface PublicUser {
@@ -39,6 +48,14 @@ export interface PublicUser {
   accessMode?: 'local' | 'secured';
   /** Explicit server-derived principal kind. */
   principalKind?: 'local' | 'human' | 'pat' | 'machine';
+  /** Whether this user is the tenant's root Owner. */
+  isOwner?: boolean;
+  /** Epoch ms until which Owner step-up reauthentication remains valid, or null. */
+  ownerStepUpUntil?: number | null;
+  /** Whether the user has an email-password credential set. */
+  hasPassword?: boolean;
+  /** Active account warnings (e.g. `email_collision` pending manual linking). */
+  accountWarnings?: AccountWarning[];
   /** Server-derived management capabilities (never inferred from username). */
   capabilities?: AuthCapabilities;
 }

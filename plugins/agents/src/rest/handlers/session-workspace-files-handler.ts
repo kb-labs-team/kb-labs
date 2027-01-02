@@ -1,6 +1,6 @@
 /**
  * Security-hardened session workspace file viewer, file index, and multi-runner
- * git diff REST handlers (`S-507.1`, `S-507.2`, `S-507.3`).
+ * git diff REST handlers (`S-511.1`, `S-511.2`, `S-511.3`).
  */
 
 import { execFile } from 'node:child_process';

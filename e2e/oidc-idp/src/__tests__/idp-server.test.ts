@@ -319,4 +319,131 @@ describe('e2e OIDC IdP server', () => {
     });
     expect(res.status).toBe(400);
   });
+
+  it('supports client_secret_basic, userinfo_endpoint, auth_time, stable sub across email rename, and omitIdTokenGroups', async () => {
+    const port = await freePort();
+    const isoIssuer = `http://127.0.0.1:${port}`;
+    const h2 = await createIdpServer({
+      issuer: isoIssuer,
+      clientId: CLIENT_ID,
+      clientSecret: CLIENT_SECRET,
+      allowPublicClient: true,
+      allowedRedirectPrefixes: ['https://kb-cloud.kblabs.ru/'],
+      users: {
+        'alice@corp.test': {
+          sub: 'stable-alice-sub',
+          email: 'alice@corp.test',
+          name: 'Alice Corp',
+          preferredUsername: 'alice',
+          groups: ['eng'],
+          realmRoles: ['leads'],
+          omitIdTokenGroups: true,
+        },
+      },
+    });
+    await h2.listen(port, '127.0.0.1');
+    try {
+      const disc = (await (await fetch(`${isoIssuer}/.well-known/openid-configuration`)).json()) as Record<
+        string,
+        unknown
+      >;
+      expect(disc.userinfo_endpoint).toBe(`${isoIssuer}/userinfo`);
+      expect(disc.token_endpoint_auth_methods_supported).toEqual([
+        'client_secret_post',
+        'client_secret_basic',
+        'none',
+      ]);
+
+      // Helper for full auth-code exchange
+      const doAuthorize = async (email: string, challenge: string): Promise<string> => {
+        const u = new URL(`${isoIssuer}/authorize`);
+        u.searchParams.set('response_type', 'code');
+        u.searchParams.set('client_id', CLIENT_ID);
+        u.searchParams.set('redirect_uri', REDIRECT_URI);
+        u.searchParams.set('scope', 'openid email profile');
+        u.searchParams.set('email', email);
+        u.searchParams.set('code_challenge', challenge);
+        u.searchParams.set('code_challenge_method', 'S256');
+        const res = await fetch(u, { redirect: 'manual' });
+        expect(res.status).toBe(302);
+        return new URL(res.headers.get('location')!).searchParams.get('code')!;
+      };
+
+      // 1. client_secret_basic + omitIdTokenGroups -> groups/realm_access only in /userinfo
+      const v1 = base64url(randomBytes(32));
+      const code1 = await doAuthorize('alice@corp.test', s256(v1));
+      const basicAuth = Buffer.from(
+        `${encodeURIComponent(CLIENT_ID)}:${encodeURIComponent(CLIENT_SECRET)}`,
+        'utf8',
+      ).toString('base64');
+      const tokRes1 = await fetch(`${isoIssuer}/token`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          authorization: `Basic ${basicAuth}`,
+        },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code: code1,
+          redirect_uri: REDIRECT_URI,
+          code_verifier: v1,
+        }),
+      });
+      expect(tokRes1.status).toBe(200);
+      const tok1 = (await tokRes1.json()) as { id_token: string; access_token: string };
+      const jwks = createRemoteJWKSet(new URL(`${isoIssuer}/jwks`));
+      const verified1 = await jwtVerify(tok1.id_token, jwks, {
+        issuer: isoIssuer,
+        audience: CLIENT_ID,
+      });
+      expect(verified1.payload.sub).toBe('stable-alice-sub');
+      expect(typeof verified1.payload.auth_time).toBe('number');
+      expect(verified1.payload.groups).toBeUndefined();
+      expect(verified1.payload.realm_access).toBeUndefined();
+
+      const uiRes = await fetch(`${isoIssuer}/userinfo`, {
+        headers: { authorization: `Bearer ${tok1.access_token}` },
+      });
+      expect(uiRes.status).toBe(200);
+      const ui = (await uiRes.json()) as Record<string, unknown>;
+      expect(ui).toMatchObject({
+        sub: 'stable-alice-sub',
+        email: 'alice@corp.test',
+        email_verified: true,
+        name: 'Alice Corp',
+        preferred_username: 'alice',
+        groups: ['eng'],
+        realm_access: { roles: ['leads'] },
+      });
+
+      // 2. Public PKCE none + dynamic email rename keeps identical stable sub
+      h2.setUserProfile('alice@corp.test', {
+        sub: 'stable-alice-sub',
+        email: 'alice.renamed@corp.test',
+      });
+      const v2 = base64url(randomBytes(32));
+      const code2 = await doAuthorize('alice@corp.test', s256(v2));
+      const tokRes2 = await fetch(`${isoIssuer}/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code: code2,
+          redirect_uri: REDIRECT_URI,
+          client_id: CLIENT_ID,
+          code_verifier: v2,
+        }),
+      });
+      expect(tokRes2.status).toBe(200);
+      const tok2 = (await tokRes2.json()) as { id_token: string };
+      const verified2 = await jwtVerify(tok2.id_token, jwks, {
+        issuer: isoIssuer,
+        audience: CLIENT_ID,
+      });
+      expect(verified2.payload.sub).toBe('stable-alice-sub');
+      expect(verified2.payload.email).toBe('alice.renamed@corp.test');
+    } finally {
+      await h2.close();
+    }
+  });
 });

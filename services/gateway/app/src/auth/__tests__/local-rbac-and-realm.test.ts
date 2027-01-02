@@ -60,6 +60,7 @@ async function buildLocalAndSecuredPair(
   const providers = new ProviderRegistry();
   const tenantResolver = createTenantResolver({ pattern: '{tenant}.kblabs.ru' });
 
+  await policyRevisions.initializeForNewTenant('local');
   await roles.ensureBuiltInRoles('local');
   await users.create({
     userId: 'local-admin',
@@ -429,7 +430,8 @@ describe('Unified Local RBAC & realm isolation (S-103.11)', () => {
     const apiTokens = new ApiTokensStore(docs);
     const sessions = new SessionsStore(docs, { refreshTtlMs: 3_600_000, graceWindowMs: 5_000 });
 
-    await roles.ensureBuiltInRoles('local');
+    await policyRevisions.initializeForNewTenant('local');
+  await roles.ensureBuiltInRoles('local');
     await users.create({
       userId: 'local-admin',
       tenantId: 'local',

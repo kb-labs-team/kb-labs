@@ -43,6 +43,7 @@ let users!: UsersStore;
 let memberships!: MembershipsStore;
 let sessions!: SessionsStore;
 let apiTokens!: ApiTokensStore;
+let policyRevisions!: PolicyRevisionsStore;
 
 beforeEach(async () => {
   const docs = createInMemoryDocumentDatabase();
@@ -50,6 +51,8 @@ beforeEach(async () => {
   memberships = new MembershipsStore(docs);
   sessions = new SessionsStore(docs, { refreshTtlMs: HOUR, graceWindowMs: 5_000 });
   apiTokens = new ApiTokensStore(docs);
+  policyRevisions = new PolicyRevisionsStore(docs);
+  await policyRevisions.initializeForNewTenant('kblabs-cloud');
 
   app = Fastify({ logger: false });
   await app.register(fastifyCookie);
@@ -62,7 +65,7 @@ beforeEach(async () => {
       roles: new RolesStore(docs),
       roleBindings: new RoleBindingsStore(docs),
       projectMemberships: new ProjectMembershipsStore(docs),
-      policyRevisions: new PolicyRevisionsStore(docs),
+      policyRevisions,
       legacyMemberships: memberships,
       apiTokens,
     }),
@@ -93,6 +96,7 @@ const seedUserAndToken = async (
     userId: 'u1', tenantId: 'kblabs-cloud', status: 'active',
   },
 ) => {
+  await policyRevisions.initializeForNewTenant(opts.tenantId);
   await users.create({
     userId: opts.userId,
     tenantId: opts.tenantId,

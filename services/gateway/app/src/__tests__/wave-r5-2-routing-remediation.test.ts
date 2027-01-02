@@ -85,6 +85,7 @@ describe('Wave R5-2 routing & host dispatch remediation (R2-H6, R2-H7)', () => {
     const sessions = new SessionsStore(docs, { refreshTtlMs: 3_600_000, graceWindowMs: 5_000 });
     const roles = new RolesStore(docs);
     const policyRevisions = new PolicyRevisionsStore(docs);
+    await policyRevisions.initializeForNewTenant(TENANT_ID);
     const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
     const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
     const pluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions });
@@ -276,6 +277,7 @@ describe('Wave R5-2 routing & host dispatch remediation (R2-H6, R2-H7)', () => {
     const users = new UsersStore(docs);
     const roles = new RolesStore(docs);
     const policyRevisions = new PolicyRevisionsStore(docs);
+    await policyRevisions.initializeForNewTenant(TENANT_ID);
     const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
     const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
     const pluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions });
@@ -394,6 +396,7 @@ describe('Wave R5-2 routing & host dispatch remediation (R2-H6, R2-H7)', () => {
     const sessions = new SessionsStore(docs, { refreshTtlMs: 3_600_000, graceWindowMs: 5_000 });
     const roles = new RolesStore(docs);
     const policyRevisions = new PolicyRevisionsStore(docs);
+    await policyRevisions.initializeForNewTenant(TENANT_ID);
     const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
     const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
     const pluginCatalog = new RbacPluginCatalogStore(docs, { roles, policyRevisions });

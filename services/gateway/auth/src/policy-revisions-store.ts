@@ -46,8 +46,10 @@ export interface PolicyRevisionsStoreOptions {
 
 export interface BumpPolicyRevisionOptions {
   readonly tx?: IDocumentTransaction;
-  /** Optional optimistic-lock expected revision (`S-400.12`). */
+  /** Optional optimistic-lock expected revision (`S-400.12`, `S-507.9`). */
   readonly expectedRevision?: number;
+  /** Error code emitted when `expectedRevision` conflicts with the stored revision. */
+  readonly conflictCode?: 'KB_AUTH_PRIVILEGE_ESCALATION' | 'KB_AUTH_CONFIG_CONFLICT';
   /** Defer `eventBus` / KV mirror notification until outer DB transaction commits. */
   readonly deferPublish?: boolean;
 }
@@ -117,10 +119,21 @@ export class PolicyRevisionsStore {
   }
 
   /**
-   * Read the authoritative `policyRevision` directly from `IDocumentDatabase`.
-   * Never trusts `IKVStore` over the document store (`S-399.15`).
+   * Explicitly seed `policyRevision = 1` for a fresh or demonstrably pre-ADR-0063
+   * tenant (`S-507.9`, `S-400.16`). Never call silently on an initialized tenant.
    */
-  async getRevision(tenantId: string, tx?: IDocumentTransaction): Promise<number> {
+  async initializeForNewTenant(tenantId: string, tx?: IDocumentTransaction): Promise<number> {
+    return this.ensureRevision(tenantId, tx);
+  }
+
+  /**
+   * Strict authoritative revision read returning `null` when no revision document
+   * exists (unlike legacy `getRevision`, which falls back to `1`).
+   */
+  async getAuthoritativeRevision(
+    tenantId: string,
+    tx?: IDocumentTransaction,
+  ): Promise<number | null> {
     if (!tx) {
       await this.ensureSchema();
     }
@@ -130,15 +143,23 @@ export class PolicyRevisionsStore {
       { tenantId: { $eq: tenantId } },
       { limit: 1 },
     );
-    if (!existing) {
-      return 1;
-    }
-    return existing.policyRevision;
+    return existing ? existing.policyRevision : null;
+  }
+
+  /**
+   * Read the authoritative `policyRevision` directly from `IDocumentDatabase`.
+   * Never trusts `IKVStore` over the document store (`S-399.15`).
+   */
+  async getRevision(tenantId: string, tx?: IDocumentTransaction): Promise<number> {
+    const rev = await this.getAuthoritativeRevision(tenantId, tx);
+    return rev ?? 1;
   }
 
   /**
    * Atomically advance `policyRevision` for `tenantId`.
-   * When `expectedRevision` is supplied, enforces compare-and-set optimistic locking (`S-400.12`).
+   * Fails closed (`KB_AUTH_CONFIG_SYNC_FAILED`) if no revision document exists
+   * (never silently reseeds an initialized tenant to `1`, `S-507.9`).
+   * When `expectedRevision` is supplied, enforces compare-and-set optimistic locking.
    */
   async bumpRevision(
     tenantId: string,
@@ -148,7 +169,13 @@ export class PolicyRevisionsStore {
       await this.ensureSchema();
     }
     const store = this.target(options.tx);
-    await this.ensureRevision(tenantId, options.tx);
+    const currentRevision = await this.getAuthoritativeRevision(tenantId, options.tx);
+    if (currentRevision === null) {
+      throw new GatewayAuthError(
+        'KB_AUTH_CONFIG_SYNC_FAILED',
+        `Missing authoritative policy revision for initialized tenant "${tenantId}".`,
+      );
+    }
 
     let updated: PolicyRevisionDoc | null;
     if (options.expectedRevision !== undefined) {
@@ -163,10 +190,17 @@ export class PolicyRevisionsStore {
         { $inc: { policyRevision: 1 } },
       );
       if (!updated) {
+        const conflictCode = options.conflictCode ?? 'KB_AUTH_PRIVILEGE_ESCALATION';
         throw new GatewayAuthError(
-          'KB_AUTH_PRIVILEGE_ESCALATION',
-          `Concurrent policy modification detected for tenant "${tenantId}" (expected revision ${options.expectedRevision}).`,
-          { details: { tenantId, expectedRevision: options.expectedRevision } },
+          conflictCode,
+          `Concurrent policy modification detected for tenant "${tenantId}" (expected revision ${options.expectedRevision}, current ${currentRevision}).`,
+          {
+            details: {
+              tenantId,
+              expectedRevision: options.expectedRevision,
+              currentRevision,
+            },
+          },
         );
       }
     } else {
@@ -176,7 +210,10 @@ export class PolicyRevisionsStore {
         { $inc: { policyRevision: 1 } },
       );
       if (!updated) {
-        throw new Error(`policy-revisions-store: failed to increment revision for tenant "${tenantId}"`);
+        throw new GatewayAuthError(
+          'KB_AUTH_CONFIG_SYNC_FAILED',
+          `policy-revisions-store: failed to increment revision for tenant "${tenantId}"`,
+        );
       }
     }
 

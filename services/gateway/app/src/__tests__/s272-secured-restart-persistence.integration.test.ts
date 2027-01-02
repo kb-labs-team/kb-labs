@@ -249,12 +249,14 @@ async function startSecuredInstance(
     }),
   );
 
+  const policyRevisions = new PolicyRevisionsStore(docs);
+  await policyRevisions.initializeForNewTenant(TENANT_ID);
   const pdp = createPolicyPDP({
     users,
     roles: new RolesStore(docs),
     roleBindings: new RoleBindingsStore(docs),
     projectMemberships: new ProjectMembershipsStore(docs),
-    policyRevisions: new PolicyRevisionsStore(docs),
+    policyRevisions,
     legacyMemberships: memberships,
     apiTokens,
   });

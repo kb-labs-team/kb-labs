@@ -63,6 +63,7 @@ export {
   InvitesStore,
   INVITE_AUTH_MODES,
   isValidInviteAuthMode,
+  assertInviteEligibleForMode,
   normalizeInviteRoles,
   orgInviteSnapshotKey,
   projectInviteSnapshotKey,
@@ -74,6 +75,7 @@ export type {
   InvitePermissionSnapshot,
   InviteStatus,
   InviteAuthMode,
+  InviteEligibilityContext,
   InviteProjectPolicy,
   NormalizedInviteRoles,
   CreateInviteInput,
@@ -132,11 +134,41 @@ export { createTenantResolver, RESERVED_SUBDOMAINS } from './tenant-resolver.js'
 export type { TenantResolver, TenantResolverOptions } from './tenant-resolver.js';
 export { createEmailPasswordProvider } from './providers/email-password.js';
 export type { EmailPasswordProviderOptions } from './providers/email-password.js';
-export { createOidcProvider } from './providers/oidc.js';
-export type { OidcProviderConfig } from './providers/oidc.js';
+export {
+  createOidcProvider,
+  testOidcProviderConnection,
+  extractClaimPath,
+  OidcConfigSchema,
+  ALLOWED_OIDC_ALGORITHMS,
+} from './providers/oidc.js';
+export type {
+  OidcProviderConfig,
+  OidcSigningAlgorithm,
+  OidcTokenAuthMethod,
+  OidcFetchUserInfoMode,
+  OidcPreset,
+  OidcConnectionCheck,
+  OidcConnectionTestResult,
+} from './providers/oidc.js';
+export {
+  createHardenedOidcFetch,
+  assertSafeOutboundUrl,
+  isBlockedOutboundIp,
+  isBlockedOutboundHostname,
+  validateCaCertPem,
+  readBoundedJson,
+  OIDC_HTTP_TIMEOUT_MS,
+  OIDC_MAX_RESPONSE_BYTES,
+  OIDC_MAX_CA_PEM_BYTES,
+} from './providers/oidc-http.js';
+export type {
+  HardenedOidcFetchOptions,
+  HardenedOidcFetchHandle,
+} from './providers/oidc-http.js';
 export {
   ProviderRegistry,
   normalizeAuthAdapter,
+  evaluateLiveOperationalState,
   validateCredentialsAgainstSchema,
   redactCredentialsPayload,
   LEGACY_PASSWORD_FIELDS,
@@ -155,6 +187,7 @@ export type {
 } from './provider-registry.js';
 export {
   loadIdentityProviders,
+  buildCandidateProviderRegistry,
   activateIdentityProviders,
   resolveInstalledAdapterPackageRoot,
   verifyAdapterPackagePolicy,
@@ -164,6 +197,9 @@ export {
 export type {
   ProvidersConfig,
   ProviderConfigEntry,
+  ResolvedProviderMetadata,
+  BuildCandidateRegistryResult,
+  BuildCandidateRegistryOptions,
   AdapterLockMetadata,
   AdapterPackagePolicyOptions,
   VerifiedAdapterPackageInfo,
@@ -409,10 +445,12 @@ export type {
 
 export {
   runRbacStartupMigration,
+  classifyTenantRevisionState,
   RBAC_MIGRATION_STATE_COLLECTION,
   ensureRbacMigrationStateSchema,
 } from './rbac-migration.js';
 export type {
+  TenantRevisionState,
   TenantMigrationOutcomeStatus,
   OwnerAmbiguityReason,
   TenantRbacMigrationResult,
@@ -424,6 +462,8 @@ export type {
 export {
   AuthProviderInstancesStore,
   canonicalizeIssuerOrDirectoryId,
+  deterministicBuiltInEmailPasswordNamespaceId,
+  deterministicBuiltInEmailPasswordIssuer,
 } from './auth-provider-instances-store.js';
 export type {
   ProviderAssurancePolicy,
@@ -573,3 +613,76 @@ export type {
   PausedRunContinuationDeps,
   PausedRunContinuationResult,
 } from './continuation-auth.js';
+
+export {
+  isBootstrapAdminUsable,
+  isUsableAdmin,
+  evaluateUserSignInMethods,
+} from './usable-admin.js';
+export type {
+  UsableAdminOptions,
+  UsableAdminResult,
+  EffectiveSignInProviderState,
+  EvaluateUserSignInMethodsInput,
+  UsableSignInMethod,
+  EvaluateUserSignInMethodsResult,
+} from './usable-admin.js';
+
+export {
+  createAuthSecretCipher,
+  validateUiSecretEnvVar,
+  cloneEncryptedSecretEnvelope,
+  DEFAULT_ALLOWED_SECRET_ENV_PREFIXES,
+  FORBIDDEN_SECRET_ENV_PREFIXES,
+} from './auth-secret-cipher.js';
+export type {
+  EncryptedSecretEnvelope,
+  SecretAadContext,
+  AuthSecretCipher,
+  AuthSecretCipherOptions,
+} from './auth-secret-cipher.js';
+
+export { AuthProviderConfigsStore } from './auth-provider-configs-store.js';
+export type {
+  OidcProviderPreset,
+  AuthProviderSecretSource,
+  AuthProviderConfigRecord,
+  UpsertAuthProviderConfigInput,
+} from './auth-provider-configs-store.js';
+
+export {
+  AuthSettingsStore,
+  createDefaultAuthTenantSettings,
+} from './auth-settings-store.js';
+export type {
+  ProvisioningMode,
+  AuthProvisioningSettings,
+  AuthTenantSettingsRecord,
+  UpsertAuthTenantSettingsInput,
+} from './auth-settings-store.js';
+
+export {
+  resolveEffectiveAuthState,
+  RuntimeAuthConfigManager,
+  AuthConfigurationService,
+} from './auth-configuration-service.js';
+export type {
+  AuthProviderSource,
+  AuthProviderConflictCode,
+  AuthProviderConflict,
+  EffectiveProviderEntry,
+  AdminAuthProviderView,
+  AdminProvidersListResult,
+  RuntimeAuthSnapshot,
+  ResolveEffectiveAuthStateInput,
+  ResolvedEffectiveAuthState,
+  RuntimeAuthConfigManagerOptions,
+  OidcSecretMutationInput,
+  CreateOidcProviderInput,
+  UpdateProviderInput,
+  DeleteProviderInput,
+  UpdateProvisioningInput,
+  TestDraftOidcInput,
+  UnlinkUserIdentityInput,
+  AuthConfigurationServiceOptions,
+} from './auth-configuration-service.js';

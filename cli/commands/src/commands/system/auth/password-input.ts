@@ -9,14 +9,17 @@ export async function readPasswordFromStdin(input: Readable = process.stdin): Pr
   return value.replace(/\r?\n$/, '');
 }
 
-export async function promptForPassword(command: string): Promise<string> {
+export async function promptForPassword(
+  command: string,
+  promptLabel = 'Password: ',
+): Promise<string> {
   const input = process.stdin;
   requireInteractiveInput(command, 'The password prompt requires an interactive terminal.');
   if (!input.setRawMode) {throw new Error('The terminal does not support secure password input.');}
   input.setRawMode(true);
   input.setEncoding('utf8');
   input.resume();
-  process.stderr.write('Password: ');
+  process.stderr.write(promptLabel);
   return new Promise((resolve, reject) => {
     let password = '';
     const cleanup = () => {
