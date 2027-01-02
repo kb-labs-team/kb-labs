@@ -332,4 +332,52 @@ describe('UIInspectorPanel & UIInspectorSection', () => {
     fireEvent.keyDown(handle, { key: 'ArrowRight' });
     expect(panel.style.width).toBe('500px');
   });
+
+  it('supports controlled width and onWidthChange callback on drag and double-click reset', () => {
+    const onWidthChange = vi.fn();
+    const { rerender } = render(
+      <UIInspectorPanel
+        open
+        side="right"
+        width={460}
+        onWidthChange={onWidthChange}
+        defaultWidth={460}
+        minWidth={360}
+        maxWidth={960}
+        title="Inspector"
+        testId="ctrl-inspector"
+      >
+        <div>Body</div>
+      </UIInspectorPanel>,
+    );
+
+    const panel = screen.getByTestId('ctrl-inspector');
+    const handle = screen.getByTestId('ctrl-inspector-resize-handle');
+    expect(panel.style.width).toBe('460px');
+
+    rerender(
+      <UIInspectorPanel
+        open
+        side="right"
+        width={860}
+        onWidthChange={onWidthChange}
+        defaultWidth={460}
+        minWidth={360}
+        maxWidth={960}
+        title="Inspector"
+        testId="ctrl-inspector"
+      >
+        <div>Body</div>
+      </UIInspectorPanel>,
+    );
+    expect(panel.style.width).toBe('860px');
+
+    fireEvent.pointerDown(handle, { clientX: 800, pointerId: 2 });
+    fireEvent.pointerMove(window, { clientX: 740, pointerId: 2 });
+    expect(onWidthChange).toHaveBeenCalledWith(920);
+    fireEvent.pointerUp(window, { clientX: 740, pointerId: 2 });
+
+    fireEvent.doubleClick(handle);
+    expect(onWidthChange).toHaveBeenCalledWith(460);
+  });
 });
