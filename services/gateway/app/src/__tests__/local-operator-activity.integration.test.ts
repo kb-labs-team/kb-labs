@@ -116,13 +116,13 @@ describe('local operator Activity boundary', () => {
     if (!address || typeof address === 'string') { throw new Error('Expected TCP listener'); }
     const origin = `http://127.0.0.1:${address.port}`;
 
-    // Cross-origin request in local mode must NOT receive localOperator authority.
+    // Cross-origin request in local mode must be rejected at the Gateway auth perimeter before handler dispatch (S-381.9).
     const crossOrigin = await sendRaw(address.port, `/api/v1/test/answer/${operatorReq.id}`, {
       origin: 'https://evil.example',
       'sec-fetch-site': 'cross-site',
     }, { answer: 'approve' });
     expect(crossOrigin.status).toBe(403);
-    expect(crossOrigin.body).toMatchObject({ ok: false, code: 'FORBIDDEN', localOperator: false, actorType: 'machine' });
+    expect(crossOrigin.body).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
 
     // Ordinary machine request carrying an unrecognized Authorization header must fail closed with 401 (S-103.9).
     const machine = await sendRaw(address.port, `/api/v1/test/answer/${operatorReq.id}`, {
@@ -133,13 +133,13 @@ describe('local operator Activity boundary', () => {
     expect(machine.status).toBe(401);
     expect(machine.body).toMatchObject({ ok: false, error: { code: 'KB_AUTH_REQUIRED' } });
 
-    // Cross-origin request spoofing sec-fetch-site: same-origin must still be rejected.
+    // Cross-origin request spoofing sec-fetch-site: same-origin must still be rejected at the Gateway auth perimeter (S-381.9).
     const forgedOrigin = await sendRaw(address.port, `/api/v1/test/answer/${operatorReq.id}`, {
       origin: 'https://evil.example',
       'sec-fetch-site': 'same-origin',
     }, { answer: 'approve' });
     expect(forgedOrigin.status).toBe(403);
-    expect(forgedOrigin.body).toMatchObject({ ok: false, code: 'FORBIDDEN', localOperator: false, actorType: 'machine' });
+    expect(forgedOrigin.body).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
 
     // Same-origin local Studio receives localOperator without claiming human identity and succeeds for operatorOnly.
     const sameOrigin = await sendRaw(address.port, `/api/v1/test/answer/${operatorReq.id}`, {

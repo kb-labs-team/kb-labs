@@ -28,7 +28,13 @@ import {
   type UserAuthMiddlewareDeps,
 } from './user-auth-middleware.js';
 import { isGatewayPath } from '../routes/path-classification.js';
-import { isLocalOperatorRequest, isSplitPortLocalStudioOrigin, isVerifiedLocalOperatorRequest } from './health-route.js';
+import {
+  hasDuplicateHostHeader,
+  hasForwardingHeader,
+  isLocalOperatorRequest,
+  isSplitPortLocalStudioOrigin,
+  isVerifiedLocalOperatorRequest,
+} from './health-route.js';
 
 export const LOCAL_ADMIN_CONTEXT: AuthContext = {
   type: 'machine',
@@ -140,9 +146,28 @@ function isCorsPreflight(request: FastifyRequest): boolean {
     typeof request.headers['access-control-request-method'] === 'string';
 }
 
-function sendCorsPreflight(request: FastifyRequest, reply: FastifyReply): FastifyReply {
+function isPublicCorsPreflightRoute(routePath: string, requestedMethod: string): boolean {
+  if ((requestedMethod === 'GET' || requestedMethod === 'HEAD') && isRegistryPublicReadRoute(routePath)) {
+    return true;
+  }
+  return (
+    routePath === '/mcp' ||
+    routePath.startsWith('/mcp/') ||
+    routePath === '/api/v1/mcp' ||
+    routePath.startsWith('/api/v1/mcp/') ||
+    /^\/api\/v1\/projects\/[^/]+\/mcp(?:\/.*)?$/.test(routePath)
+  );
+}
+
+function sendCorsPreflight(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  options: { readonly authEnabled: boolean },
+): FastifyReply {
+  const rawPath = new URL(request.url, 'http://localhost').pathname;
+  const routePath = rawPath.replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
   const requestedMethod = request.headers['access-control-request-method'];
-  const allowedMethods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
+  const allowedMethods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
   const method = typeof requestedMethod === 'string' && allowedMethods.has(requestedMethod.toUpperCase())
     ? requestedMethod.toUpperCase()
     : '';
@@ -151,9 +176,46 @@ function sendCorsPreflight(request: FastifyRequest, reply: FastifyReply): Fastif
   const headers = typeof requestedHeaders === 'string'
     ? requestedHeaders.split(',').map((header) => header.trim().toLowerCase()).filter((header) => allowedHeaders.has(header))
     : [];
-  reply.header('Access-Control-Allow-Origin', '*').header('Vary', 'Origin');
-  if (method) { reply.header('Access-Control-Allow-Methods', method); }
-  if (headers.length > 0) { reply.header('Access-Control-Allow-Headers', headers.join(', ')); }
+
+  const origin = request.headers.origin;
+  let sameOrLocalStudioOrigin = false;
+  if (typeof origin === 'string' && origin !== 'null' && origin.trim() === origin) {
+    try {
+      const parsedOrigin = new URL(origin);
+      const exactOrigin = origin === parsedOrigin.origin;
+      const hostHeader = typeof request.headers.host === 'string' ? request.headers.host.trim() : '';
+      if (
+        exactOrigin &&
+        !hasDuplicateHostHeader(request.raw?.rawHeaders) &&
+        !hasForwardingHeader(request.headers) &&
+        hostHeader &&
+        parsedOrigin.origin === new URL(`${request.protocol}://${hostHeader}`).origin
+      ) {
+        sameOrLocalStudioOrigin = true;
+      } else if (
+        exactOrigin &&
+        !options.authEnabled &&
+        request.protocol === 'http' &&
+        isLocalOperatorRequest(request) &&
+        isSplitPortLocalStudioOrigin(origin)
+      ) {
+        sameOrLocalStudioOrigin = true;
+      }
+    } catch {
+      sameOrLocalStudioOrigin = false;
+    }
+  }
+
+  reply.header('Vary', 'Origin');
+  if (sameOrLocalStudioOrigin && typeof origin === 'string') {
+    reply.header('Access-Control-Allow-Origin', origin);
+    if (method) { reply.header('Access-Control-Allow-Methods', method); }
+    if (headers.length > 0) { reply.header('Access-Control-Allow-Headers', headers.join(', ')); }
+  } else if (isPublicCorsPreflightRoute(routePath, method)) {
+    reply.header('Access-Control-Allow-Origin', '*');
+    if (method) { reply.header('Access-Control-Allow-Methods', method); }
+    if (headers.length > 0) { reply.header('Access-Control-Allow-Headers', headers.join(', ')); }
+  }
   return reply.code(204).send();
 }
 
@@ -326,7 +388,7 @@ export function createAuthMiddleware(
         'Gateway authentication rejected');
       return reply.code(401).send({ ok: false, error: authRejectionEnvelope(undefined, gatewayRequestUrl(request), String(request.id)) });
     };
-    if (isCorsPreflight(request)) { sendCorsPreflight(request, reply); return; }
+    if (isCorsPreflight(request)) { sendCorsPreflight(request, reply, { authEnabled }); return; }
     // No registered route can dispatch this request; preserve the shared 404 instead of masking it as an auth failure.
     if (!request.routeOptions.url) { return; }
     const rawPath = new URL(request.url, 'http://localhost').pathname;
@@ -441,15 +503,28 @@ export function createAuthMiddleware(
         return;
       }
 
+      const isPublicLocalRoute =
+        isPlatformPublicRoute(request.method, routePath, {
+          authEnabled: false,
+          publicSignupEnabled: options.publicSignupEnabled,
+        }) ||
+        Boolean(options.studioPublicAsset && await options.studioPublicAsset(request.method, routePath)) ||
+        Boolean(options.studioEnabled && ['GET', 'HEAD'].includes(request.method) && isStudioFallbackRoute(routePath)) ||
+        isDeclaredWebhookRoute(request.method, routePath, options.webhookManifests ?? []) ||
+        (request.method === 'POST' && request.routeOptions.url === '/webhooks/v1/:connectionId');
+
+      const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase());
+      const isVerifiedLocalOp = isVerifiedLocalOperatorRequest(request, { mutating });
+
+      if (!isPublicLocalRoute && !isVerifiedLocalOp) {
+        return sendForbidden(
+          reply,
+          'local operator provenance',
+          'Local operations require a verified same-origin loopback browser session or non-browser loopback CLI.',
+        );
+      }
+
       if (isPrivilegedLocalRoute(routePath)) {
-        const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase());
-        if (!isVerifiedLocalOperatorRequest(request, { mutating })) {
-          return sendForbidden(
-            reply,
-            'local operator provenance',
-            'Privileged local operations require a verified same-origin loopback browser session or non-browser loopback CLI.',
-          );
-        }
         reply.header('Cache-Control', 'no-store');
       }
 
@@ -461,21 +536,19 @@ export function createAuthMiddleware(
         ...LOCAL_ADMIN_CONTEXT,
         permissions: effectivePermissions,
       };
-      const isLocalOp = isLocalOperatorRequest(request);
       const isLocalStudio = isLocalStudioRequest(request);
+      const assurance = isVerifiedLocalOp ? 'owner-reauthenticated' : 'none';
       request.principal = {
         kind: 'local',
         principalId: LOCAL_ADMIN_CONTEXT.userId,
         userId: LOCAL_ADMIN_CONTEXT.userId,
         tenantId: LOCAL_ADMIN_CONTEXT.namespaceId,
         ...(simulated !== undefined ? { simulatedPermissions: [...simulated] } : {}),
-        assurance: isLocalOp ? 'owner-reauthenticated' : 'none',
+        assurance,
       };
-      request.authContext = isLocalStudio
-        ? { ...baseCtx, source: 'local-studio', assurance: 'owner-reauthenticated' }
-        : isLocalOp
-          ? { ...baseCtx, assurance: 'owner-reauthenticated' }
-          : { ...baseCtx, assurance: 'none' };
+      request.authContext = isLocalStudio && isVerifiedLocalOp
+        ? { ...baseCtx, source: 'local-studio', assurance }
+        : { ...baseCtx, assurance };
       attachActorToRequestLogger(request, request.authContext);
       Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
       return;

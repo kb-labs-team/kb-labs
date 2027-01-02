@@ -160,13 +160,24 @@ const HOP_BY_HOP = new Set([
   "upgrade",
 ]);
 
-const STRIPPED_UPSTREAM_CORS = new Set([
+export const STRIPPED_UPSTREAM_CORS = new Set([
   "access-control-allow-origin",
   "access-control-allow-credentials",
   "access-control-allow-headers",
   "access-control-allow-methods",
   "access-control-expose-headers",
+  "access-control-max-age",
 ]);
+
+export function stripUpstreamCorsHeaders<T extends Record<string, unknown>>(headers: T): T {
+  const next: Record<string, unknown> = { ...headers };
+  for (const name of Object.keys(next)) {
+    if (STRIPPED_UPSTREAM_CORS.has(name.toLowerCase())) {
+      delete next[name];
+    }
+  }
+  return next as T;
+}
 
 function buildRequestHeaders(
   request: FastifyRequest,

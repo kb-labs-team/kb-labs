@@ -762,7 +762,7 @@ describe('GET /auth/me (user context)', () => {
     const r = await localAdminApp.inject({
       method: 'GET',
       url: '/auth/me',
-      headers: { host: HOST },
+      headers: { host: '127.0.0.1:4000' },
     });
 
     expect(r.statusCode).toBe(200);
@@ -875,7 +875,7 @@ describe('GET /auth/permissions', () => {
     const r = await localAdminApp.inject({
       method: 'GET',
       url: '/auth/permissions',
-      headers: { host: HOST },
+      headers: { host: '127.0.0.1:4000' },
     });
 
     expect(r.statusCode).toBe(200);

@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createErrorEnvelope, serializeError } from '@kb-labs/core-platform';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { ManifestV3, PluginContextDescriptor } from '@kb-labs/plugin-contracts';
 import type { ExecutionBackend, ExecutionRequest } from '../../types.js';
@@ -119,5 +120,116 @@ describe('route-mounter and SSE security hardening', () => {
     expect(requests).toHaveLength(0);
 
     await server.close();
+  });
+});
+
+describe('S-381.9 — route-mounter error stack hygiene', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function invokeFailingRoute(
+    envOverrides: Record<string, string>,
+    opts: { identitySecuredMode?: boolean; throwInExecute?: boolean } = {},
+  ) {
+    vi.stubEnv('KB_SECURED_MODE', '');
+    vi.stubEnv('KB_DEPLOYMENT_MODE', '');
+    vi.stubEnv('KB_TOPOLOGY', '');
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', '');
+    vi.stubEnv('NODE_ENV', 'test');
+    for (const [k, v] of Object.entries(envOverrides)) {
+      vi.stubEnv(k, v);
+    }
+    const server = Fastify();
+    const producerErr = new Error('internal boom detail');
+    producerErr.stack = 'Error: internal boom detail\n    at /secret/path/handler.ts:42:7';
+    const envelope = createErrorEnvelope('KB_RUNTIME_UNEXPECTED', {
+      message: 'Unexpected failure.',
+      correlationId: 'req-stack-test',
+    });
+    const isIdentitySecured = opts.identitySecuredMode ?? envOverrides.KB_SECURED_MODE === 'true';
+    const backend: ExecutionBackend = {
+      execute: vi.fn(async () => {
+        if (opts.throwInExecute) {
+          throw { ...envelope, error: serializeError(producerErr) };
+        }
+        return {
+          ok: false,
+          error: { ...envelope, error: serializeError(producerErr) },
+          executionTimeMs: 1,
+        };
+      }),
+      healthCheck: vi.fn(async () => ({ healthy: true })),
+      shutdown: vi.fn(async () => {}),
+      getStats: vi.fn(() => ({ totalExecutions: 1, activeExecutions: 0, successCount: 0, errorCount: 1, avgExecutionTimeMs: 1 })),
+    } as unknown as ExecutionBackend;
+    const manifest: ManifestV3 = {
+      schema: 'kb.plugin/3',
+      id: '@test/stack',
+      version: '1.0.0',
+      rest: {
+        routes: [{ method: 'GET', path: '/boom', handler: './rest/boom.js#default' }],
+      },
+    };
+    await mountRoutes(server, manifest, {
+      backend,
+      pluginRoot: '/tmp/plugin',
+      workspaceRoot: '/tmp/workspace',
+      basePath: '/api',
+      resolveIdentity: () => ({
+        tenantId: 'tenant-1',
+        projectId: 'proj-1',
+        userId: 'user-1',
+        mode: isIdentitySecured ? 'secured' : 'local',
+        securedMode: isIdentitySecured,
+        permissions: [],
+      }),
+    });
+    try {
+      return await server.inject({ method: 'GET', url: '/api/boom', headers: { 'x-request-id': 'req-stack-test' } });
+    } finally {
+      await server.close();
+    }
+  }
+
+  // case: S-381.9
+  it.each([
+    { label: 'KB_SECURED_MODE=true', env: { KB_SECURED_MODE: 'true' } },
+    { label: 'KB_SECURED_MODE=1', env: { KB_SECURED_MODE: '1' } },
+    { label: 'KB_DEPLOYMENT_MODE=secured', env: { KB_DEPLOYMENT_MODE: 'secured' } },
+    { label: 'KB_DEPLOYMENT_MODE=cloud', env: { KB_DEPLOYMENT_MODE: 'cloud' } },
+    { label: 'KB_TOPOLOGY=secured', env: { KB_TOPOLOGY: 'secured' } },
+    { label: 'KB_TOPOLOGY=cloud', env: { KB_TOPOLOGY: 'cloud' } },
+    { label: 'GATEWAY_INTERNAL_SECRET set', env: { GATEWAY_INTERNAL_SECRET: 'secret-value' } },
+    { label: 'NODE_ENV=production', env: { NODE_ENV: 'production' } },
+  ])('omits cause stack trace from HTTP error envelopes when $label', async ({ env }) => {
+    const res = await invokeFailingRoute(env);
+    expect(res.statusCode).toBe(500);
+    expect(res.body).not.toContain('/secret/path/handler.ts');
+    const body = res.json() as { ok: false; error: { cause?: string } };
+    expect(body.ok).toBe(false);
+    expect(body.error.cause).toBeUndefined();
+  });
+
+  // case: S-381.9
+  it('omits cause stack trace when resolveIdentity marks request securedMode even if options.securedMode and env are unset', async () => {
+    const resResult = await invokeFailingRoute({}, { identitySecuredMode: true });
+    expect(resResult.statusCode).toBe(500);
+    expect(resResult.body).not.toContain('/secret/path/handler.ts');
+    expect((resResult.json() as { error: { cause?: string } }).error.cause).toBeUndefined();
+
+    const resThrown = await invokeFailingRoute({}, { identitySecuredMode: true, throwInExecute: true });
+    expect(resThrown.statusCode).toBe(500);
+    expect(resThrown.body).not.toContain('/secret/path/handler.ts');
+    expect((resThrown.json() as { error: { cause?: string } }).error.cause).toBeUndefined();
+  });
+
+  // case: S-381.9
+  it('preserves cause stack trace in non-production local mode for developer diagnostics', async () => {
+    const res = await invokeFailingRoute({});
+    expect(res.statusCode).toBe(500);
+    const body = res.json() as { ok: false; error: { cause?: string } };
+    expect(body.ok).toBe(false);
+    expect(body.error.cause).toContain('/secret/path/handler.ts:42:7');
   });
 });

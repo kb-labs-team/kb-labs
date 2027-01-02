@@ -1081,14 +1081,19 @@ export async function registerLogRoutes(
         });
       }
 
-      // Explicit CORS headers for EventSource
+      // Explicit CORS headers for EventSource: never emit wildcard CORS, and
+      // restrict localhost dev-origin credentialed reflection to local mode.
       const origin = request.headers.origin;
-      const isAllowedDevOrigin = origin === "http://localhost:3000" || origin === "http://localhost:5173";
+      const isAllowedDevOrigin =
+        !isSecuredRestMode() &&
+        (origin === "http://localhost:3000" || origin === "http://localhost:5173");
       const headers: Record<string, string> = isAllowedDevOrigin
-        ? { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true" }
-        : isSecuredRestMode()
-          ? {}
-          : { "Access-Control-Allow-Origin": "*" };
+        ? {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Credentials": "true",
+            Vary: "Origin",
+          }
+        : { Vary: "Origin" };
       const stream = createSseStream(request, reply, {
         logger: request.kbLogger ?? platform.logger,
         serviceId: "rest",
