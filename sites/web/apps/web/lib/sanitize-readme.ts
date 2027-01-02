@@ -294,11 +294,20 @@ function normalizeCodeSpanContent(raw: string): string {
   return content;
 }
 
+const MAX_README_CHARS = 256 * 1024;
+const MAX_INLINE_DEPTH = 12;
+const MAX_BLOCK_DEPTH = 12;
+
 function renderInline(
   text: string,
   refs: ReadonlyMap<string, string>,
   keyPrefix: string,
+  depth = 0,
 ): React.ReactNode[] {
+  if (depth >= MAX_INLINE_DEPTH) {
+    return text ? [text] : [];
+  }
+
   const nodes: React.ReactNode[] = [];
   let buffer = '';
   let i = 0;
@@ -415,7 +424,7 @@ function renderInline(
                   href: safeHref,
                   rel: 'noopener noreferrer nofollow',
                 },
-                ...renderInline(label, refs, `${keyPrefix}-al-${tokenIdx}`),
+                ...renderInline(label, refs, `${keyPrefix}-al-${tokenIdx}`, depth + 1),
               ),
             );
             i = closeParen + 1;
@@ -438,7 +447,7 @@ function renderInline(
                     href: safeHref,
                     rel: 'noopener noreferrer nofollow',
                   },
-                  ...renderInline(label, refs, `${keyPrefix}-ar-${tokenIdx}`),
+                  ...renderInline(label, refs, `${keyPrefix}-ar-${tokenIdx}`, depth + 1),
                 ),
               );
               i = refClose + 1;
@@ -459,7 +468,7 @@ function renderInline(
                   href: safeHref,
                   rel: 'noopener noreferrer nofollow',
                 },
-                ...renderInline(label, refs, `${keyPrefix}-as-${tokenIdx}`),
+                ...renderInline(label, refs, `${keyPrefix}-as-${tokenIdx}`, depth + 1),
               ),
             );
             i = closeBracket + 1;
@@ -479,7 +488,7 @@ function renderInline(
           React.createElement(
             'strong',
             { key: `${keyPrefix}-b-${tokenIdx++}` },
-            ...renderInline(text.slice(i + 2, closeIdx), refs, `${keyPrefix}-bl-${tokenIdx}`),
+            ...renderInline(text.slice(i + 2, closeIdx), refs, `${keyPrefix}-bl-${tokenIdx}`, depth + 1),
           ),
         );
         i = closeIdx + 2;
@@ -523,7 +532,7 @@ function renderInline(
             React.createElement(
               'em',
               { key: `${keyPrefix}-i-${tokenIdx++}` },
-              ...renderInline(text.slice(i + 1, found), refs, `${keyPrefix}-il-${tokenIdx}`),
+              ...renderInline(text.slice(i + 1, found), refs, `${keyPrefix}-il-${tokenIdx}`, depth + 1),
             ),
           );
           i = found + 1;
@@ -618,6 +627,7 @@ function renderBlocks(
   lines: string[],
   refs: ReadonlyMap<string, string>,
   keyPrefix: string,
+  depth = 0,
 ): React.ReactNode[] {
   const blocks: React.ReactNode[] = [];
   let i = 0;
@@ -694,7 +704,15 @@ function renderBlocks(
         i += 1;
       }
       const key = `${keyPrefix}-bq-${blockIdx++}`;
-      blocks.push(React.createElement('blockquote', { key }, ...renderBlocks(quoteLines, refs, key)));
+      if (depth >= MAX_BLOCK_DEPTH) {
+        blocks.push(
+          React.createElement('p', { key }, ...renderInline(quoteLines.join('\n'), refs, key)),
+        );
+      } else {
+        blocks.push(
+          React.createElement('blockquote', { key }, ...renderBlocks(quoteLines, refs, key, depth + 1)),
+        );
+      }
       continue;
     }
 
@@ -819,7 +837,17 @@ export function renderSafeReadmeMarkdown(markdown: string): React.ReactNode {
   if (!markdown) {
     return null;
   }
-  const lines = markdown.split(/\r?\n/);
+  let bounded = markdown;
+  if (markdown.length > MAX_README_CHARS) {
+    let cut = MAX_README_CHARS;
+    const prevCode = markdown.charCodeAt(cut - 1);
+    // Avoid slicing between a UTF-16 high surrogate and its low surrogate pair.
+    if (prevCode >= 0xd800 && prevCode <= 0xdbff) {
+      cut -= 1;
+    }
+    bounded = `${markdown.slice(0, cut)}\n\n… [README truncated]`;
+  }
+  const lines = bounded.split(/\r?\n/);
   const refs = collectReferenceDefinitions(lines);
   const children = renderBlocks(lines, refs, 'rm');
   return React.createElement(React.Fragment, null, ...children);

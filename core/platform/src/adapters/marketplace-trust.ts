@@ -521,8 +521,16 @@ export function getInstalledAdapterTrustBlockReason(
     return `Marketplace lockfile at ${lockPath} is malformed; blocking adapter ${id} before dynamic import.`;
   }
   const adapters = isRecord(parsed.adapters) ? parsed.adapters : undefined;
-  const entry = adapters?.[id]
-    ?? (adapters ? Object.values(adapters).find((candidate) => isRecord(candidate) && candidate.package === id) : undefined);
+  let lockKey = id;
+  let entry: unknown = adapters?.[id];
+  if (!isRecord(entry) && adapters) {
+    const matched = Object.entries(adapters).find(
+      ([, candidate]) => isRecord(candidate) && candidate.package === id,
+    );
+    if (matched) {
+      [lockKey, entry] = matched;
+    }
+  }
   if (!isRecord(entry)) {
     return undefined;
   }
@@ -531,8 +539,8 @@ export function getInstalledAdapterTrustBlockReason(
   }
   const source = typeof entry.source === 'string' ? entry.source : 'local';
   const store = readMarketplaceTrustStore(resolvedRoot);
-  const evaluation = evaluatePackageTrust(store, {
-    id,
+  const evaluationInput: TrustEvaluationInput = {
+    id: lockKey,
     kind: 'adapter',
     scope: 'platform',
     ...(typeof entry.version === 'string' ? { version: entry.version } : {}),
@@ -548,7 +556,11 @@ export function getInstalledAdapterTrustBlockReason(
     ...(typeof entry.link === 'string' ? { isLinked: true } : {}),
     topology: process.env.KB_SECURED_MODE === 'true' ? 'secured' : 'local',
     lockTrust: 'untrusted',
-  });
+  };
+  let evaluation = evaluatePackageTrust(store, evaluationInput);
+  if (lockKey !== id && !evaluation.grant) {
+    evaluation = evaluatePackageTrust(store, { ...evaluationInput, id });
+  }
   if (evaluation.executionApproved) {
     return undefined;
   }

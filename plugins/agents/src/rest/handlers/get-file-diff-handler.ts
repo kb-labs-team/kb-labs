@@ -6,6 +6,7 @@ import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } f
 import { createProjectSessionManager } from '../../core/index.js';
 import { ChangeStore, generateUnifiedDiff, countDiffLines } from '../../history/index.js';
 import { validSessionId } from './session-organization-handler.js';
+import { agentSessionNotFound } from './session-errors.js';
 
 interface GetFileDiffResponse {
   changeId: string;
@@ -31,7 +32,7 @@ export default defineHandler({
 
       const sessionManager = createProjectSessionManager(ctx);
       const session = await sessionManager.loadSession(sessionId);
-      if (!session) { throw new Error('Session not found'); }
+      if (!session) { throw agentSessionNotFound(sessionId); }
       const turnId = (input.query as { turnId?: string } | undefined)?.turnId;
       if (turnId) {
         const turns = await sessionManager.getTurns(sessionId);

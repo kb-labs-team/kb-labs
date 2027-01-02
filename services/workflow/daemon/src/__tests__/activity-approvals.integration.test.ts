@@ -574,7 +574,7 @@ describe('Activity single-decision approvals across workflow REST and Activity s
       payload: { jobId, stepId, action: 'approve', comment: secretComment },
     });
     expect(restDenied.statusCode).toBe(403);
-    expect(restDenied.json()).toMatchObject({ ok: false, error: { code: 'KB_ACTIVITY_FORBIDDEN' } });
+    expect(restDenied.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
 
     // Machine identity cannot answer a human-only approval either.
     await expect(

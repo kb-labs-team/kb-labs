@@ -4,13 +4,13 @@ import {
   type ExploreRequest,
   type ExploreResponse,
 } from '../../contracts/index.js';
-import { buildMind } from '../../platform';
+import { buildMindForWorkspace } from '../../platform';
 
 export default defineHandler({
-  async execute(_ctx: PluginContextV3, input: RestInput<unknown, ExploreRequest>): Promise<ExploreResponse> {
+  async execute(ctx: PluginContextV3, input: RestInput<unknown, ExploreRequest>): Promise<ExploreResponse> {
     try {
       const req = ExploreRequestSchema.parse(input.body ?? {});
-      const mind = await buildMind();
+      const mind = await buildMindForWorkspace(ctx.cwd);
       return await mind.explore(req);
     } catch (err) {
       return rethrowForRest(err);

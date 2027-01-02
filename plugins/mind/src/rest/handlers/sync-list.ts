@@ -1,15 +1,16 @@
 import { defineHandler, rethrowForRest, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
-import type { SyncListResponse } from '../../contracts/index.js';
-import { buildMind } from '../../platform';
+import { SyncQuerySchema, type SyncListResponse } from '../../contracts/index.js';
+import { buildMindForWorkspace } from '../../platform';
 
 export default defineHandler({
   async execute(
-    _ctx: PluginContextV3,
+    ctx: PluginContextV3,
     input: RestInput<{ indexId?: string }, unknown>,
   ): Promise<SyncListResponse> {
     try {
-      const mind = await buildMind();
-      return await mind.syncList(input.query?.indexId);
+      const query = SyncQuerySchema.parse(input.query ?? {});
+      const mind = await buildMindForWorkspace(ctx.cwd);
+      return await mind.syncList(query.indexId);
     } catch (err) {
       return rethrowForRest(err);
     }

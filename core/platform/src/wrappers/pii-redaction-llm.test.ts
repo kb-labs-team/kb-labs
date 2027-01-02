@@ -5,6 +5,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { LLMToolCallOptions } from '../adapters/llm.js';
 import { PIIRedactionLLM, createPIIRedactionLLM } from './pii-redaction-llm.js';
+import { AnalyticsLLM } from './analytics-llm.js';
+import type { IAnalytics } from '../adapters/analytics.js';
 import type { ILLM, LLMResponse, LLMToolCallResponse, LLMMessage } from '../adapters/llm.js';
 
 // ── Mock LLM ─────────────────────────────────────────────────────────────────
@@ -324,6 +326,25 @@ describe('PIIRedactionLLM', () => {
       expect(sentMessages[0]!.content).toBe('[PII_001] used [REDACTED:kb-runtime-token]');
       expect(sentMessages[1]!.content).toBe('[REDACTED:auth-header-token]');
       expect(toolRes.content).toBe('Found alice@example.com with [REDACTED:kb-runtime-token]');
+    });
+  });
+
+  describe('model forwarding across platform LLM wrappers', () => {
+    it('forwards model and getModel() through AnalyticsLLM and PIIRedactionLLM', () => {
+      const analytics: IAnalytics = {
+        track: vi.fn(async () => {}),
+        identify: vi.fn(async () => {}),
+        flush: vi.fn(async () => {}),
+      };
+      const rawWithProp = Object.assign(createMockLLM(), { model: 'gpt-4o-mini' });
+      const analyticsWrapped = new AnalyticsLLM(rawWithProp, analytics);
+      const piiWrapped = new PIIRedactionLLM(analyticsWrapped);
+
+      expect(analyticsWrapped.model).toBe('gpt-4o-mini');
+      expect(piiWrapped.model).toBe('gpt-4o-mini');
+
+      const rawWithGetter = Object.assign(createMockLLM(), { getModel: () => 'claude-sonnet-4-5' });
+      expect(new PIIRedactionLLM(new AnalyticsLLM(rawWithGetter, analytics)).model).toBe('claude-sonnet-4-5');
     });
   });
 });

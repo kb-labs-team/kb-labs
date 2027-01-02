@@ -50,6 +50,7 @@ const externalCommandStderrTailBytes = 4096
 
 type externalCommandFailure struct {
 	exitCode      int
+	stdoutTail    string
 	stderrTail    string
 	stdoutOmitted bool
 	stderrOmitted bool
@@ -122,7 +123,7 @@ func (r CommandRunner) Run(ctx context.Context, output io.Writer, name string, a
 		var commandFailure *toolchain.CommandError
 		if errors.As(err, &commandFailure) {
 			return &externalCommandFailure{
-				exitCode: commandFailure.ExitCode, stderrTail: commandFailure.StderrTail,
+				exitCode: commandFailure.ExitCode, stdoutTail: commandFailure.StdoutTail, stderrTail: commandFailure.StderrTail,
 				stdoutOmitted: commandFailure.StdoutOmitted, stderrOmitted: commandFailure.StderrOmitted, cause: err,
 			}
 		}
@@ -992,11 +993,11 @@ func (p Pnpm) run(command string, specs ...string) error {
 	// remove works exclusively on the already-installed lockfile. pnpm remove
 	// does not accept the bare --offline flag, so pass --config.offline=true to
 	// keep uninstall offline instead of hitting an unreachable registry.
-	// Rechecking minimum release age here also rejects freshly published canary
-	// entries even though no package is being fetched; bypass it only for this
-	// local cleanup operation.
+	// In pnpm 11.4.0, nopt parses --config.minimumReleaseAge=0 as the truthy
+	// string "0"; pass null to clear it, trust the existing lockfile, and skip
+	// interactive modules purge prompts during local cleanup.
 	if command == "remove" {
-		args = append(args, "--config.offline=true", "--config.minimumReleaseAge=0")
+		args = append(args, "--config.offline=true", "--config.minimumReleaseAge=null", "--config.trustLockfile=true", "--config.confirmModulesPurge=false")
 	}
 	args = append(args, specs...)
 	runner := p.config.Runner
@@ -1024,13 +1025,21 @@ func (p Pnpm) run(command string, specs ...string) error {
 		var commandFailure *externalCommandFailure
 		if errors.As(err, &commandFailure) {
 			cause := fmt.Errorf("pnpm %s exact artifacts: %w", command, err)
-			if rawStderrTail := strings.TrimSpace(commandFailure.stderrTail); rawStderrTail != "" {
+			rawStderrTail := strings.TrimSpace(commandFailure.stderrTail)
+			rawStdoutTail := strings.TrimSpace(commandFailure.stdoutTail)
+			diagnosticTail := commandFailure.stderrTail
+			if rawStderrTail != "" {
 				cause = fmt.Errorf("%w; pnpm stderr tail: %s", cause, rawStderrTail)
+			} else if rawStdoutTail != "" {
+				cause = fmt.Errorf("%w; pnpm stdout tail: %s", cause, rawStdoutTail)
+				diagnosticTail = commandFailure.stdoutTail
 			}
-			stderrTail := packageManagerStderrTail(commandFailure.stderrTail, commandFailure.stdoutOmitted, commandFailure.stderrOmitted)
+			stderrTail := packageManagerStderrTail(diagnosticTail, commandFailure.stdoutOmitted, commandFailure.stderrOmitted)
 			humanMessage := "The package manager could not apply the exact artifacts."
 			if command == "remove" && strings.TrimSpace(stderrTail) != "" {
 				humanMessage = fmt.Sprintf("The package manager could not remove the exact artifacts: %s", stderrTail)
+			} else if strings.TrimSpace(stderrTail) != "" {
+				humanMessage = fmt.Sprintf("The package manager could not apply the exact artifacts: %s", stderrTail)
 			}
 			failure := contracts.NewDiag(contracts.CodeApplyFailed,
 				humanMessage,

@@ -785,4 +785,22 @@ describe('LLMRouter', () => {
       );
     });
   });
+
+  describe('model forwarding & resolveAdapter concrete model', () => {
+    it('exposes defaultAdapter model and resolves concrete model instead of default', async () => {
+      const wrappedAdapter: ILLM & { model?: string } = {
+        ...createMockAdapter(),
+        model: 'claude-haiku-4-5',
+      };
+      const router = new LLMRouter(
+        wrappedAdapter,
+        { defaultTier: 'small' },
+        mockLogger
+      );
+
+      expect(router.model).toBe('claude-haiku-4-5');
+      const binding = await router.resolveAdapter({ tier: 'small' });
+      expect(binding.model).toBe('claude-haiku-4-5');
+    });
+  });
 });

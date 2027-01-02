@@ -129,6 +129,21 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
   parseRef.current = parse;
   serializeRef.current = serialize;
 
+  const closeSocketCleanly = useCallback((socket: WebSocket, code?: number, reason?: string) => {
+    socket.onmessage = null;
+    socket.onclose = null;
+    socket.onerror = null;
+    if (socket.readyState === WebSocket.CONNECTING) {
+      socket.onopen = () => {
+        socket.onopen = null;
+        socket.close(code, reason);
+      };
+      return;
+    }
+    socket.onopen = null;
+    socket.close(code, reason);
+  }, []);
+
   const cleanup = useCallback(() => {
     if (reconnectTimer.current) {
       clearTimeout(reconnectTimer.current);
@@ -137,13 +152,9 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
     if (wsRef.current) {
       const socket = wsRef.current;
       wsRef.current = null;
-      socket.onopen = null;
-      socket.onmessage = null;
-      socket.onclose = null;
-      socket.onerror = null;
-      socket.close();
+      closeSocketCleanly(socket);
     }
-  }, []);
+  }, [closeSocketCleanly]);
 
   const doConnect = useCallback(() => {
     const targetUrl = resolvedUrl ?? '';
@@ -221,14 +232,10 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
     if (wsRef.current) {
       const socket = wsRef.current;
       wsRef.current = null;
-      socket.onopen = null;
-      socket.onmessage = null;
-      socket.onclose = null;
-      socket.onerror = null;
-      socket.close(code, reason);
+      closeSocketCleanly(socket, code, reason);
     }
     setStatus('disconnected');
-  }, []);
+  }, [closeSocketCleanly]);
 
   const send = useCallback((data: TSend) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {

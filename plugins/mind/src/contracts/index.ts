@@ -14,6 +14,7 @@ export * from './trace';
 export * from './flags';
 
 // Wire schemas
+export * from './schema/validation';
 export * from './schema/agent.schema';
 export * from './schema/search.schema';
 export * from './schema/index.schema';

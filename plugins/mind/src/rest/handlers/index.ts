@@ -4,13 +4,13 @@ import {
   type IndexRequest,
   type IndexResponse,
 } from '../../contracts/index.js';
-import { buildMind } from '../../platform';
+import { buildMindForWorkspace } from '../../platform';
 
 export default defineHandler({
-  async execute(_ctx: PluginContextV3, input: RestInput<unknown, IndexRequest>): Promise<IndexResponse> {
+  async execute(ctx: PluginContextV3, input: RestInput<unknown, IndexRequest>): Promise<IndexResponse> {
     try {
       const req = IndexRequestSchema.parse(input.body ?? {});
-      const mind = await buildMind();
+      const mind = await buildMindForWorkspace(ctx.cwd);
       return await mind.index(req);
     } catch (err) {
       return rethrowForRest(err);

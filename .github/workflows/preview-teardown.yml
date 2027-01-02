@@ -16,6 +16,10 @@ concurrency:
   group: preview-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
   teardown:
     if: contains(github.event.pull_request.labels.*.name, 'preview') && github.event.pull_request.head.repo.full_name == github.repository
@@ -49,6 +53,7 @@ jobs:
           fi
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
+          umask 077
           printf '%s\n' "$DEPLOY_KEY_PEM" > ~/.ssh/preview.key
           chmod 600 ~/.ssh/preview.key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts

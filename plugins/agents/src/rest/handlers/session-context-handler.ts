@@ -8,13 +8,14 @@ import { readContextReport } from '../../core/planning/context-snapshot.js';
 import { proposeSessionCompaction, decideSessionCompaction } from '../session-compaction.js';
 import { validSessionId } from './session-organization-handler.js';
 import { eventUsage, summarizeUsage } from '../session-usage.js';
+import { agentSessionNotFound } from './session-errors.js';
 
 async function load(ctx: PluginContextV3, input: RestInput) {
   const params = input.params as Record<string, unknown> | undefined;
   const id = validSessionId(params?.sessionId);
   const manager = createProjectSessionManager(ctx);
   const session = await manager.loadSession(id);
-  if (!session) { throw new Error('Session not found'); }
+  if (!session) { throw agentSessionNotFound(id); }
   return { id, params, manager, session, turns: await manager.getTurns(id) };
 }
 export const contextHandler = defineHandler({

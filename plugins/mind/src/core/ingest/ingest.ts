@@ -7,9 +7,8 @@
  * (and vectors), removed files are pruned. `full` forces a clean rebuild.
  */
 
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { toMindCollection, type MindServices } from '../services';
+import { readSafeWorkspaceTextFile } from '../path-policy';
 import type { Chunk, FileEntry, IndexManifest } from '../types';
 import { hashContent } from '../types';
 import { discover, type DiscoverScope } from './discover';
@@ -64,17 +63,20 @@ async function readAndHash(
 ): Promise<{ contentByPath: Map<string, string>; hashByPath: Map<string, string> }> {
   const contentByPath = new Map<string, string>();
   const hashByPath = new Map<string, string>();
-  for (const path of paths) {
-    let content: string;
+  for (const filePath of paths) {
+    let content: string | null;
     try {
       // Source comes from the real filesystem; storage is only for the manifest.
-      content = await readFile(join(cwd, path), 'utf8');
+      content = await readSafeWorkspaceTextFile(cwd, filePath);
     } catch (err) {
-      logger?.warn('mind: skipped unreadable file', { path, reason: err instanceof Error ? err.message : String(err) });
+      logger?.warn('mind: skipped unreadable file', { path: filePath, reason: err instanceof Error ? err.message : String(err) });
       continue;
     }
-    contentByPath.set(path, content);
-    hashByPath.set(path, hashContent(content));
+    if (content === null) {
+      continue;
+    }
+    contentByPath.set(filePath, content);
+    hashByPath.set(filePath, hashContent(content));
   }
   return { contentByPath, hashByPath };
 }
@@ -101,7 +103,7 @@ function classify(
   let added = 0;
   let updated = 0;
   for (const path of contentByPath.keys()) {
-    const prevEntry = prevFiles[path];
+    const prevEntry = Object.hasOwn(prevFiles, path) ? prevFiles[path] : undefined;
     if (prevEntry && prevEntry.hash === hashByPath.get(path)) {
       unchanged.push(path);
     } else {
@@ -143,7 +145,10 @@ export async function ingest(input: IngestInput, services: MindServices): Promis
   const keptChunks = input.full ? [] : prev.chunks.filter((c) => unchangedSet.has(c.path));
   const files: Record<string, FileEntry> = {};
   for (const path of unchanged) {
-    files[path] = prevFiles[path]!;
+    const prevEntry = Object.hasOwn(prevFiles, path) ? prevFiles[path] : undefined;
+    if (prevEntry) {
+      files[path] = prevEntry;
+    }
   }
 
   // Chunk + embed only the new/changed files.

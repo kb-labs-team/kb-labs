@@ -12,6 +12,7 @@ import {
   createDemoGatewayServer,
   createUxError,
   renderDemoBarScript,
+  resolveClientIp,
   type DemoGatewayServerHandle,
   type DemoSnapshot,
   type DemoStudioRegistryV2,
@@ -617,5 +618,223 @@ describe('@kb-labs/demo-gateway HTTP and SSE', () => {
     } finally {
       await custom.close();
     }
+  });
+});
+
+describe('S-380.7 — public demo-gateway bounds, rate limits, and headers', () => {
+  let handle: DemoGatewayServerHandle;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    handle = createDemoGatewayServer({ maxSessions: 35, sseHeartbeatMs: 500 });
+    await new Promise<void>((resolve) => {
+      handle.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const address = handle.server.address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${address.port}`;
+  });
+
+  afterEach(async () => {
+    await handle.close();
+  });
+
+  // case: S-380.7
+  it('rejects oversized fields and deep/huge app permissions and keeps /demo/state < 512 KiB', async () => {
+    const client = createClient(baseUrl);
+    const created = (await (await client.request('/auth/tokens', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'bounds-pat',
+        allowedPermissions: ['@kb-labs/mind'],
+      }),
+    })).json()) as { token: string; tokenRecord: { id: string } };
+
+    // Oversized permission (15 KB) rejected with 400
+    const hugePerm = await client.request('/demo/cases/scoped-pat/invoke', {
+      method: 'POST',
+      body: JSON.stringify({ tokenId: created.tokenRecord.id, permission: 'p'.repeat(15_000) }),
+    });
+    expect(hugePerm.status).toBe(400);
+
+    // Oversized allowedPermissions (too many items / oversized item) rejected with 400
+    const tooManyPerms = await client.request('/auth/tokens', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'many-perms',
+        allowedPermissions: Array.from({ length: 30 }, (_, i) => `perm:${i}`),
+      }),
+    });
+    expect(tooManyPerms.status).toBe(400);
+
+    const hugePermItem = await client.request('/auth/tokens', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'huge-perm-item',
+        allowedPermissions: ['x'.repeat(200)],
+      }),
+    });
+    expect(hugePermItem.status).toBe(400);
+
+    // Deeply nested / too-many-keys / oversized createApp.permissions rejected with 400
+    const deepApp = await client.request('/auth/apps', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'deep-app',
+        permissions: { a: { b: { c: { d: { e: true } } } } },
+      }),
+    });
+    expect(deepApp.status).toBe(400);
+
+    const manyKeys: Record<string, boolean> = {};
+    for (let i = 0; i < 40; i += 1) manyKeys[`k${i}`] = true;
+    const manyKeysApp = await client.request('/auth/apps', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'many-keys-app', permissions: manyKeys }),
+    });
+    expect(manyKeysApp.status).toBe(400);
+
+    const hugeBytesApp = await client.request('/auth/apps', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'huge-bytes-app',
+        permissions: { blob: 'z'.repeat(2500) },
+      }),
+    });
+    expect(hugeBytesApp.status).toBe(400);
+
+    // Oversized targetBranch and version (15 KB) rejected with 400
+    const hugeBranch = await client.request(`/api/v1/projects/${DEMO_PROJECT_ID}/workflow/runs`, {
+      method: 'POST',
+      body: JSON.stringify({ targetBranch: 'b'.repeat(15_000), version: '1.0.0' }),
+    });
+    expect(hugeBranch.status).toBe(400);
+
+    const hugeVersion = await client.request(`/api/v1/projects/${DEMO_PROJECT_ID}/workflow/runs`, {
+      method: 'POST',
+      body: JSON.stringify({ targetBranch: 'main', version: 'v'.repeat(15_000) }),
+    });
+    expect(hugeVersion.status).toBe(400);
+
+    // Populate session aggressively with max-valid entries and verify state stays < 512 KiB
+    const maxPerms = Array.from({ length: 25 }, (_, i) => `${'a'.repeat(120)}${String(i).padStart(8, '0')}`);
+    for (let i = 0; i < 30; i += 1) {
+      const r = await client.request('/auth/tokens', {
+        method: 'POST',
+        body: JSON.stringify({ name: `t${i}`, allowedPermissions: maxPerms }),
+      });
+      expect(r.status).toBe(201);
+    }
+    for (let i = 0; i < 30; i += 1) {
+      const r = await client.request('/auth/apps', {
+        method: 'POST',
+        body: JSON.stringify({ name: `a${i}`, permissions: { platform: { blob: 'p'.repeat(1800) } } }),
+      });
+      expect(r.status).toBe(201);
+    }
+    for (let i = 0; i < 20; i += 1) {
+      const r = await client.request(`/api/v1/projects/${DEMO_PROJECT_ID}/workflow/runs`, {
+        method: 'POST',
+        body: JSON.stringify({ targetBranch: 'b'.repeat(80), version: '1'.repeat(80) }),
+      });
+      expect(r.status).toBe(201);
+    }
+
+    const stateRes = await client.request('/demo/state');
+    expect(stateRes.status).toBe(200);
+    const stateText = await stateRes.text();
+    expect(Buffer.byteLength(stateText, 'utf8')).toBeLessThan(512 * 1024);
+  });
+
+  // case: S-380.7
+  it('rate-limits cookie-less session creations per IP with 429 before evicting an existing session', async () => {
+    const legit = createClient(baseUrl);
+    const init = await legit.request('/demo/state');
+    expect(init.status).toBe(200);
+    const legitSid = legit.cookie!.split('=')[1]!;
+    expect(handle.sessions.has(legitSid)).toBe(true);
+
+    // Flood cookie-less requests from the same loopback IP
+    const statuses: number[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      const res = await fetch(`${baseUrl}/demo/state`);
+      statuses.push(res.status);
+    }
+    expect(statuses).toContain(429);
+    // Existing legitimate session must remain intact and usable
+    expect(handle.sessions.has(legitSid)).toBe(true);
+    const followUp = await legit.request('/demo/state');
+    expect(followUp.status).toBe(200);
+  });
+
+  // case: S-380.7
+  it('enforces per-IP concurrent SSE stream limit across distinct sessions with 429', async () => {
+    const controllers: AbortController[] = [];
+    const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
+    try {
+      for (let i = 0; i < 8; i += 1) {
+        const ac = new AbortController();
+        controllers.push(ac);
+        const res = await fetch(`${baseUrl}/api/v1/events/registry`, { signal: ac.signal });
+        expect(res.status).toBe(200);
+        const reader = res.body!.getReader();
+        readers.push(reader);
+        await reader.read();
+      }
+
+      // 9th concurrent stream from a distinct session on the same IP must hit 429
+      const ninth = await fetch(`${baseUrl}/api/v1/events/registry`);
+      expect(ninth.status).toBe(429);
+      expect(ninth.headers.get('x-content-type-options')).toBe('nosniff');
+    } finally {
+      for (const r of readers) {
+        await r.cancel().catch(() => {});
+      }
+      for (const ac of controllers) {
+        ac.abort();
+      }
+    }
+  });
+
+  // case: S-380.7
+  it('emits X-Content-Type-Options: nosniff on JSON, JS, and SSE responses', async () => {
+    const client = createClient(baseUrl);
+    const health = await client.request('/health');
+    expect(health.res.headers.get('x-content-type-options')).toBe('nosniff');
+
+    const bar = await client.request('/demo/bar.js');
+    expect(bar.res.headers.get('x-content-type-options')).toBe('nosniff');
+
+    const state = await client.request('/demo/state');
+    expect(state.res.headers.get('x-content-type-options')).toBe('nosniff');
+
+    const ac = new AbortController();
+    const sse = await fetch(`${baseUrl}/api/v1/events/registry`, { signal: ac.signal });
+    expect(sse.status).toBe(200);
+    expect(sse.headers.get('x-content-type-options')).toBe('nosniff');
+    ac.abort();
+  });
+
+  // case: S-380.7
+  it('respects trustProxy (loopback default vs loopback,uniquelocal vs explicit CIDR) and rejects untrusted public peers', () => {
+    const spoofed = { 'x-real-ip': '198.51.100.42', 'x-forwarded-for': '198.51.100.99, 10.0.0.1' };
+
+    // Default 'loopback' trusts loopback only, not Docker bridge or public peers
+    expect(resolveClientIp('127.0.0.1', spoofed)).toBe('198.51.100.42');
+    expect(resolveClientIp('::ffff:127.0.0.1', spoofed)).toBe('198.51.100.42');
+    expect(resolveClientIp('::1', spoofed)).toBe('198.51.100.42');
+    expect(resolveClientIp('172.18.0.1', spoofed)).toBe('172.18.0.1');
+    expect(resolveClientIp('203.0.113.10', spoofed)).toBe('203.0.113.10');
+
+    // 'loopback,uniquelocal' trusts RFC1918/ULA (Docker bridge NAT) while rejecting public peers
+    expect(resolveClientIp('172.18.0.1', spoofed, 'loopback,uniquelocal')).toBe('198.51.100.42');
+    expect(resolveClientIp('::ffff:172.18.0.1', spoofed, 'loopback,uniquelocal')).toBe('198.51.100.42');
+    expect(resolveClientIp('10.1.2.3', spoofed, 'loopback,uniquelocal')).toBe('198.51.100.42');
+    expect(resolveClientIp('192.168.1.10', spoofed, 'loopback,uniquelocal')).toBe('198.51.100.42');
+    expect(resolveClientIp('fd00::1', spoofed, 'loopback,uniquelocal')).toBe('198.51.100.42');
+    expect(resolveClientIp('203.0.113.10', spoofed, 'loopback,uniquelocal')).toBe('203.0.113.10');
+
+    // Explicit CIDR matching
+    expect(resolveClientIp('172.18.0.1', spoofed, '172.18.0.0/16')).toBe('198.51.100.42');
+    expect(resolveClientIp('172.19.0.1', spoofed, '172.18.0.0/16')).toBe('172.19.0.1');
   });
 });

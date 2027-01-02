@@ -9,6 +9,7 @@ import { AuthContext } from '@/auth/auth-provider';
 import { ProjectContextProvider } from '@/providers/project-context-provider';
 import { MarketplaceDiscover } from '../components/marketplace-discover';
 import { MarketplaceInstalled } from '../components/marketplace-installed';
+import { installedPluginCatalogItems } from '../model/marketplace-catalog';
 import {
   countPendingTrustPackages,
   evaluatePackageTrustState,
@@ -285,5 +286,59 @@ describe('Marketplace trust visibility', () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByRole('heading', { name: 'MCP servers' })).toBeDefined();
+  });
+
+  it('includes local/project installed plugins absent from gateway and registry manifests in Discover', async () => {
+    const items = installedPluginCatalogItems(
+      [
+        makeEntry({ id: '@acme/local-tool', displayName: 'Local Tool', scope: 'project' }),
+        makeEntry({ id: '@kb-labs/agents', displayName: 'Agents', scope: 'platform' }),
+        makeEntry({ id: '@kb-labs/viewer', displayName: 'Viewer', scope: 'platform' }),
+      ],
+      new Set(['@kb-labs/agents']),
+    );
+    expect(items.map((item) => item.identity)).toEqual(['@acme/local-tool']);
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <DataSourcesContext.Provider value={{
+          plugins: { getPlugins: vi.fn().mockResolvedValue({ manifests: [] }) },
+          marketplaceRegistry: {
+            getStatus: vi.fn().mockResolvedValue({ configured: false }),
+            listPackages: vi.fn().mockResolvedValue([]),
+          },
+          projectPlugins: {
+            listPlugins: vi.fn().mockResolvedValue([
+              makeEntry({ id: '@acme/local-tool', displayName: 'Local Tool', scope: 'project' }),
+            ]),
+          },
+          marketplaceInventory: {
+            listPlatformPlugins: vi.fn().mockResolvedValue([]),
+            listPlatformAdapters: vi.fn().mockResolvedValue([]),
+          },
+          platform: {
+            listUpdates: vi.fn().mockResolvedValue({ updates: [] }),
+            getMcpCatalog: vi.fn().mockResolvedValue({ entries: [] }),
+            listMcpServers: vi.fn().mockResolvedValue({ servers: [], effectiveServers: [] }),
+          },
+        } as unknown as DataSources}>
+          <AuthContext.Provider value={{
+            status: 'authenticated',
+            user: { userId: 'local-admin', email: 'local-admin', tenantId: 'local' },
+            permissions: new Set(['plugins:write', 'platform-settings:write', 'marketplace:trust']),
+            login: vi.fn(),
+            logout: vi.fn(),
+          }}>
+            <ProjectContextProvider>
+              <MemoryRouter>
+                <MarketplaceDiscover query="" kind="plugin" source="all" returnTo="/marketplace" />
+              </MemoryRouter>
+            </ProjectContextProvider>
+          </AuthContext.Provider>
+        </DataSourcesContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Local Tool')).toBeDefined();
   });
 });

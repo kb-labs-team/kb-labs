@@ -198,3 +198,102 @@ func TestLLMFixtureRespectsDoNotUseToolsAndFormatsStructuredPrompts(t *testing.T
 		t.Fatalf("unexpected numbered line bounds: first=%q last=%q", lines[0], lines[49])
 	}
 }
+
+func TestLLMFixtureMatchesAgentJourneyToolsAndParagraphPrompts(t *testing.T) {
+	fx, err := StartLLMFixture(context.Background())
+	if err != nil {
+		t.Fatalf("StartLLMFixture: %v", err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	tools := `[{"type":"function","function":{"name":"Skill","parameters":{"type":"object"}}},{"type":"function","function":{"name":"fs_read","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}},{"type":"function","function":{"name":"grep_search","parameters":{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"]}}},{"type":"function","function":{"name":"shell_exec","parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}}]`
+
+	type toolCallResp struct {
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Content   string `json:"content"`
+				ToolCalls []struct {
+					Function struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+
+	post := func(payload string) toolCallResp {
+		t.Helper()
+		resp, err := http.Post(fx.URL+"/v1/chat/completions", "application/json", bytes.NewBufferString(payload))
+		if err != nil {
+			t.Fatalf("POST chat: %v", err)
+		}
+		defer resp.Body.Close()
+		var out toolCallResp
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode chat: %v", err)
+		}
+		return out
+	}
+
+	// Cat story skips tools completely.
+	cat := post(`{"tools":` + tools + `,"messages":[{"role":"user","content":"Tell me a short story about a cat."}]}`)
+	if len(cat.Choices[0].Message.ToolCalls) != 0 || !strings.Contains(strings.ToLower(cat.Choices[0].Message.Content), "cat") {
+		t.Fatalf("unexpected cat story response: %+v", cat)
+	}
+
+	// Multi-turn follow-up requesting package.json calls fs_read instead of Skill or suppressing tools due to earlier cat message.
+	pkg := post(`{"tools":` + tools + `,"messages":[{"role":"user","content":"Tell me a short story about a cat."},{"role":"assistant","content":"A cat slept."},{"role":"user","content":"Read package.json and tell me its name, citing the file you read."}]}`)
+	if len(pkg.Choices[0].Message.ToolCalls) != 1 || pkg.Choices[0].Message.ToolCalls[0].Function.Name != "fs_read" || !strings.Contains(pkg.Choices[0].Message.ToolCalls[0].Function.Arguments, "package.json") {
+		t.Fatalf("unexpected package.json tool call: %+v", pkg)
+	}
+
+	// README.md selects fs_read, and post-tool turn returns 10 blank-line-separated paragraphs.
+	readme := post(`{"tools":` + tools + `,"messages":[{"role":"user","content":"Read README.md and write ten detailed paragraphs about this project."}]}`)
+	if len(readme.Choices[0].Message.ToolCalls) != 1 || readme.Choices[0].Message.ToolCalls[0].Function.Name != "fs_read" || !strings.Contains(readme.Choices[0].Message.ToolCalls[0].Function.Arguments, "README.md") {
+		t.Fatalf("unexpected README.md tool call: %+v", readme)
+	}
+	ten := post(`{"tools":` + tools + `,"messages":[{"role":"user","content":"Read README.md and write ten detailed paragraphs about this project."},{"role":"tool","content":"# Demo"}]}`)
+	if paras := strings.Split(strings.TrimSpace(ten.Choices[0].Message.Content), "\n\n"); len(paras) != 10 {
+		t.Fatalf("expected 10 paragraphs, got %d", len(paras))
+	}
+
+	// Parallel grep_search emits 2 parallel calls with export and function.
+	grep := post(`{"tools":` + tools + `,"messages":[{"role":"user","content":"Run exactly two grep_search calls in parallel, one for each pattern: search for \"export\" and search for \"function\". Use no other tools."}]}`)
+	if len(grep.Choices[0].Message.ToolCalls) != 2 ||
+		grep.Choices[0].Message.ToolCalls[0].Function.Name != "grep_search" ||
+		!strings.Contains(grep.Choices[0].Message.ToolCalls[0].Function.Arguments, "export") ||
+		grep.Choices[0].Message.ToolCalls[1].Function.Name != "grep_search" ||
+		!strings.Contains(grep.Choices[0].Message.ToolCalls[1].Function.Arguments, "function") {
+		t.Fatalf("unexpected parallel grep_search calls: %+v", grep)
+	}
+
+	// shell_exec prompt selects shell_exec with echo ready.
+	shell := post(`{"tools":` + tools + `,"messages":[{"role":"user","content":"Request shell_exec for \"echo ready\" exactly once. Wait for approval."}]}`)
+	if len(shell.Choices[0].Message.ToolCalls) != 1 || shell.Choices[0].Message.ToolCalls[0].Function.Name != "shell_exec" || !strings.Contains(shell.Choices[0].Message.ToolCalls[0].Function.Arguments, "echo ready") {
+		t.Fatalf("unexpected shell_exec tool call: %+v", shell)
+	}
+
+	// 40 detailed paragraphs returns 40 blank-line-separated paragraphs with 0 tool calls.
+	forty := post(`{"tools":` + tools + `,"messages":[{"role":"user","content":"Write 40 detailed paragraphs about software testing, separated by blank lines. Do not use tools."}]}`)
+	if len(forty.Choices[0].Message.ToolCalls) != 0 {
+		t.Fatalf("expected no tool calls for 40 paragraphs, got %+v", forty)
+	}
+	if paras := strings.Split(strings.TrimSpace(forty.Choices[0].Message.Content), "\n\n"); len(paras) != 40 {
+		t.Fatalf("expected 40 paragraphs, got %d", len(paras))
+	}
+
+	// Streaming emits multiple SSE content chunks.
+	streamResp, err := http.Post(fx.URL+"/v1/chat/completions", "application/json",
+		bytes.NewBufferString(`{"stream":true,"messages":[{"role":"user","content":"Write 40 detailed paragraphs about software testing, separated by blank lines. Do not use tools."}]}`))
+	if err != nil {
+		t.Fatalf("POST paced stream: %v", err)
+	}
+	defer streamResp.Body.Close()
+	streamBody, _ := io.ReadAll(streamResp.Body)
+	chunkCount := strings.Count(string(streamBody), `"chat.completion.chunk"`)
+	if chunkCount < 10 {
+		t.Fatalf("expected paced streaming with multiple chunks, got %d chunks", chunkCount)
+	}
+}
