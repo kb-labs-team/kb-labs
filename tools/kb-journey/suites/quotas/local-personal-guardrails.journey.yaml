@@ -84,9 +84,10 @@ scenarios:
             - '"ai.cost_nano_usd"'
             - '"hard"'
           jsonPath:
-            policy.metric: ai.cost_nano_usd
-            policy.window: day
-            policy.mode: hard
+            ok: true
+            data.policy.metric: ai.cost_nano_usd
+            data.policy.window: day
+            data.policy.mode: hard
           noSecret: true
       - id: verify-policy-created-list
         name: Confirm created policy appears in kb quotas list and policy revision advanced
@@ -161,7 +162,8 @@ scenarios:
             - '"warn"'
             - '"ai.cost_nano_usd"'
           jsonPath:
-            policy.mode: warn
+            ok: true
+            data.policy.mode: warn
           noSecret: true
       - id: verify-warn-mode-status-parity
         name: Verify human-readable kb quotas status renders active warn policy
@@ -193,7 +195,7 @@ scenarios:
           args:
             - quotas
             - unset
-            - "${{ steps.switch-guardrail-to-warn.out.json.policy.policyId }}"
+            - "${{ steps.switch-guardrail-to-warn.out.json.data.policy.policyId }}"
             - --json
           cwd: "${{ vars.workDir }}"
           env:
@@ -204,7 +206,8 @@ scenarios:
         expect:
           exitCode: 0
           jsonPath:
-            deleted: true
+            ok: true
+            data.deleted: true
           noSecret: true
       - id: confirm-returned-unlimited
         name: Confirm zero active tenant quota policies after unset

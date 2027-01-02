@@ -72,7 +72,7 @@ async function findUntrustedLocalPackage(page: Page): Promise<{
 }> {
   const [platformRes, projectRes, trustRes] = await Promise.all([
     page.request.get(`${gateway}/api/v1/marketplace/packages`, { params: { scope: 'platform', kind: 'plugin' } }),
-    page.request.get(`${gateway}/api/v1/marketplace/packages`, { params: { scope: 'project', projectId: projectAId! } }),
+    page.request.get(`${gateway}/api/v1/plugins`, { params: { projectId: projectAId! } }),
     page.request.get(`${gateway}/api/v1/marketplace/trust`),
   ])
   expect(platformRes.ok()).toBeTruthy()
@@ -80,7 +80,9 @@ async function findUntrustedLocalPackage(page: Page): Promise<{
   expect(trustRes.ok()).toBeTruthy()
 
   const platformBody = await platformRes.json() as { entries?: InstalledPkgRecord[]; data?: { entries?: InstalledPkgRecord[] } }
-  const projectBody = await projectRes.json() as { entries?: InstalledPkgRecord[]; data?: { entries?: InstalledPkgRecord[] } }
+  const projectBody = await projectRes.json() as { ok?: boolean; data?: InstalledPkgRecord[] }
+  expect(projectBody.ok).toBe(true)
+  expect(Array.isArray(projectBody.data)).toBe(true)
   const trustBody = await trustRes.json() as { data?: { grants?: TrustGrantRecord[] } }
 
   const grants = trustBody.data?.grants ?? []
@@ -104,7 +106,7 @@ async function findUntrustedLocalPackage(page: Page): Promise<{
   }
 
   const candidates: Array<{ id: string; scope: 'platform' | 'project'; projectId?: string; version: string }> = []
-  for (const entry of projectBody.entries ?? projectBody.data?.entries ?? []) {
+  for (const entry of projectBody.data ?? []) {
     if (entry.scope === 'platform' || entry.source !== 'local') continue
     if (isUntrustedEntry(`project:${projectAId}:${entry.id}`, entry)) {
       candidates.push({ id: entry.id, scope: 'project', projectId: projectAId, version: entry.version ?? '0.0.0' })

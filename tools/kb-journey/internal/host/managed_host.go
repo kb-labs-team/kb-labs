@@ -1272,7 +1272,7 @@ func rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot string) err
 	return rebindClonedNodeModulesYAML(platformRoot, activePlatformRoot, resolveRealCacheRoot)
 }
 
-var pnpmModulesStoreDirRe = regexp.MustCompile(`(?m)^([ \t]*storeDir:[ \t]*)(['"]?)([^'"\r\n]*?state/package-manager/pnpm-store)(/[^'"\r\n]*)?(['"]?[ \t]*)$`)
+var pnpmModulesStoreDirRe = regexp.MustCompile(`(?m)^([ \t]*["']?storeDir["']?[ \t]*:[ \t]*)(['"]?)([^'"\r\n]*?state/package-manager/pnpm-store)(/[^'"\r\n]*)?(['"]?[ \t]*,?[ \t]*)$`)
 
 func rebindClonedNodeModulesYAML(platformRoot, activePlatformRoot string, resolveRealCacheRoot func(string) (string, bool, error)) error {
 	modulesPath := filepath.Join(activePlatformRoot, "node_modules", ".modules.yaml")

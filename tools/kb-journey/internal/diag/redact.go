@@ -24,8 +24,8 @@ var (
 	secretArgFlagRe      = regexp.MustCompile(`(?i)^--` + secretArgNamePattern + `$`)
 	secretArgTextRe      = regexp.MustCompile(`(?i)(--` + secretArgNamePattern + `(?:=\s*|\s+))([^\s,;]+)`)
 	secretAssignRe       = regexp.MustCompile(`(?i)(\b[A-Z0-9_]*(?:PASSWORD|TOKEN|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY)[A-Z0-9_]*\s*=\s*)[^\s&]+`)
-	secretJSONValueRe    = regexp.MustCompile(`(?i)(["']?(?:password|token|secret|apiKey|key)["']?\s*:\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^,}\]\s]+)`)
-	secretJSONKeyRe      = regexp.MustCompile(`(?i)(password|token|secret|apiKey|key)`)
+	secretJSONValueRe    = regexp.MustCompile(`(?i)(["'](?:[a-z0-9_-]*(?:password|token|secret)|api[-_]?key|private[-_]?key|access[-_]?key|secret[-_]?key|signing[-_]?key)["']\s*:\s*|\b(?:[a-z0-9_-]*(?:password|token|secret)|api[-_]?key|private[-_]?key|access[-_]?key|secret[-_]?key|signing[-_]?key)\s*:\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^,}\]\s]+)`)
+	secretJSONKeyRe      = regexp.MustCompile(`(?i)(?:password|token|secret|api[-_]?key|private[-_]?key|access[-_]?key|secret[-_]?key|signing[-_]?key|client[-_]?secret)`)
 	oneTimeAuthPathRe     = regexp.MustCompile(`(?i)(/(?:activate|reset-password)/)[^/?#\s"'<>]+`)
 	bearerTokenRe         = regexp.MustCompile(`(?i)(\bBearer\s+)[^\s"',;]+`)
 	pemPrivateKeyBlockRe  = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
@@ -100,7 +100,17 @@ func RedactText(value string, env map[string]string, extraSecrets ...string) str
 	out = pemPrivateKeyHeaderRe.ReplaceAllString(out, "[REDACTED PRIVATE KEY]")
 	out = skAPIKeyRe.ReplaceAllString(out, Redacted)
 	out = secretAssignRe.ReplaceAllString(out, "${1}"+Redacted)
-	out = secretJSONValueRe.ReplaceAllString(out, `${1}"`+Redacted+`"`)
+	out = secretJSONValueRe.ReplaceAllStringFunc(out, func(match string) string {
+		parts := secretJSONValueRe.FindStringSubmatch(match)
+		if len(parts) != 3 {
+			return match
+		}
+		switch strings.ToLower(strings.TrimSpace(parts[2])) {
+		case "true", "false", "null":
+			return match
+		}
+		return parts[1] + `"` + Redacted + `"`
+	})
 	out = secretArgTextRe.ReplaceAllString(out, "${1}"+Redacted)
 	out = bearerTokenRe.ReplaceAllStringFunc(out, func(match string) string {
 		if strings.Contains(match, "\x00KBENVPLACEHOLDER") {
@@ -164,7 +174,7 @@ func redactURLUserinfo(value string) string {
 		authorityEnd := authorityStart
 		for authorityEnd < n {
 			switch value[authorityEnd] {
-			case '/', '\\', '?', '#', ' ', '\t', '\r', '\n', '\v', '\f':
+			case '/', '\\', '?', '#', ' ', '\t', '\r', '\n', '\v', '\f', '"', '\'', ',', '}', ']', ')', '<', '>', ';':
 				goto endAuthority
 			}
 			authorityEnd++

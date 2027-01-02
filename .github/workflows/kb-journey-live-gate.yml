@@ -147,6 +147,7 @@ jobs:
           cache-dependency-path: |
             tools/kb-journey/go.sum
             tools/kb-create/go.sum
+            tools/kb-testservices/go.sum
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version-file: package.json
@@ -216,10 +217,12 @@ jobs:
             mkdir -p "$OUT_DIR/darwin"
           fi
 
-          # Always cross-compile kb-journey for requested OS target(s).
+          # Always cross-compile kb-journey and kb-testservices for requested OS target(s).
           (cd tools/kb-journey && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$OUT_DIR/linux/kb-journey" ./cmd/kb-journey)
+          (cd tools/kb-testservices && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$OUT_DIR/linux/kb-testservices" ./cmd/kb-testservices)
           if [[ "$need_darwin" == "true" ]]; then
             (cd tools/kb-journey && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$OUT_DIR/darwin/kb-journey" ./cmd/kb-journey)
+            (cd tools/kb-testservices && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$OUT_DIR/darwin/kb-testservices" ./cmd/kb-testservices)
           fi
 
           # Reuse kb-create/kb-dev/checksums from candidate_artifact in live mode when available.
@@ -643,6 +646,10 @@ jobs:
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
           chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
+          if [[ -f "$BIN_DIR/kb-testservices" ]]; then
+            chmod +x "$BIN_DIR/kb-testservices"
+            export KB_TESTSERVICES_BIN="$BIN_DIR/kb-testservices"
+          fi
           export PATH="$BIN_DIR:$PATH"
 
           now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
@@ -888,6 +895,10 @@ jobs:
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
           chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
+          if [[ -f "$BIN_DIR/kb-testservices" ]]; then
+            chmod +x "$BIN_DIR/kb-testservices"
+            export KB_TESTSERVICES_BIN="$BIN_DIR/kb-testservices"
+          fi
           export PATH="$BIN_DIR:$PATH"
 
           now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
@@ -1090,6 +1101,10 @@ jobs:
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
           chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
+          if [[ -f "$BIN_DIR/kb-testservices" ]]; then
+            chmod +x "$BIN_DIR/kb-testservices"
+            export KB_TESTSERVICES_BIN="$BIN_DIR/kb-testservices"
+          fi
           export PATH="$BIN_DIR:$PATH"
           if [[ -z "${KB_TEST_REGISTRY_URL:-}" && -s "$REG_WORK/candidate-registry.url" ]]; then
             KB_TEST_REGISTRY_URL="$(head -n1 "$REG_WORK/candidate-registry.url" | tr -d '[:space:]')"
@@ -1131,8 +1146,13 @@ jobs:
             suite_phase="$TIMING_DIR/phase-linux-go-suite-${suite}.json"
             mkdir -p "$suite_report"
             echo "::group::Go suite: ${suite}"
+            suite_mode_args=()
+            if [[ "$suite" == "quotas-secured-hierarchy-and-surfaces" ]]; then
+              suite_mode_args+=(--mode secured)
+            fi
             if ! "$BIN_DIR/kb-journey" run \
               --suite "$suite" \
+              "${suite_mode_args[@]}" \
               --provision-from "$SNAP_WORK/root" \
               --workspace-root "$GITHUB_WORKSPACE" \
               --report-dir "$suite_report" \
@@ -1307,6 +1327,10 @@ jobs:
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
           chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
+          if [[ -f "$BIN_DIR/kb-testservices" ]]; then
+            chmod +x "$BIN_DIR/kb-testservices"
+            export KB_TESTSERVICES_BIN="$BIN_DIR/kb-testservices"
+          fi
           export PATH="$BIN_DIR:$PATH"
           if [[ -z "${KB_TEST_REGISTRY_URL:-}" && -s "$REG_WORK/candidate-registry.url" ]]; then
             KB_TEST_REGISTRY_URL="$(head -n1 "$REG_WORK/candidate-registry.url" | tr -d '[:space:]')"
@@ -1353,8 +1377,13 @@ jobs:
             suite_phase="$TIMING_DIR/phase-macos-go-suite-${suite}.json"
             mkdir -p "$suite_report"
             echo "::group::Go suite (macOS): ${suite}"
+            suite_mode_args=()
+            if [[ "$suite" == "quotas-secured-hierarchy-and-surfaces" ]]; then
+              suite_mode_args+=(--mode secured)
+            fi
             if ! "$BIN_DIR/kb-journey" run \
               --suite "$suite" \
+              "${suite_mode_args[@]}" \
               --provision-from "$SNAP_WORK/root" \
               --workspace-root "$GITHUB_WORKSPACE" \
               --report-dir "$suite_report" \
