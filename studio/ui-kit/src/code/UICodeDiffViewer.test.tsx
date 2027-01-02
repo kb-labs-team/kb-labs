@@ -77,4 +77,28 @@ describe('UICodeDiffViewer (real Shiki JS engine)', () => {
     expect(screen.getByTestId('ui-diff-viewer')).toHaveAttribute('data-view-mode', 'split');
     expect(screen.getAllByTestId('diff-split-row').length).toBeGreaterThan(2);
   }, 20000);
+
+  it('prefers document.documentElement dark class over a light AntD token for Shiki dark tokens', async () => {
+    document.documentElement.classList.add('dark');
+    try {
+      const { container } = render(
+        <ConfigProvider theme={{ algorithm: theme.defaultAlgorithm }}>
+          <UICodeDiffViewer diff={MULTI_HUNK_DIFF} language="ts" />
+        </ConfigProvider>,
+      );
+
+      await waitFor(
+        () => {
+          const keyword = Array.from(container.querySelectorAll('code span[style*="color"]'))
+            .find((el) => el.textContent === 'export');
+          expect(keyword).toBeTruthy();
+          // github-dark-default keyword color is #ff7b72 -> rgb(255, 123, 114), NOT light #cf222e -> rgb(207, 34, 46)
+          expect((keyword as HTMLElement).style.color).toBe('rgb(255, 123, 114)');
+        },
+        { timeout: 15000 },
+      );
+    } finally {
+      document.documentElement.classList.remove('dark');
+    }
+  }, 20000);
 });

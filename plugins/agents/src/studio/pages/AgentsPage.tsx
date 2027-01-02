@@ -34,6 +34,8 @@ import { useWorkspaceContext } from '../hooks/useWorkspaceContext';
 import { useAgentPopoverMutex } from '../hooks/useAgentPopoverMutex';
 import { useAgentHotkeys } from '../hooks/useAgentHotkeys';
 import { useWorkspaceTabs, type AgentTabSnapshot, type CoreInspectorTabId } from '../hooks/useWorkspaceTabs';
+import { WorkspaceFileOpenerProvider } from '../components/WorkspaceMarkdown';
+import type { FileLineRange } from '../workspace-link';
 import { ComposerDock, extractSwarmDockWave } from '../components/ComposerDock';
 import { OnboardingCard } from '../components/OnboardingCard';
 import { RightInspector } from '../components/RightInspector';
@@ -341,6 +343,11 @@ function AgentsPage() {
   const handleOpenSurface = useCallback((descriptor: StudioSurfaceDescriptor) => {
     workspaceTabs.openSurfaceTab(descriptor);
   }, [workspaceTabs]);
+  const handleOpenFile = useCallback((filePath: string, highlightLines?: FileLineRange) => {
+    workspaceTabs.openFileTab(filePath, highlightLines);
+  }, [workspaceTabs]);
+  const [fileRefreshNonce, setFileRefreshNonce] = useState(0);
+  const prevRunningRef = useRef(false);
   const [backendId, setBackendId] = useState<string>('native');
   const [externalModel, setExternalModel] = useState<string | undefined>(undefined);
   const [externalEffort, setExternalEffort] = useState<string | undefined>(undefined);
@@ -1404,9 +1411,17 @@ function AgentsPage() {
   const skillsGroupLabel = t('page.groupSkills', undefined, 'Skills');
   const jumpToLatestLabel = t('page.jumpToLatest', undefined, 'Jump to latest');
 
+  useEffect(() => {
+    if (prevRunningRef.current && !isRunning) {
+      setFileRefreshNonce((n) => n + 1);
+    }
+    prevRunningRef.current = isRunning;
+  }, [isRunning]);
+
   return (
     <div className={styles.pageRoot}>
       {contextHolder}
+      <WorkspaceFileOpenerProvider onOpenFile={handleOpenFile}>
       <div className={styles.pageRow}>
       <main className={`${styles.mainPane} ${settingsView ? '' : currentSessionId ? styles.mainSession : styles.mainCentered}`}>
       {settingsView ? <AgentProjectSettings onBack={returnToChat}
@@ -2171,10 +2186,13 @@ function AgentsPage() {
           onPlanRunStarted={(runId) => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })}
           surfaceAttention={surfaceAttention}
           onSurfaceAttentionChange={handleSurfaceAttentionChange}
+          onOpenFile={handleOpenFile}
+          fileRefreshNonce={fileRefreshNonce}
           onInsertDraft={handleInsertDraft}
         />
       )}
       </div>
+      </WorkspaceFileOpenerProvider>
     </div>
   );
 }

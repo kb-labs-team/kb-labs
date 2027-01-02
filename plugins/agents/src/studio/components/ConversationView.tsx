@@ -56,7 +56,8 @@ import {
   UISurfaceSlot,
   type StudioSurfaceDescriptor,
 } from '@kb-labs/sdk/studio';
-import { WorkspaceMarkdown } from './WorkspaceMarkdown';
+import { WorkspaceMarkdown, useWorkspaceFileOpener } from './WorkspaceMarkdown';
+import { extractWorkspaceFileReferences } from '../workspace-link';
 import { QuotaRecoveryCard } from './QuotaRecoveryCard';
 import { extractQuotaExceededInfo } from '../quota-display.js';
 import styles from './ConversationView.module.css';
@@ -1275,8 +1276,54 @@ function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreami
 
 // ---------- TruncatedPre ----------
 
+function renderOutputWithFileLinks(
+  text: string,
+  openFile: ReturnType<typeof useWorkspaceFileOpener>,
+): React.ReactNode {
+  if (!openFile) { return text; }
+  const refs = extractWorkspaceFileReferences(text);
+  if (refs.length === 0) { return text; }
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+  refs.forEach((ref, idx) => {
+    if (ref.index > cursor) {
+      nodes.push(text.slice(cursor, ref.index));
+    }
+    nodes.push(
+      <button
+        key={`${idx}-${ref.index}`}
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          openFile(ref.path, ref.highlightLines);
+        }}
+        style={{
+          border: 'none',
+          background: 'transparent',
+          padding: 0,
+          margin: 0,
+          color: 'inherit',
+          font: 'inherit',
+          textDecoration: 'underline',
+          textDecorationStyle: 'dotted',
+          textUnderlineOffset: '2px',
+          cursor: 'pointer',
+        }}
+      >
+        {ref.raw}
+      </button>,
+    );
+    cursor = ref.index + ref.length;
+  });
+  if (cursor < text.length) {
+    nodes.push(text.slice(cursor));
+  }
+  return nodes;
+}
+
 function TruncatedPre({ output, token, t, isError }: { output: unknown; token: Token; t: TranslateFn; isError?: boolean }) {
   const [expanded, setExpanded] = useState(false);
+  const openFile = useWorkspaceFileOpener();
   const limit = expanded ? 20_000 : 2_000;
   const formatted = formatOutputWithTruncation(output, limit);
   const fullInfo = formatOutputWithTruncation(output, Number.MAX_SAFE_INTEGER);
@@ -1291,7 +1338,7 @@ function TruncatedPre({ output, token, t, isError }: { output: unknown; token: T
           ...(isError ? { borderInlineStart: '3px solid ' + token.colorError } : {}),
         }}
       >
-        {formatted.text}
+        {renderOutputWithFileLinks(formatted.text, openFile)}
       </pre>
       {canToggle && (
         <div className={styles.truncationBar}>

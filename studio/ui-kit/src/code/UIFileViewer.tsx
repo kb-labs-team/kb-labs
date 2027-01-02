@@ -81,6 +81,41 @@ function isDarkColor(color: string | undefined): boolean {
   return false;
 }
 
+function readDocumentDarkPreference(): boolean | null {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  const el = document.documentElement;
+  const attr = el.dataset.theme?.toLowerCase();
+  if (attr === 'dark' || el.classList.contains('dark')) {
+    return true;
+  }
+  if (attr === 'light' || el.classList.contains('light')) {
+    return false;
+  }
+  return null;
+}
+
+function useResolvedIsDark(bgColor: string | undefined): boolean {
+  const [docDark, setDocDark] = React.useState<boolean | null>(() => readDocumentDarkPreference());
+
+  React.useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+      return undefined;
+    }
+    const sync = () => setDocDark(readDocumentDarkPreference());
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-theme'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  return docDark ?? isDarkColor(bgColor);
+}
+
 export function UIFileViewer({
   content,
   path,
@@ -101,7 +136,7 @@ export function UIFileViewer({
   style,
 }: UIFileViewerProps) {
   const { token } = theme.useToken();
-  const isDark = isDarkColor(token.colorBgContainer);
+  const isDark = useResolvedIsDark(token.colorBgContainer);
 
   const rootRef = React.useRef<HTMLDivElement>(null);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
