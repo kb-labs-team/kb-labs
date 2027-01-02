@@ -252,10 +252,8 @@ async function executeCliInContext(
   if (!configResolution.ok) {
     return reportInitializationError(configResolution.error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
   }
-  // Pin the launcher-resolved root before loading project environment. Later
-  // project configuration loads must retain the same platform owner.
+  // Pin the launcher-resolved root before resolving project config and gates.
   process.env.KB_PLATFORM_ROOT = configResolution.value.platformRoot;
-  loadEnvFile(cwd);
   let loadedConfig = configResolution.value;
   const protection = registryStore.protectionFor(authRoute);
   const authExempt = !protection.requiresSession
@@ -370,13 +368,6 @@ async function executeCliInContext(
 
   const { platform, platformConfig, rawConfig, effectiveConfig, platformRoot, projectRoot } = initialized;
 
-  if (platformRoot) {
-    loadEnvFile(platformRoot);
-  }
-  if (projectRoot && projectRoot !== cwd) {
-    loadEnvFile(projectRoot);
-  }
-
   let commandGatewayAddress: Awaited<ReturnType<typeof configuredGatewayAddress>>;
   try {
     commandGatewayAddress = await configuredGatewayAddress(
@@ -424,20 +415,19 @@ async function executeCliInContext(
 
   applyLogLevel(global.debug, global.logLevel, env.KB_LOG_LEVEL);
 
-  const cliLogger = createCliLogger(
-    platform,
-    cwd,
-    argv,
-    cmdPath,
-    global,
-  );
+  const registrationLogger = createContextLogger(platform.logger, {
+    applicationId: "kb",
+    serviceId: "kb",
+    instanceId: `${process.pid}`,
+    layer: "cli",
+  }).forComponent("cli-command");
 
   const registerCommands =
     options.registerBuiltinCommands ?? registerBuiltinCommands;
   await registerCommands({
     cwd,
     env: commandEnv,
-    logger: cliLogger,
+    logger: registrationLogger,
     platformRoot,
     projectRoot,
     resolvePlatformVersion: getPlatformVersion,
@@ -492,6 +482,44 @@ async function executeCliInContext(
     return 0;
   }
 
+  const isSubcommandHelp = global.help === true && isPlatformAuthExemptFlag('help');
+  if (!isSubcommandHelp) {
+    if (platformRoot) {
+      loadEnvFile(platformRoot);
+    }
+    if (projectRoot && projectRoot !== platformRoot) {
+      loadEnvFile(projectRoot);
+    }
+  }
+
+  const runtimeCommandEnv: CliCommandEnv = { ...env, KB_GATEWAY_URL: commandGatewayAddress.gatewayUrl };
+
+  const routeResult = versionRoute;
+  const commandFlags = versionFlags;
+  registerSecretFlagValues(commandFlags, flagsObj);
+  const secretFlagValues = new Set<string>();
+  for (const flag of commandFlags) {
+    if (flag.secret !== true) { continue; }
+    const val = flagsObj[flag.name];
+    if (typeof val === 'string' && val.length > 0) {
+      secretFlagValues.add(val);
+    } else if (Array.isArray(val)) {
+      for (const entry of val) {
+        if (typeof entry === 'string' && entry.length > 0) {
+          secretFlagValues.add(entry);
+        }
+      }
+    }
+  }
+
+  const cliLogger = createCliLogger(
+    platform,
+    cwd,
+    redactCliArgvForLogs(argv, secretFlagValues),
+    cmdPath,
+    global,
+  );
+
   const presenter = global.json
     ? jsonPresenterFactory()
     : textPresenterFactory(global.quiet);
@@ -524,7 +552,7 @@ async function executeCliInContext(
     presenter,
     logger,
     output,
-    env: commandEnv,
+    env: runtimeCommandEnv,
     cwd,
     profileId: global.profile,
     verbosity: global.quiet ? "quiet" : global.verbose ? "verbose" : "normal",
@@ -534,7 +562,7 @@ async function executeCliInContext(
   const runtimeInitOptions: RuntimeInitOptions = {
     presenter,
     output,
-    env: commandEnv,
+    env: runtimeCommandEnv,
     cwd,
     context: cliContext,
     executionLimits: options.runtimeExecutionLimits,
@@ -551,15 +579,6 @@ async function executeCliInContext(
       asJson: Boolean(global.json),
     });
   }
-
-  // ── Route using Trie ───────────────────────────────────────────────────────
-  const routeResult = registryStore.resolve(cmdPath);
-  const commandFlags = routeResult.type === 'system-cmd'
-    ? routeResult.cmd.flags ?? []
-    : routeResult.type === 'command'
-      ? routeResult.command.manifest.flags ?? []
-      : [];
-  registerSecretFlagValues(commandFlags, flagsObj);
 
   const missingValue = commandFlags.find(flag => flag.required && flag.type !== 'boolean'
     && Object.hasOwn(flagsObj, flag.name) && (flagsObj[flag.name] === true || flagsObj[flag.name] === ''));
@@ -692,7 +711,7 @@ async function executeCliInContext(
         const v3Context = createSystemCommandContext(
           cliContext,
           platform,
-          commandEnv,
+          runtimeCommandEnv,
           getPlatformVersion,
           resultWriter,
           projectIdForSystemContext,
@@ -782,7 +801,7 @@ async function executeCliInContext(
           ...(canBindLocalProjectContext ? { boundProjectId: registeredProjectId } : {}),
           ...(verifiedInstalledProjectRoute ? { installedGatewayUrl: gatewayTarget?.gatewayUrl } : {}),
           actualRest,
-          env: commandEnv,
+          env: runtimeCommandEnv,
           global,
           flagsObj,
           cliContext,
@@ -982,6 +1001,79 @@ function applyLogLevel(
   if (debug) {
     process.env.DEBUG_SANDBOX = "1";
   }
+}
+
+const SENSITIVE_CLI_FLAGS = new Set([
+  '-k',
+  '--token',
+  '--api-token',
+  '--password',
+  '--secret',
+  '--api-key',
+  '--key',
+  '--client-secret',
+  '--access-token',
+  '--refresh-token',
+  '--auth-token',
+  '--bearer',
+  '--session-token',
+  '--pat',
+  '--private-key',
+  '--signing-key',
+  '--webhook-secret',
+  '--passphrase',
+  '--authorization',
+  '--auth',
+  '--cookie',
+]);
+
+function redactArgValue(value: string, secretValues?: ReadonlySet<string>): string {
+  let result = value;
+  if (secretValues && secretValues.size > 0) {
+    const ordered = [...secretValues]
+      .filter((secret) => secret.length > 0)
+      .sort((a, b) => b.length - a.length);
+    for (const secret of ordered) {
+      if (result.includes(secret)) {
+        result = result.replaceAll(secret, '[REDACTED]');
+      }
+    }
+  }
+  result = result.replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]');
+  result = result.replace(/\bkbl_[A-Za-z0-9._-]+/g, '[REDACTED]');
+  result = result.replace(/\bkbrt_[A-Za-z0-9._-]+/g, '[REDACTED]');
+  return result;
+}
+
+export function redactCliArgvForLogs(
+  argv: string[],
+  secretValues?: ReadonlySet<string>,
+): string[] {
+  const redacted: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    const eqIndex = arg.indexOf('=');
+    if (arg.startsWith('-') && eqIndex !== -1) {
+      const flagName = arg.slice(0, eqIndex);
+      const flagValue = arg.slice(eqIndex + 1);
+      if (SENSITIVE_CLI_FLAGS.has(flagName.toLowerCase())) {
+        redacted.push(`${flagName}=[REDACTED]`);
+      } else {
+        redacted.push(`${flagName}=${redactArgValue(flagValue, secretValues)}`);
+      }
+      continue;
+    }
+    if (SENSITIVE_CLI_FLAGS.has(arg.toLowerCase())) {
+      redacted.push(arg);
+      if (i + 1 < argv.length) {
+        redacted.push('[REDACTED]');
+        i += 1;
+      }
+      continue;
+    }
+    redacted.push(redactArgValue(arg, secretValues));
+  }
+  return redacted;
 }
 
 function createCliLogger(

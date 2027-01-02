@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, symlinkSync } from 'node:fs';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { WorktreeWorkspaceAdapter } from './index.js';
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
-  return { ...actual, existsSync: vi.fn(), mkdirSync: vi.fn(), readdirSync: vi.fn(), symlinkSync: vi.fn(), rmSync: vi.fn() };
+  return { ...actual, existsSync: vi.fn(), lstatSync: vi.fn(), mkdirSync: vi.fn(), readdirSync: vi.fn(), symlinkSync: vi.fn(), rmSync: vi.fn() };
 });
 
 // These unit cases use virtual project/platform roots. Real-path ownership
@@ -210,15 +210,17 @@ describe('WorktreeWorkspaceAdapter', () => {
   describe('symlinkEnvFromRoot', () => {
     beforeEach(() => {
       vi.mocked(existsSync).mockReset();
+      vi.mocked(lstatSync).mockReset();
       vi.mocked(mkdirSync).mockReset();
       vi.mocked(symlinkSync).mockReset();
     });
 
     afterEach(() => {
       vi.mocked(existsSync).mockReset();
+      vi.mocked(lstatSync).mockReset();
     });
 
-    it('symlinks root .env into worktree when present and not already linked', async () => {
+    it('symlinks root .env into worktree when symlinkRootEnv is enabled and root .env is a regular file', async () => {
       const repoRoot = '/platform';
       const worktreePath = `${repoRoot}/.worktrees/wt_env`;
 
@@ -229,9 +231,14 @@ describe('WorktreeWorkspaceAdapter', () => {
         if (String(p) === `${worktreePath}/.env`) {return false;}
         return false;
       });
+      vi.mocked(lstatSync).mockReturnValue({
+        isFile: () => true,
+        isSymbolicLink: () => false,
+      } as ReturnType<typeof lstatSync>);
 
       const adapter = new WorktreeWorkspaceAdapter({
         workspace: { projectRoot: repoRoot, platformRoot: repoRoot },
+        symlinkRootEnv: true,
         initSubmodules: false,
         installDeps: false,
         toolDistPaths: [],
@@ -256,9 +263,13 @@ describe('WorktreeWorkspaceAdapter', () => {
         if (String(p) === `${repoRoot}/.env`) {return false;}
         return false;
       });
+      vi.mocked(lstatSync).mockImplementation(() => {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      });
 
       const adapter = new WorktreeWorkspaceAdapter({
         workspace: { projectRoot: repoRoot, platformRoot: repoRoot },
+        symlinkRootEnv: true,
         initSubmodules: false,
         installDeps: false,
         toolDistPaths: [],
@@ -280,9 +291,14 @@ describe('WorktreeWorkspaceAdapter', () => {
         if (String(p) === `${worktreePath}/.env`) {return true;}
         return false;
       });
+      vi.mocked(lstatSync).mockReturnValue({
+        isFile: () => true,
+        isSymbolicLink: () => false,
+      } as ReturnType<typeof lstatSync>);
 
       const adapter = new WorktreeWorkspaceAdapter({
         workspace: { projectRoot: repoRoot, platformRoot: repoRoot },
+        symlinkRootEnv: true,
         initSubmodules: false,
         installDeps: false,
         toolDistPaths: [],
@@ -291,6 +307,93 @@ describe('WorktreeWorkspaceAdapter', () => {
       await adapter.materialize({ workspaceId: 'wt_envexists', sourceRef: 'main' }).catch(() => {});
 
       expect(vi.mocked(symlinkSync)).not.toHaveBeenCalled();
+    });
+
+    // case: S-433.7
+    it('does not auto-symlink root .env by default, skips symlinked .env when opted in, and strips sensitive secrets during pnpm install', async () => {
+      const repoRoot = '/platform';
+      const worktreePath = `${repoRoot}/.worktrees/wt_env_default`;
+      vi.mocked(existsSync).mockImplementation((p) => {
+        if (String(p) === `${repoRoot}/.worktrees`) {return true;}
+        if (String(p) === worktreePath) {return false;}
+        if (String(p) === `${repoRoot}/.env`) {return true;}
+        return false;
+      });
+      vi.mocked(lstatSync).mockReturnValue({
+        isFile: () => true,
+        isSymbolicLink: () => false,
+      } as ReturnType<typeof lstatSync>);
+
+      // Default config must NOT symlink .env
+      const defaultAdapter = new WorktreeWorkspaceAdapter({
+        workspace: { projectRoot: repoRoot, platformRoot: repoRoot },
+        initSubmodules: false,
+        installDeps: false,
+        toolDistPaths: [],
+      });
+      await defaultAdapter.materialize({ workspaceId: 'wt_env_default', sourceRef: 'main' }).catch(() => {});
+      expect(vi.mocked(symlinkSync)).not.toHaveBeenCalled();
+
+      // Opted-in with symlinked .env must skip via lstatSync
+      vi.mocked(lstatSync).mockReturnValue({
+        isFile: () => false,
+        isSymbolicLink: () => true,
+      } as ReturnType<typeof lstatSync>);
+      const optedInAdapter = new WorktreeWorkspaceAdapter({
+        workspace: { projectRoot: repoRoot, platformRoot: repoRoot },
+        symlinkRootEnv: true,
+        initSubmodules: false,
+        installDeps: false,
+        toolDistPaths: [],
+      });
+      await optedInAdapter.materialize({ workspaceId: 'wt_env_symlink', sourceRef: 'main' }).catch(() => {});
+      expect(vi.mocked(symlinkSync)).not.toHaveBeenCalled();
+
+      // Sensitive secrets must be stripped from pnpm install env
+      const secretKeys = [
+        'SOPS_AGE_KEY',
+        'SOPS_AGE_KEY_FILE',
+        'KB_AUTH_SECRET',
+        'KB_RUNTIME_TOKEN',
+        'KB_PROJECT_RUNTIME_TOKEN',
+        'GATEWAY_BOOTSTRAP_ADMIN_PASSWORD',
+        'KB_API_TOKEN',
+        'KB_RAW_CONFIG_JSON',
+        'GIT_SSH_COMMAND',
+        'GIT_ASKPASS',
+        'GIT_CONFIG_GLOBAL',
+        'GIT_CONFIG_SYSTEM',
+        'GIT_CONFIG_NOSYSTEM',
+      ];
+      const previous = new Map<string, string | undefined>();
+      for (const key of secretKeys) {
+        previous.set(key, process.env[key]);
+        process.env[key] = `secret-${key}`;
+      }
+      try {
+        const { execFile } = await import('node:child_process');
+        const execFileMock = vi.mocked(execFile);
+        execFileMock.mockClear();
+        const installAdapter = new WorktreeWorkspaceAdapter({
+          workspace: { projectRoot: repoRoot, platformRoot: repoRoot },
+          initSubmodules: false,
+          installDeps: true,
+          toolDistPaths: [],
+        });
+        await installAdapter.materialize({ workspaceId: 'wt_env_strip', sourceRef: 'main' }).catch(() => {});
+        const pnpmCall = execFileMock.mock.calls.find(([file]) => String(file) === 'pnpm');
+        expect(pnpmCall).toBeDefined();
+        const passedEnv = (pnpmCall![2] as { env?: NodeJS.ProcessEnv }).env;
+        expect(passedEnv).toBeDefined();
+        for (const key of secretKeys) {
+          expect(passedEnv![key]).toBeUndefined();
+        }
+      } finally {
+        for (const [key, value] of previous) {
+          if (value === undefined) { delete process.env[key]; }
+          else { process.env[key] = value; }
+        }
+      }
     });
   });
 

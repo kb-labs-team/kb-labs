@@ -136,6 +136,7 @@ export async function loadPlatformConfiguration(
     moduleUrl,
     startDir: cwd,
     projectScope,
+    loadEnvFile: false,
     ...(options.projectId ? { projectId: options.projectId } : {}),
     ...(options.env ? { env: options.env } : {}),
     executionHealth: () => platform.executionBackend.health(),

@@ -705,4 +705,61 @@ describe('S-385.2 DockerEnvironmentAdapter hardening', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // case: S-433.7
+  it('rejects writable sub-mounts that alias or overlap protected paths via symlink indirection while keeping legitimate child overlays', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kb-docker-alias-protected-'));
+    const workspace = join(dir, 'repo');
+    const execDocker = vi.fn(async () => 'ok');
+    try {
+      mkdirSync(join(workspace, '.git', 'hooks'), { recursive: true });
+      writeFileSync(join(workspace, '.git', 'config'), '[core]\n');
+      mkdirSync(join(workspace, '.kb', 'commit'), { recursive: true });
+      symlinkSync(join(workspace, '.git', 'hooks'), join(workspace, 'alias-hooks'));
+      symlinkSync(join(workspace, '.git', 'config'), join(workspace, 'alias-config'));
+      symlinkSync(join(workspace, '.git'), join(workspace, 'alias-git'));
+      symlinkSync(join(workspace, '.kb'), join(workspace, 'alias-kb'));
+      symlinkSync(workspace, join(workspace, 'alias-root'));
+
+      const adapter = new DockerEnvironmentAdapter({ execDocker });
+      for (const aliasMount of ['alias-hooks', 'alias-config', 'alias-git', 'alias-kb', 'alias-root']) {
+        const { environmentId } = await adapter.reserve({ runId: `alias-${aliasMount}` });
+        await expect(
+          adapter.start(environmentId, {
+            workspacePath: workspace,
+            executionPolicy: {
+              mounts: [
+                { path: '.', access: 'read-write' },
+                { path: aliasMount, access: 'read-write' },
+              ],
+              environment: {},
+              protectedPaths: ['.git/config', '.git/hooks', '.kb'],
+            },
+          }),
+        ).rejects.toThrow(`Disallowed container mount: writable mount ${aliasMount} aliases protected path`);
+      }
+
+      // Writable .kb/commit symlinked into .git/hooks must also be rejected
+      rmSync(join(workspace, '.kb', 'commit'), { recursive: true, force: true });
+      symlinkSync(join(workspace, '.git', 'hooks'), join(workspace, '.kb', 'commit'));
+      const redirectedChild = await adapter.reserve({ runId: 'alias-kb-commit' });
+      await expect(
+        adapter.start(redirectedChild.environmentId, {
+          workspacePath: workspace,
+          executionPolicy: {
+            mounts: [
+              { path: '.', access: 'read-write' },
+              { path: '.kb/commit', access: 'read-write' },
+            ],
+            environment: {},
+            protectedPaths: ['.git/config', '.git/hooks', '.kb'],
+          },
+        }),
+      ).rejects.toThrow('Disallowed container mount: writable mount .kb/commit aliases protected path');
+
+      expect(execDocker).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

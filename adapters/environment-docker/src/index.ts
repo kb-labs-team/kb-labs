@@ -6,7 +6,7 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { resolve, dirname, basename, relative, posix as posixPath } from 'node:path';
+import { resolve, dirname, basename, relative, isAbsolute, sep, posix as posixPath } from 'node:path';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -472,6 +472,45 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
         priority: 0,
         order: nextMountOrder++,
       });
+    }
+
+    const canonicalWorkspace = this.canonicalizeHostPath(workspacePath);
+    const protectedHostPaths = new Set<string>();
+    protectedHostPaths.add(this.canonicalizeHostPath(resolve(workspacePath, '.git')));
+    protectedHostPaths.add(this.canonicalizeHostPath(resolve(canonicalWorkspace, '.git')));
+    for (const protectedSubpath of protectedPaths) {
+      const trimmedSub = protectedSubpath.replaceAll('\\', '/').replace(/\/+$/, '');
+      protectedHostPaths.add(this.canonicalizeHostPath(resolve(workspacePath, trimmedSub)));
+      protectedHostPaths.add(this.canonicalizeHostPath(resolve(canonicalWorkspace, trimmedSub)));
+    }
+
+    const isSameOrInside = (candidate: string, parent: string): boolean => {
+      const rel = relative(parent, candidate);
+      return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+    };
+
+    for (const { mount, source, normalizedTarget } of preparedSubMounts) {
+      if (mount.access !== 'read-write') {
+        continue;
+      }
+      const expectedSubRel = posixPath.relative(this.workspaceMountPath, normalizedTarget);
+      const expectedHostPath = resolve(canonicalWorkspace, expectedSubRel);
+      const redirected = source !== expectedHostPath;
+      const isDirectGitDirMount = !redirected && normalizedTarget === gitTarget;
+      for (const protectedHostPath of protectedHostPaths) {
+        const isAncestorOfProtected = isSameOrInside(protectedHostPath, source);
+        const overlapsProtected = isAncestorOfProtected || isSameOrInside(source, protectedHostPath);
+        if (redirected && overlapsProtected) {
+          throw new Error(
+            `Disallowed container mount: writable mount ${mount.path} aliases protected path`,
+          );
+        }
+        if (normalizedTarget !== this.workspaceMountPath && !isDirectGitDirMount && isAncestorOfProtected) {
+          throw new Error(
+            `Disallowed container mount: writable mount ${mount.path} aliases protected path`,
+          );
+        }
+      }
     }
 
     pendingMounts.sort((a, b) => a.depth - b.depth || a.priority - b.priority || a.order - b.order);

@@ -279,7 +279,7 @@ export function evaluatePackageTrust(
   }
 
   // Verified cryptographic registry signature.
-  if (input.signatureStatus === 'verified' && input.keyId) {
+  if (input.signatureStatus === 'verified' && input.keyId && input.lockTrust !== 'untrusted') {
     if (input.officialKeyFingerprints?.includes(input.keyId)) {
       return { tier: 'official', executionApproved: true, permissionsFingerprint };
     }
@@ -333,12 +333,24 @@ export function evaluatePackageTrust(
   return { tier: 'untrusted', executionApproved: false, permissionsFingerprint };
 }
 
-export function entryRequiresTrustApproval(entry: {
-  source?: unknown;
-  managedBy?: unknown;
-  trust?: unknown;
-  signatureStatus?: unknown;
-}): boolean {
+export function entryRequiresTrustApproval(
+  entry: {
+    source?: unknown;
+    managedBy?: unknown;
+    trust?: unknown;
+    signatureStatus?: unknown;
+    link?: unknown;
+    resolvedPath?: unknown;
+    integrity?: unknown;
+    marketplaceSourceKeyFingerprint?: unknown;
+  },
+  scope: MarketplaceTrustScope = 'platform',
+): boolean {
+  // A repo-editable project lockfile cannot self-approve without a platform-owned
+  // trusted keyring check; require explicit platform trust approval in project scope.
+  if (scope === 'project') {
+    return true;
+  }
   const source = typeof entry.source === 'string' ? entry.source : 'local';
   if (source === 'platform' || source === 'workspace') {
     return entry.trust === 'untrusted';
@@ -346,13 +358,10 @@ export function entryRequiresTrustApproval(entry: {
   if (source === 'marketplace' && entry.managedBy === 'release-default') {
     return false;
   }
-  if (source === 'local') {
+  if (source === 'local' || entry.trust === 'untrusted') {
     return true;
   }
-  if (entry.trust === 'untrusted') {
-    return true;
-  }
-  if (entry.signatureStatus !== undefined && entry.signatureStatus !== 'verified') {
+  if (source !== 'marketplace' || entry.signatureStatus !== 'verified') {
     return true;
   }
   return false;
@@ -421,7 +430,7 @@ export function isPluginExecutionApprovedForRoots(
     const plugins = isRecord(parsed.plugins) ? parsed.plugins : undefined;
     const entry = plugins?.[pluginId];
     if (!isRecord(entry)) { continue; }
-    if (!entryRequiresTrustApproval(entry)) {
+    if (!entryRequiresTrustApproval(entry, candidate.scope)) {
       return { approved: true };
     }
     const source = typeof entry.source === 'string' ? entry.source : 'local';
@@ -441,9 +450,7 @@ export function isPluginExecutionApprovedForRoots(
       ...(typeof entry.marketplaceSourceKeyFingerprint === 'string'
         ? { keyId: entry.marketplaceSourceKeyFingerprint }
         : {}),
-      ...(entry.signatureStatus === 'verified' || entry.signatureStatus === 'unsigned'
-        ? { signatureStatus: entry.signatureStatus }
-        : { signatureStatus: 'not-applicable' }),
+      signatureStatus: 'not-applicable',
       ...(typeof entry.link === 'string' ? { isLinked: true } : {}),
       ...(roots.topology ? { topology: roots.topology } : {}),
       ...(roots.permissions !== undefined ? { permissions: roots.permissions } : {}),
@@ -457,6 +464,30 @@ export function isPluginExecutionApprovedForRoots(
       };
     }
     return { approved: true };
+  }
+  if (
+    roots.topology === 'secured'
+    && roots.projectRoot
+    && path.resolve(roots.projectRoot) !== platformRoot
+    && existsSync(path.join(platformRoot, '.kb', 'marketplace.lock'))
+  ) {
+    const evaluation = evaluatePackageTrust(trustStore, {
+      id: pluginId,
+      kind: 'plugin',
+      scope: 'project',
+      ...(roots.projectId ? { projectId: roots.projectId } : {}),
+      source: 'local',
+      lockTrust: 'untrusted',
+      topology: roots.topology,
+      ...(roots.permissions !== undefined ? { permissions: roots.permissions } : {}),
+    });
+    if (!evaluation.executionApproved) {
+      const drift = evaluation.driftReason ? ` (${evaluation.driftReason} drift)` : '';
+      return {
+        approved: false,
+        reason: `Plugin ${pluginId} is untrusted${drift}. Run "kb marketplace trust grant ${pluginId}" or approve it in Marketplace.`,
+      };
+    }
   }
   return { approved: true };
 }
@@ -513,9 +544,7 @@ export function getInstalledAdapterTrustBlockReason(
         : {}),
     source,
     ...(typeof entry.marketplaceSourceKeyFingerprint === 'string' ? { keyId: entry.marketplaceSourceKeyFingerprint } : {}),
-    ...(entry.signatureStatus === 'verified' || entry.signatureStatus === 'unsigned'
-      ? { signatureStatus: entry.signatureStatus }
-      : { signatureStatus: 'not-applicable' }),
+    signatureStatus: 'not-applicable',
     ...(typeof entry.link === 'string' ? { isLinked: true } : {}),
     topology: process.env.KB_SECURED_MODE === 'true' ? 'secured' : 'local',
     lockTrust: 'untrusted',
