@@ -268,7 +268,123 @@ export interface RunRequest {
    * can reconcile its optimistic turn by id instead of text-matching.
    */
   clientId?: string;
+  /** Out-of-band attachment IDs uploaded via POST /attachments (`S-509.1`). */
+  attachmentIds?: string[];
+  /** Structured `@`-mention context references resolved on the server (`S-509.2`). */
+  contextRefs?: import('./turn.js').AgentContextRef[];
   attachments?: Array<{ name: string; mimeType: string; dataUrl: string }>;
+}
+
+export interface UploadAttachmentRequest {
+  name: string;
+  mimeType: string;
+  contentBase64: string;
+  sessionId?: string;
+}
+
+export interface UploadAttachmentResponse {
+  attachment: import('./turn.js').TurnAttachmentRef;
+}
+
+export interface GetAttachmentResponse {
+  attachment: import('./turn.js').TurnAttachmentRef & {
+    contentBase64: string;
+    sessionId?: string;
+  };
+}
+
+export interface WorkspaceMentionItem {
+  kind: 'file' | 'folder' | 'git';
+  value: string;
+  label: string;
+  description?: string;
+}
+
+export interface WorkspaceMentionsResponse {
+  items: WorkspaceMentionItem[];
+  truncated: boolean;
+}
+
+export interface EditRerunTurnRequest {
+  task: string;
+  attachmentIds?: string[];
+  contextRefs?: import('./turn.js').AgentContextRef[];
+  toolPolicy?: { mode: 'ask' | 'auto' | 'full' };
+  tier?: 'auto' | 'small' | 'medium' | 'large';
+  effort?: import('./types.js').ModelSettings['effort'];
+  backendId?: import('../backends/types.js').AgentBackendId;
+  model?: string;
+  backendEffort?: string;
+  responseMode?: AgentResponseMode;
+  enableEscalation?: boolean;
+  clientId?: string;
+}
+
+export interface EditRerunTurnResponse {
+  sessionId: string;
+  runId: string;
+  truncatedTurns: number;
+  eventsPath: string;
+  userTurn: Turn;
+}
+
+export interface ApproveAndExecutePlanRequest {
+  revision: string;
+  comment?: string;
+  toolPolicy?: { mode: 'ask' | 'auto' | 'full' };
+  tier?: 'auto' | 'small' | 'medium' | 'large';
+  effort?: import('./types.js').ModelSettings['effort'];
+  workspace?: { mode: 'worktree'; sourceRef?: string };
+  responseMode?: AgentResponseMode;
+  verbose?: boolean;
+  enableEscalation?: boolean;
+}
+
+export interface ApproveAndExecutePlanResponse {
+  sessionId: string;
+  planId: string;
+  runId: string;
+  eventsPath: string;
+  revision: string;
+  approvedAt: string;
+}
+
+export interface PlanFeedbackRequest {
+  revision: string;
+  feedback: string;
+  toolPolicy?: { mode: 'ask' | 'auto' | 'full' };
+  tier?: 'auto' | 'small' | 'medium' | 'large';
+  effort?: import('./types.js').ModelSettings['effort'];
+  responseMode?: AgentResponseMode;
+  enableEscalation?: boolean;
+}
+
+export interface PlanFeedbackResponse {
+  sessionId: string;
+  planId: string;
+  runId: string;
+  eventsPath: string;
+  revision: string;
+}
+
+export interface SessionSearchMatch {
+  sessionId: string;
+  name?: string;
+  task: string;
+  archived: boolean;
+  pinned: boolean;
+  lastActivityAt: string;
+  matchField: 'title' | 'task' | 'message';
+  matchSnippet: string;
+  turnId?: string;
+  score: number;
+}
+
+export interface SearchSessionsResponse {
+  query: string;
+  matches: SessionSearchMatch[];
+  total: number;
+  truncated: boolean;
 }
 
 /**

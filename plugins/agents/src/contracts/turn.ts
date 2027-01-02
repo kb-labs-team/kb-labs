@@ -8,6 +8,27 @@
 
 import type { McpToolIdentity } from './tool-pack.js';
 
+export interface TurnAttachmentRef {
+  id: string;
+  name: string;
+  mimeType: string;
+  kind: 'image' | 'pdf' | 'text';
+  sizeBytes: number;
+  sha256: string;
+}
+
+export interface AgentContextRef {
+  kind: 'file' | 'folder' | 'git' | 'element';
+  value: string;
+  label?: string;
+  selector?: string;
+  sourceUrl?: string;
+  excerpt?: string;
+  bounds?: string;
+  surfaceOwnerId?: string;
+  surfaceInstanceId?: string;
+}
+
 /**
  * Lightweight summary of a file change for Turn.metadata.
  * Does not include before/after content to keep turn history compact.
@@ -92,6 +113,10 @@ export interface Turn {
      */
     clientId?: string;
     threadSenderId?: string;
+    /** Out-of-band attachment metadata references (never inline binary/base64). */
+    attachments?: TurnAttachmentRef[];
+    /** Structured `@`-mention context references attached to a user turn. */
+    contextRefs?: AgentContextRef[];
     /** Machine-readable stop reason code (e.g. 'quota_exceeded') */
     stopReasonCode?: string;
     /** Canonical error envelope when stopped due to a typed platform error */

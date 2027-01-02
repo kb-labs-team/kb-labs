@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import {
   UIButton,
-  UIDiffViewer,
   UIDrawer,
   UIIcon,
   UIInput,
@@ -22,9 +22,13 @@ import {
   useUITheme,
   type StudioSurfaceAttention,
   type StudioSurfaceDescriptor,
+  type StudioSurfaceLifecycleState,
+  type StudioSurfacePinnedContext,
 } from '@kb-labs/sdk/studio';
+import type { DiffLineTarget } from '@kb-labs/sdk/studio-code';
 import type { InspectorTab } from '../hooks/useAgentInspector';
 import {
+  fileTabId,
   isCoreTabId,
   surfaceTabId,
   type AgentTabSnapshot,
@@ -32,6 +36,10 @@ import {
   type WorkspaceTab,
 } from '../hooks/useWorkspaceTabs';
 import type { SessionNetDiffResponse } from '../../rest/handlers/session-net-diff-handler.js';
+import type { SessionFileResponse, SessionGitDiffResponse } from '../../rest/handlers/session-workspace-files-handler.js';
+import type { FileLineRange } from '../workspace-link';
+import { LazyCodeDiffViewer, LazyFileViewer } from './LazyCodeViewer';
+import { useWorkspaceFileOpener } from './WorkspaceMarkdown';
 import type {
   ModelSettings,
   RunTreeNode,
@@ -42,6 +50,7 @@ import type {
 import type { ToolAccess } from './WorkspaceControls';
 import { ContextBreakdown, ContextTimeline, type ContextSnapshot, type ContextSource } from './ContextBreakdown';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
+import { isSafeStudioRelativePath } from '../../mcp/client/surface-guard.js';
 import { formatDockDuration } from './ComposerDock';
 import { LimitsSummary } from './LimitsSummary';
 import type { AgentLimitsResponse } from '../hooks/useAgentLimits';
@@ -79,10 +88,145 @@ interface RightInspectorProps {
   surfaces?: StudioSurfaceDescriptor[];
   activeSurfaceId?: string | null;
   surfaceAttention?: Record<string, StudioSurfaceAttention>;
+  surfaceLifecycle?: Record<string, StudioSurfaceLifecycleState>;
   onSelectSurface?: (instanceId: string) => void;
   onCloseSurface?: (instanceId: string) => void;
   onSurfaceAttentionChange?: (instanceId: string, state: StudioSurfaceAttention) => void;
+  onSurfaceLifecycleChange?: (instanceId: string, state: StudioSurfaceLifecycleState) => void;
+  onPinSurfaceContext?: (descriptor: StudioSurfaceDescriptor, item: StudioSurfacePinnedContext) => void;
+  onOpenFile?: (path: string, highlightLines?: FileLineRange) => void;
+  fileRefreshNonce?: number;
   onInsertDraft?: (text: string) => void;
+}
+
+interface ReviewCommentItem {
+  id: string;
+  filePath: string;
+  line: number;
+  side: DiffLineTarget['side'];
+  lineContent: string;
+  note: string;
+}
+
+interface DraftReviewTarget {
+  filePath: string;
+  target: DiffLineTarget;
+}
+
+type ChangesSource = 'session' | 'working-tree';
+
+function basenameFromPath(filePath: string): string {
+  const parts = filePath.split('/');
+  return parts[parts.length - 1] || filePath;
+}
+
+function formatReviewBatchMarkdown(comments: readonly ReviewCommentItem[]): string {
+  const lines = ['Please address these inline review comments:', ''];
+  for (const comment of comments) {
+    const sideLabel = comment.side === 'old' ? ' (old)' : '';
+    lines.push(`- **${comment.filePath}:${comment.line}${sideLabel}**`);
+    if (comment.lineContent.trim()) {
+      lines.push(`  > ${comment.lineContent.trim()}`);
+    }
+    lines.push(`  ${comment.note.trim()}`);
+  }
+  return lines.join('\n');
+}
+
+function formatChangesMarkdown(
+  source: ChangesSource,
+  files: ReadonlyArray<{ filePath: string; added: number; removed: number; binary: boolean; status?: string }>,
+): string {
+  const heading = source === 'working-tree' ? 'Working tree changes' : 'Session changes';
+  const lines = [`## ${heading}`, ''];
+  for (const f of files) {
+    if (f.binary) {
+      lines.push(`- \`${f.filePath}\` (binary)`);
+    } else {
+      lines.push(`- \`${f.filePath}\` (+${f.added} -${f.removed})`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function RunToolTimeline({
+  events,
+  onOpenFile,
+}: {
+  events: SessionRunDetailResponse['events'];
+  onOpenFile?: (path: string, highlightLines?: FileLineRange) => void;
+}) {
+  const { t } = usePluginI18n('@kb-labs/agents');
+  const items = useMemo(() => {
+    const byId = new Map<string, { id: string; toolName: string; filePath?: string; success?: boolean; durationMs?: number; status: 'running' | 'done' | 'error' }>();
+    const order: string[] = [];
+    events.forEach((ev, idx) => {
+      if (ev.type === 'tool:start') {
+        const data = asRecord(ev.data);
+        const toolName = String(data?.toolName ?? 'tool');
+        const id = ev.toolCallId ?? `tool-${idx}-${toolName}`;
+        const input = asRecord(data?.input);
+        const rawPath = typeof input?.path === 'string' ? input.path : (typeof input?.filePath === 'string' ? input.filePath : undefined);
+        if (!byId.has(id)) { order.push(id); }
+        byId.set(id, { id, toolName, filePath: rawPath, status: 'running' });
+      } else if (ev.type === 'tool:end') {
+        const data = asRecord(ev.data);
+        const toolName = String(data?.toolName ?? 'tool');
+        const id = ev.toolCallId ?? `tool-${idx}-${toolName}`;
+        const existing = byId.get(id);
+        const meta = asRecord(data?.metadata);
+        const metaPath = typeof meta?.filePath === 'string' ? meta.filePath : existing?.filePath;
+        const success = typeof data?.success === 'boolean' ? data.success : true;
+        const durationMs = typeof data?.durationMs === 'number' ? data.durationMs : undefined;
+        if (!byId.has(id)) { order.push(id); }
+        byId.set(id, {
+          id,
+          toolName: existing?.toolName ?? toolName,
+          filePath: metaPath,
+          success,
+          durationMs,
+          status: success ? 'done' : 'error',
+        });
+      }
+    });
+    return order.map((id) => byId.get(id)!);
+  }, [events]);
+
+  if (items.length === 0) { return null; }
+
+  return (
+    <section aria-label={t('runActivity.toolTimeline', undefined, 'Tool timeline')} className={styles.toolTimeline}>
+      <UITypographyText strong>{t('runActivity.toolTimeline', undefined, 'Tool timeline')}</UITypographyText>
+      {items.map((item) => (
+        <div key={item.id} className={styles.toolTimelineRow}>
+          <div className={styles.toolTimelineLeft}>
+            <UIIcon
+              name={item.status === 'error' ? 'x-circle' : item.status === 'running' ? 'loader' : 'check-circle'}
+              size="xs"
+              color={item.status === 'error' ? 'error' : item.status === 'running' ? 'warning' : 'success'}
+              spin={item.status === 'running'}
+            />
+            <UITypographyText>{item.toolName}</UITypographyText>
+            {item.filePath && onOpenFile ? (
+              <button
+                type="button"
+                className={styles.toolTimelineFileBtn}
+                title={item.filePath}
+                onClick={() => onOpenFile(item.filePath!)}
+              >
+                {basenameFromPath(item.filePath)}
+              </button>
+            ) : item.filePath ? (
+              <span className={styles.statsText} title={item.filePath}>{basenameFromPath(item.filePath)}</span>
+            ) : null}
+          </div>
+          {item.durationMs !== undefined && (
+            <span className={styles.statsText}>{Math.round(item.durationMs)}ms</span>
+          )}
+        </div>
+      ))}
+    </section>
+  );
 }
 
 interface Usage {
@@ -250,7 +394,6 @@ export function RightInspector({
   onOpenCoreTab,
   onOpenAgentTab,
   availableAgents = [],
-  availableSurfaces = [],
   isWorktree,
   supportsCompaction = true,
   runnerLabel,
@@ -267,17 +410,33 @@ export function RightInspector({
   surfaces = [],
   activeSurfaceId = null,
   surfaceAttention = {},
+  surfaceLifecycle = {},
   onSelectSurface,
   onCloseSurface,
   onSurfaceAttentionChange,
+  onSurfaceLifecycleChange,
+  onPinSurfaceContext,
+  onOpenFile: onOpenFileProp,
+  fileRefreshNonce = 0,
   onInsertDraft,
 }: RightInspectorProps) {
   const { t, locale } = usePluginI18n('@kb-labs/agents');
   const { token } = useUITheme();
   const [messageApi, holder] = useUIMessage();
   const isDesktop = useIsDesktopInspector();
+  const inRouter = useInRouterContext();
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const contextFileOpener = useWorkspaceFileOpener();
+  const onOpenFile = onOpenFileProp ?? contextFileOpener ?? undefined;
 
   const browserTabMode = Array.isArray(controlledTabs);
+
+  const [inspectorWidth, setInspectorWidth] = useState<number>(460);
+  const [changesSource, setChangesSource] = useState<ChangesSource | null>(null);
+  const [reviewComments, setReviewComments] = useState<ReviewCommentItem[]>([]);
+  const [draftReview, setDraftReview] = useState<DraftReviewTarget | null>(null);
+  const [draftReviewNote, setDraftReviewNote] = useState('');
 
   const [internalRunId, setInternalRunId] = useState<string | null>(selectedRunId);
   const effectiveSelectedRunId = onSelectRunId ? selectedRunId : internalRunId;
@@ -291,6 +450,7 @@ export function RightInspector({
   const [approvedRevision, setApprovedRevision] = useState<string | null>(null);
   const [cacheOpen, setCacheOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
+  const [surfaceReloadNonce, setSurfaceReloadNonce] = useState<Record<string, number>>({});
 
   const coreLabels: Record<CoreInspectorTabId, string> = {
     changes: t('inspector.tabChanges', undefined, 'Changes'),
@@ -299,16 +459,17 @@ export function RightInspector({
     context: t('inspector.tabContext', undefined, 'Context'),
   };
 
-  // Always show the 4 pinned core tabs + open dynamic live surface tabs (never subagents).
-  const effectiveTabs: WorkspaceTab[] = useMemo(() => {
-    const core: WorkspaceTab[] = [
-      { id: 'changes', kind: 'changes' },
-      { id: 'plan', kind: 'plan' },
-      { id: 'runs', kind: 'runs' },
-      { id: 'context', kind: 'context' },
-    ];
+  // Row 1: always keep the 4 pinned core tabs. Row 2: dynamic closeable file/surface tabs.
+  const coreTabs: WorkspaceTab[] = useMemo(() => [
+    { id: 'changes', kind: 'changes' },
+    { id: 'plan', kind: 'plan' },
+    { id: 'runs', kind: 'runs' },
+    { id: 'context', kind: 'context' },
+  ], []);
+
+  const dynamicTabs: WorkspaceTab[] = useMemo(() => {
     const sourceTabs = browserTabMode
-      ? controlledTabs!.filter((tab): tab is Extract<WorkspaceTab, { kind: 'surface' }> => tab.kind === 'surface')
+      ? controlledTabs!.filter((tab) => tab.kind === 'surface' || tab.kind === 'file')
       : surfaces.map((s) => ({
           id: surfaceTabId(s.instanceId),
           kind: 'surface' as const,
@@ -316,20 +477,24 @@ export function RightInspector({
           descriptor: s,
         }));
     const seen = new Set<string>();
-    const uniqueSurfaces = sourceTabs.filter((tab) => {
+    return sourceTabs.filter((tab) => {
       if (seen.has(tab.id)) { return false; }
       seen.add(tab.id);
       return true;
     });
-    return [...core, ...uniqueSurfaces];
   }, [browserTabMode, controlledTabs, surfaces]);
+
+  const effectiveTabs: WorkspaceTab[] = useMemo(
+    () => [...coreTabs, ...dynamicTabs],
+    [coreTabs, dynamicTabs],
+  );
 
   const effectiveActiveTabId = useMemo(() => {
     if (activeSurfaceId && effectiveTabs.some((tab) => tab.id === surfaceTabId(activeSurfaceId))) {
       return surfaceTabId(activeSurfaceId);
     }
     if (browserTabMode) {
-      if (controlledActiveTabId && controlledActiveTabId.startsWith('surface:') && effectiveTabs.some((tab) => tab.id === controlledActiveTabId)) {
+      if (controlledActiveTabId && (controlledActiveTabId.startsWith('surface:') || controlledActiveTabId.startsWith('file:')) && effectiveTabs.some((tab) => tab.id === controlledActiveTabId)) {
         return controlledActiveTabId;
       }
       if (controlledActiveTabId && isCoreTabId(controlledActiveTabId)) {
@@ -358,12 +523,21 @@ export function RightInspector({
   );
   const activeSurface = activeTabObj?.kind === 'surface' ? activeTabObj.descriptor : null;
   const showingSurface = activeSurface !== null;
+  const activeFileTab = activeTabObj?.kind === 'file' ? activeTabObj : null;
   const activeSurfaceKey = activeSurface?.instanceId ?? null;
   const queriedRunId = activeCoreTab === 'runs' ? effectiveSelectedRunId : null;
 
   const netDiff = useData<SessionNetDiffResponse>(
     `/v1/plugins/agents/sessions/${sessionId}/net-diff`,
     { enabled: activeCoreTab === 'changes', staleTime: 0 },
+  );
+  const gitDiff = useData<SessionGitDiffResponse>(
+    `/v1/plugins/agents/sessions/${sessionId}/git-diff`,
+    { enabled: activeCoreTab === 'changes', staleTime: 0 },
+  );
+  const activeFileQuery = useData<SessionFileResponse>(
+    activeFileTab ? `/v1/plugins/agents/sessions/${sessionId}/file?path=${encodeURIComponent(activeFileTab.path)}` : '',
+    { enabled: activeFileTab !== null, staleTime: 0, retry: false },
   );
   const planQuery = useData<{ plan: TaskPlan | null; revision?: string; specMarkdown?: string }>(
     `/v1/plugins/agents/sessions/${sessionId}/plan`,
@@ -447,7 +621,21 @@ export function RightInspector({
     setRunDiffOpen(false);
     setCacheOpen(false);
     setUsageOpen(false);
+    setChangesSource(null);
+    setReviewComments([]);
+    setDraftReview(null);
+    setDraftReviewNote('');
+    setSurfaceReloadNonce({});
   }, [sessionId]);
+
+  useEffect(() => {
+    if (fileRefreshNonce <= 0) { return; }
+    if (activeFileTab) { void activeFileQuery.refetch(); }
+    if (activeCoreTab === 'changes') {
+      void netDiff.refetch();
+      void gitDiff.refetch();
+    }
+  }, [fileRefreshNonce]);
 
   useEffect(() => {
     setRunDiffOpen(false);
@@ -489,6 +677,23 @@ export function RightInspector({
     [activeSurfaceKey, onSurfaceAttentionChange],
   );
 
+  const handleActiveLifecycleChange = React.useCallback(
+    (state: StudioSurfaceLifecycleState) => {
+      if (!activeSurfaceKey || !onSurfaceLifecycleChange) { return; }
+      if (state !== 'active' && state !== 'reconnecting' && state !== 'ended' && state !== 'error') { return; }
+      onSurfaceLifecycleChange(activeSurfaceKey, state);
+    },
+    [activeSurfaceKey, onSurfaceLifecycleChange],
+  );
+
+  const handleActivePinContext = React.useCallback(
+    (item: StudioSurfacePinnedContext) => {
+      if (!activeSurface || !onPinSurfaceContext) { return; }
+      onPinSurfaceContext(activeSurface, item);
+    },
+    [activeSurface, onPinSurfaceContext],
+  );
+
   // Merge availableAgents fallback when `/runs` returns empty so swarm turns are never shown as "No runs recorded".
   const allRuns: RunTreeNode[] = useMemo(() => {
     const apiRuns = runsQuery.data?.runs ?? [];
@@ -506,7 +711,50 @@ export function RightInspector({
 
   const totalRunNodes = useMemo(() => countTreeNodes(allRuns), [allRuns]);
   const filteredRuns = useMemo(() => filterRunTree(allRuns, swarmFilter), [allRuns, swarmFilter]);
-  const changedFilesCount = netDiff.data?.diffStats.files ?? 0;
+  const effectiveChangesSource: ChangesSource = useMemo(() => {
+    if (changesSource) { return changesSource; }
+    const sessionCount = netDiff.data?.files.length ?? 0;
+    const gitCount = gitDiff.data?.available ? gitDiff.data.files.length : 0;
+    if (sessionCount === 0 && gitCount > 0) {
+      return 'working-tree';
+    }
+    return 'session';
+  }, [changesSource, netDiff.data?.files.length, gitDiff.data?.available, gitDiff.data?.files.length]);
+
+  const activeChangeFiles = useMemo(() => {
+    if (effectiveChangesSource === 'working-tree' && gitDiff.data?.available) {
+      return gitDiff.data.files.map((f) => ({
+        filePath: f.filePath,
+        added: f.added,
+        removed: f.removed,
+        binary: f.binary,
+        conflict: false,
+        untracked: f.untracked,
+        diff: f.diff,
+      }));
+    }
+    return (netDiff.data?.files ?? []).map((f) => ({
+      filePath: f.filePath,
+      added: f.added,
+      removed: f.removed,
+      binary: f.binary,
+      conflict: f.conflict,
+      untracked: false,
+      diff: f.diff,
+    }));
+  }, [effectiveChangesSource, gitDiff.data, netDiff.data]);
+
+  const activeDiffStats = useMemo(() => {
+    if (effectiveChangesSource === 'working-tree' && gitDiff.data?.available) {
+      return gitDiff.data.diffStats;
+    }
+    return netDiff.data?.diffStats ?? { files: 0, added: 0, removed: 0 };
+  }, [effectiveChangesSource, gitDiff.data, netDiff.data]);
+
+  const changedFilesCount = Math.max(
+    netDiff.data?.diffStats.files ?? 0,
+    gitDiff.data?.available ? gitDiff.data.diffStats.files : 0,
+  );
   const runsTabStatus: 'failed' | 'running' | undefined = useMemo(() => {
     const check = (nodes: RunTreeNode[]): 'failed' | 'running' | undefined => {
       let running = false;
@@ -542,7 +790,13 @@ export function RightInspector({
   };
 
   const handleTabClose = (tab: WorkspaceTab) => {
+    if (tab.kind === 'file') {
+      onCloseTabId?.(tab.id);
+      return;
+    }
     if (tab.kind !== 'surface') { return; }
+    onSurfaceAttentionChange?.(tab.instanceId, 'idle');
+    onSurfaceLifecycleChange?.(tab.instanceId, 'active');
     if (browserTabMode) {
       onCloseTabId?.(tab.id);
       return;
@@ -551,8 +805,59 @@ export function RightInspector({
   };
 
   const canCloseTab = (tab: WorkspaceTab) => {
+    if (tab.kind === 'file') { return Boolean(onCloseTabId); }
     if (tab.kind !== 'surface') { return false; }
     return browserTabMode ? Boolean(onCloseTabId) : Boolean(onCloseSurface);
+  };
+
+  const handleOpenFileInternal = (filePath: string, highlightLines?: FileLineRange) => {
+    if (onOpenFile) {
+      onOpenFile(filePath, highlightLines);
+    } else if (browserTabMode && onSelectTabId) {
+      onSelectTabId(fileTabId(filePath));
+    }
+  };
+
+  const handleAddReviewComment = () => {
+    if (!draftReview || !draftReviewNote.trim()) { return; }
+    const line = draftReview.target.side === 'old'
+      ? (draftReview.target.oldLineNumber ?? draftReview.target.newLineNumber ?? 1)
+      : (draftReview.target.newLineNumber ?? draftReview.target.oldLineNumber ?? 1);
+    setReviewComments((prev) => [
+      ...prev,
+      {
+        id: `${draftReview.filePath}:${line}:${Date.now()}`,
+        filePath: draftReview.filePath,
+        line,
+        side: draftReview.target.side,
+        lineContent: draftReview.target.content,
+        note: draftReviewNote.trim(),
+      },
+    ]);
+    setDraftReview(null);
+    setDraftReviewNote('');
+  };
+
+  const handleSendReviewBatch = () => {
+    if (reviewComments.length === 0 || !onInsertDraft) { return; }
+    onInsertDraft(formatReviewBatchMarkdown(reviewComments));
+    setReviewComments([]);
+    messageApi.success(t('inspector.reviewSentToDraft', undefined, 'Review comments added to composer'));
+  };
+
+  const handleCopyChangesMarkdown = async () => {
+    try {
+      await navigator.clipboard.writeText(formatChangesMarkdown(effectiveChangesSource, activeChangeFiles));
+      messageApi.success(t('conversation.copied', undefined, 'Copied'));
+    } catch {
+      messageApi.error(t('conversation.copyFailed', undefined, 'Could not copy'));
+    }
+  };
+
+  const handleCommitChangesDraft = () => {
+    if (!onInsertDraft) { return; }
+    const summary = formatChangesMarkdown(effectiveChangesSource, activeChangeFiles);
+    onInsertDraft(`Please commit these changes with a clear conventional commit message:\n\n${summary}`);
   };
 
   const handleInspectTreeNode = (node: RunTreeNode) => {
@@ -717,14 +1022,25 @@ export function RightInspector({
         const info = statusIconInfo(tab.agent.status);
         return { title: tab.agent.title, icon: info.name, color: info.color, spin: info.spin, attention: undefined };
       }
+      case 'file':
+        return {
+          title: basenameFromPath(tab.path),
+          icon: 'FileTextOutlined' as const,
+          color: 'secondary' as const,
+          spin: false,
+          attention: undefined,
+          fullPath: tab.path,
+        };
       case 'surface': {
         const attention = surfaceAttention[tab.instanceId] ?? 'idle';
+        const lifecycle = surfaceLifecycle[tab.instanceId] ?? 'active';
         return {
           title: tab.descriptor.fallback?.title || tab.descriptor.surfaceId,
           icon: 'AppstoreOutlined' as const,
           color: 'secondary' as const,
           spin: false,
           attention: attention === 'idle' ? undefined : attention,
+          lifecycle: lifecycle === 'active' ? undefined : lifecycle,
         };
       }
     }
@@ -894,13 +1210,16 @@ export function RightInspector({
                       {runDiffQuery.data.changedFiles.map((file) => <li key={file}><code>{file}</code></li>)}
                     </ul>
                   )}
-                  <UIDiffViewer diff={runDiffQuery.data.diff} maxHeight={280} />
+                  <LazyCodeDiffViewer diff={runDiffQuery.data.diff} maxHeight={280} />
                 </div>
               )
             )}
 
             {runDetailQuery.data?.events && runDetailQuery.data.events.length > 0 && (
-              <RunEvidence events={runDetailQuery.data.events} />
+              <>
+                <RunToolTimeline events={runDetailQuery.data.events} onOpenFile={onOpenFile} />
+                <RunEvidence events={runDetailQuery.data.events} />
+              </>
             )}
           </div>
         )}
@@ -908,45 +1227,28 @@ export function RightInspector({
     );
   };
 
+  // Row 1 (44px): pinned core tabs only.
   const tabsStrip = (
     <UITabs
       variant="underline"
       size="sm"
-      activeKey={effectiveActiveTabId ?? undefined}
+      activeKey={activeCoreTab ?? ''}
       tabBarGutter={14}
       tabBarStyle={{ margin: 0 }}
       className={styles.inspectorTabs}
       onChange={(key) => {
-        const found = effectiveTabs.find((tab) => tab.id === key);
+        const found = coreTabs.find((tab) => tab.id === key);
         if (found) { handleTabClick(found); }
       }}
-      items={effectiveTabs.map((tab) => {
+      items={coreTabs.map((tab) => {
         const meta = getTabMeta(tab);
-        const closeable = canCloseTab(tab);
-        const attentionLabel = meta.attention === 'needs_approval'
-          ? t('inspector.attentionApproval', undefined, 'Approval needed')
-          : meta.attention === 'needs_input'
-            ? t('inspector.attentionInput', undefined, 'Input needed')
-            : undefined;
         const badgeCount = tab.kind === 'changes' && changedFilesCount > 0 ? changedFilesCount : undefined;
         const showRunsDot = tab.kind === 'runs' && runsTabStatus !== undefined;
         return {
           key: tab.id,
           label: (
-            <span
-              className={styles.browserTabWrap}
-              title={attentionLabel ? `${meta.title} · ${attentionLabel}` : meta.title}
-              onAuxClick={(event) => {
-                if (event.button === 1 && closeable) {
-                  event.preventDefault();
-                  handleTabClose(tab);
-                }
-              }}
-            >
+            <span className={styles.browserTabWrap} title={meta.title}>
               <span className={styles.browserTabLabel}>
-                {tab.kind === 'surface' && (
-                  <UIIcon name={meta.icon} size="xs" color="secondary" />
-                )}
                 <span>{meta.title}</span>
                 {badgeCount !== undefined && (
                   <span className={styles.tabCountBadge}>{badgeCount}</span>
@@ -958,36 +1260,7 @@ export function RightInspector({
                     aria-hidden="true"
                   />
                 )}
-                {meta.attention && (
-                  <span
-                    className={styles.attentionDot}
-                    data-attention={meta.attention}
-                    role="status"
-                    aria-label={attentionLabel}
-                  />
-                )}
               </span>
-              {closeable && (
-                <span
-                  role="button"
-                  tabIndex={-1}
-                  className={styles.tabCloseBtn}
-                  aria-label={t('inspector.closeTabAria', { title: meta.title }, `Close ${meta.title}`)}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    handleTabClose(tab);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      handleTabClose(tab);
-                    }
-                  }}
-                >
-                  <UIIcon name="CloseOutlined" size="xs" />
-                </span>
-              )}
             </span>
           ),
         };
@@ -995,40 +1268,337 @@ export function RightInspector({
     />
   );
 
-  const panelBodyContent = showingSurface ? (
-    <div className={styles.surfaceBody}>
-      <UISurfaceSlot
-        key={activeSurface.instanceId}
-        descriptor={activeSurface}
-        placement="inspector"
-        bridge={{ insertDraft: onInsertDraft, onAttentionChange: handleActiveAttentionChange }}
-      />
+  // Row 2 (32px): closeable dynamic file/surface tabs, only shown when open.
+  const dynamicTabsBar = dynamicTabs.length > 0 ? (
+    <div
+      role="tablist"
+      aria-label={t('inspector.openItemsAria', undefined, 'Open files and views')}
+      className={styles.dynamicTabsBar}
+    >
+      {dynamicTabs.map((tab) => {
+        const meta = getTabMeta(tab);
+        const isActive = tab.id === effectiveActiveTabId;
+        const closeable = canCloseTab(tab);
+        const attentionLabel = meta.attention === 'needs_approval'
+          ? t('inspector.attentionApproval', undefined, 'Approval needed')
+          : meta.attention === 'needs_input'
+            ? t('inspector.attentionInput', undefined, 'Input needed')
+            : undefined;
+        const tooltip = 'fullPath' in meta && meta.fullPath
+          ? meta.fullPath
+          : (attentionLabel ? `${meta.title} · ${attentionLabel}` : meta.title);
+        return (
+          <div
+            key={tab.id}
+            role="tab"
+            tabIndex={0}
+            aria-selected={isActive}
+            data-active={isActive ? 'true' : 'false'}
+            className={styles.dynamicTab}
+            title={tooltip}
+            onClick={() => handleTabClick(tab)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                handleTabClick(tab);
+              }
+            }}
+            onAuxClick={(event) => {
+              if (event.button === 1 && closeable) {
+                event.preventDefault();
+                handleTabClose(tab);
+              }
+            }}
+          >
+            <UIIcon name={meta.icon} size="xs" color="secondary" />
+            <span className={styles.dynamicTabTitle}>{meta.title}</span>
+            {meta.attention ? (
+              <span
+                className={styles.attentionDot}
+                data-attention={meta.attention}
+                role="status"
+                aria-label={attentionLabel}
+              />
+            ) : 'lifecycle' in meta && meta.lifecycle ? (
+              <span
+                className={styles.attentionDot}
+                data-lifecycle={meta.lifecycle}
+                role="status"
+                aria-label={meta.lifecycle === 'error'
+                  ? t('surface.lifecycle.error', undefined, 'Error')
+                  : meta.lifecycle === 'reconnecting'
+                    ? t('surface.lifecycle.reconnecting', undefined, 'Reconnecting…')
+                    : t('surface.lifecycle.ended', undefined, 'Ended')}
+              />
+            ) : null}
+            {closeable && (
+              <button
+                type="button"
+                className={styles.dynamicTabClose}
+                aria-label={t('inspector.closeTabAria', { title: meta.title }, `Close ${meta.title}`)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  handleTabClose(tab);
+                }}
+              >
+                <UIIcon name="CloseOutlined" size="xs" />
+              </button>
+            )}
+          </div>
+        );
+      })}
     </div>
-  ) : (
+  ) : null;
+
+  const isExpandedWidth = inspectorWidth >= 660;
+  const expandWidthAction = (
+    <button
+      type="button"
+      className={styles.expandWidthBtn}
+      aria-label={isExpandedWidth
+        ? t('inspector.collapseWidth', undefined, 'Collapse inspector width')
+        : t('inspector.expandWidth', undefined, 'Expand inspector width')}
+      title={isExpandedWidth
+        ? t('inspector.collapseWidth', undefined, 'Collapse inspector width')
+        : t('inspector.expandWidth', undefined, 'Expand inspector width')}
+      onClick={() => setInspectorWidth(isExpandedWidth ? 460 : 860)}
+    >
+      {isExpandedWidth ? (
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6 2.5H2.5V6M10 2.5h3.5V6M6 13.5H2.5V10M10 13.5h3.5V10" />
+        </svg>
+      ) : (
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M2.5 6V2.5H6M13.5 6V2.5H10M2.5 10v3.5H6M13.5 10v3.5H10" />
+        </svg>
+      )}
+    </button>
+  );
+
+  const fileTabContent = activeFileTab ? (
+    <div className={styles.fileViewerPane}>
+      {(activeFileQuery.isLoading || activeFileQuery.isError || (activeFileQuery.data?.isBinary && !activeFileQuery.data?.isImage)) && (
+        <div className={styles.fileViewerMeta}>
+          <code className={styles.filePath} title={activeFileTab.path}>{activeFileTab.path}</code>
+          <UIButton size="small" onClick={() => void activeFileQuery.refetch()}>
+            {t('inspector.reloadFile', undefined, 'Reload')}
+          </UIButton>
+        </div>
+      )}
+      {activeFileQuery.isLoading && <UISkeletonDetail variant="document" />}
+      {activeFileQuery.isError && (
+        <div className={styles.emptyTab}>
+          <UIIcon name="alert-circle" size="md" color="error" />
+          <UITypographyText type="secondary" className={styles.emptyTabText}>
+            {t('inspector.fileLoadError', undefined, 'Could not open this file.')}
+          </UITypographyText>
+          <UIButton size="small" onClick={() => void activeFileQuery.refetch()}>
+            {t('common.retry', undefined, 'Retry')}
+          </UIButton>
+        </div>
+      )}
+      {activeFileQuery.data && (
+        activeFileQuery.data.isBinary && !activeFileQuery.data.isImage ? (
+          <div className={styles.emptyTab}>
+            <UIIcon name="FileTextOutlined" size="md" color="tertiary" />
+            <UITypographyText type="secondary" className={styles.emptyTabText}>
+              {t('inspector.binaryFileUnavailable', undefined, 'Binary file preview is unavailable.')}
+            </UITypographyText>
+          </div>
+        ) : (
+          <LazyFileViewer
+            content={activeFileQuery.data.content}
+            path={activeFileQuery.data.path}
+            highlightLines={activeFileTab.highlightLines}
+            imageSrc={activeFileQuery.data.isImage ? activeFileQuery.data.imageDataUrl : undefined}
+            truncated={activeFileQuery.data.truncated}
+            truncatedMessage={activeFileQuery.data.truncated
+              ? t('inspector.fileTruncated', undefined, 'Showing first 500 KB of this file.')
+              : undefined}
+            headerExtra={(
+              <UIButton size="small" onClick={() => void activeFileQuery.refetch()}>
+                {t('inspector.reloadFile', undefined, 'Reload')}
+              </UIButton>
+            )}
+            onLineClick={onInsertDraft ? (lineNumber) => onInsertDraft(`${activeFileTab.path}:${lineNumber} `) : undefined}
+          />
+        )
+      )}
+    </div>
+  ) : null;
+
+  const activeLifecycle: StudioSurfaceLifecycleState = activeSurface
+    ? (surfaceLifecycle[activeSurface.instanceId] ?? 'active')
+    : 'active';
+  const activeAttention: StudioSurfaceAttention = activeSurface
+    ? (surfaceAttention[activeSurface.instanceId] ?? 'idle')
+    : 'idle';
+  const activeReloadNonce = activeSurface ? (surfaceReloadNonce[activeSurface.instanceId] ?? 0) : 0;
+  const activeSafeDestination = activeSurface?.fallback?.destination && isSafeStudioRelativePath(activeSurface.fallback.destination)
+    ? activeSurface.fallback.destination
+    : null;
+  const lifecycleLabel = activeLifecycle === 'error'
+    ? t('surface.lifecycle.error', undefined, 'Error')
+    : activeLifecycle === 'reconnecting'
+      ? t('surface.lifecycle.reconnecting', undefined, 'Reconnecting…')
+      : activeLifecycle === 'ended'
+        ? t('surface.lifecycle.ended', undefined, 'Ended')
+        : t('surface.lifecycle.active', undefined, 'Active');
+
+  const panelBodyContent = showingSurface && activeSurface ? (
+    <div className={styles.surfaceBody}>
+      <div className={styles.surfaceToolbar} data-testid="surface-lifecycle-toolbar">
+        <div className={styles.surfaceToolbarMeta}>
+          <span className={styles.surfaceToolbarTitle} title={activeSurface.fallback?.title || activeSurface.surfaceId}>
+            {activeSurface.fallback?.title || activeSurface.surfaceId}
+          </span>
+          <span className={styles.surfaceLifecycleBadge} data-lifecycle={activeLifecycle}>
+            <span className={styles.surfaceLifecycleDot} data-lifecycle={activeLifecycle} aria-hidden="true" />
+            {lifecycleLabel}
+          </span>
+          {activeAttention !== 'idle' && (
+            <span className={styles.surfaceAttentionBadge} data-attention={activeAttention}>
+              {activeAttention === 'needs_approval'
+                ? t('inspector.attentionApproval', undefined, 'Approval needed')
+                : t('inspector.attentionInput', undefined, 'Input needed')}
+            </span>
+          )}
+        </div>
+        <div className={styles.surfaceToolbarActions}>
+          <UIButton
+            size="small"
+            variant="text"
+            aria-label={t('surface.reloadAria', undefined, 'Reload surface')}
+            title={t('surface.reload', undefined, 'Reload')}
+            icon={<UIIcon name="ReloadOutlined" size="xs" />}
+            onClick={() => {
+              const id = activeSurface.instanceId;
+              onSurfaceAttentionChange?.(id, 'idle');
+              onSurfaceLifecycleChange?.(id, 'active');
+              setSurfaceReloadNonce((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
+            }}
+          />
+          {activeSafeDestination && (inRouter ? (
+            <Link
+              to={activeSafeDestination}
+              className={styles.surfaceFullViewLink}
+              aria-label={t('surface.openFullViewAria', undefined, 'Open full view')}
+              title={t('surface.openFullView', undefined, 'Open full view')}
+            >
+              <UIIcon name="LinkOutlined" size="xs" />
+            </Link>
+          ) : (
+            <a
+              href={activeSafeDestination}
+              className={styles.surfaceFullViewLink}
+              aria-label={t('surface.openFullViewAria', undefined, 'Open full view')}
+              title={t('surface.openFullView', undefined, 'Open full view')}
+            >
+              <UIIcon name="LinkOutlined" size="xs" />
+            </a>
+          ))}
+          <UIButton
+            size="small"
+            variant="text"
+            aria-label={t('surface.closeAria', undefined, 'Close surface')}
+            title={t('common.close', undefined, 'Close')}
+            icon={<UIIcon name="CloseOutlined" size="xs" />}
+            onClick={() => {
+              if (activeTabObj?.kind === 'surface') {
+                handleTabClose(activeTabObj);
+              }
+            }}
+          />
+        </div>
+      </div>
+      <div className={styles.surfaceSlotWrap}>
+        <UISurfaceSlot
+          key={`${activeSurface.instanceId}:${activeReloadNonce}`}
+          descriptor={activeSurface}
+          placement="inspector"
+          bridge={{
+            insertDraft: onInsertDraft,
+            pinContext: onPinSurfaceContext ? handleActivePinContext : undefined,
+            onAttentionChange: handleActiveAttentionChange,
+            onLifecycleChange: onSurfaceLifecycleChange ? handleActiveLifecycleChange : undefined,
+            requestClose: () => {
+              if (sessionIdRef.current !== sessionId) { return; }
+              if (activeTabObj?.kind === 'surface') {
+                handleTabClose(activeTabObj);
+              }
+            },
+          }}
+        />
+      </div>
+    </div>
+  ) : activeFileTab ? fileTabContent : (
     <div className={styles.body}>
       {activeCoreTab === 'changes' && (
             <div className={styles.section}>
-              {netDiff.isLoading && <UISkeleton active lines={4} />}
-              {netDiff.isError && (
-                <UIButton size="small" className={styles.compactAction} onClick={() => void netDiff.refetch()}>
+              {(netDiff.isLoading && gitDiff.isLoading) && <UISkeleton active lines={4} />}
+              {(netDiff.isError && gitDiff.isError) && (
+                <UIButton size="small" className={styles.compactAction} onClick={() => { void netDiff.refetch(); void gitDiff.refetch(); }}>
                   {t('common.retry', undefined, 'Retry')}
                 </UIButton>
               )}
-              {!netDiff.isLoading && !netDiff.isError && netDiff.data && (
+              {(!netDiff.isLoading || !gitDiff.isLoading) && (
                 <>
-                  {netDiff.data.files.length > 0 && (
-                    <div className={styles.summaryRow}>
+                  {gitDiff.data?.available && (
+                    <UISegmented
+                      block
+                      size="sm"
+                      aria-label={t('inspector.changesSourceAria', undefined, 'Changes source')}
+                      value={effectiveChangesSource}
+                      onChange={(next) => setChangesSource(String(next) as ChangesSource)}
+                      options={[
+                        { value: 'session', label: t('inspector.sourceSession', undefined, 'Session') },
+                        { value: 'working-tree', label: t('inspector.sourceWorkingTree', undefined, 'Working tree') },
+                      ]}
+                    />
+                  )}
+                  {reviewComments.length > 0 && (
+                    <div className={styles.reviewBar} data-testid="review-batch-bar">
+                      <UITypographyText strong className={styles.statsText}>
+                        {t('inspector.reviewCount', { count: reviewComments.length }, '{count, plural, one {# review comment ready} other {# review comments ready}}')}
+                      </UITypographyText>
+                      <div className={styles.changesToolbarActions}>
+                        <UIButton size="small" onClick={() => setReviewComments([])}>
+                          {t('inspector.clearReview', undefined, 'Clear')}
+                        </UIButton>
+                        <UIButton
+                          size="small"
+                          variant="primary"
+                          onClick={handleSendReviewBatch}
+                          style={{ background: token.colorText, color: token.colorBgContainer, borderColor: token.colorText }}
+                        >
+                          {t('inspector.sendReviewToChat', undefined, 'Send review to chat')}
+                        </UIButton>
+                      </div>
+                    </div>
+                  )}
+                  {activeChangeFiles.length > 0 && (
+                    <div className={styles.changesToolbar}>
                       <UITypographyText strong className={styles.statsText}>
                         {t(
                           'inspector.netDiffSummary',
                           {
-                            count: netDiff.data.diffStats.files,
-                            added: netDiff.data.diffStats.added,
-                            removed: netDiff.data.diffStats.removed,
+                            count: activeDiffStats.files,
+                            added: activeDiffStats.added,
+                            removed: activeDiffStats.removed,
                           },
-                          `${netDiff.data.diffStats.files} files · +${netDiff.data.diffStats.added} -${netDiff.data.diffStats.removed}`,
+                          `${activeDiffStats.files} files · +${activeDiffStats.added} -${activeDiffStats.removed}`,
                         )}
                       </UITypographyText>
+                      <div className={styles.changesToolbarActions}>
+                        <UIButton size="small" onClick={() => void handleCopyChangesMarkdown()}>
+                          {t('inspector.copyMarkdown', undefined, 'Copy Markdown')}
+                        </UIButton>
+                        {onInsertDraft && (
+                          <UIButton size="small" onClick={handleCommitChangesDraft}>
+                            {t('inspector.commitChanges', undefined, 'Commit changes…')}
+                          </UIButton>
+                        )}
+                      </div>
                     </div>
                   )}
                   {isWorktree && (
@@ -1052,19 +1622,29 @@ export function RightInspector({
                       </UIButton>
                     </div>
                   )}
-                  {!netDiff.data.files.length && (
+                  {!activeChangeFiles.length && (
                     <div className={styles.emptyTab}>
                       <UIIcon name="BranchesOutlined" size="md" color="tertiary" />
                       <UITypographyText type="secondary" className={styles.emptyTabText}>
-                        {t('inspector.emptyChanges', undefined, 'No net file changes in this session yet.')}
+                        {effectiveChangesSource === 'working-tree'
+                          ? t('inspector.emptyWorkingTreeChanges', undefined, 'Working tree is clean.')
+                          : t('inspector.emptyChanges', undefined, 'No net file changes in this session yet.')}
                       </UITypographyText>
                     </div>
                   )}
-                  {netDiff.data.files.map((file) => (
+                  {activeChangeFiles.map((file) => (
                     <article key={file.filePath} className={styles.fileCard} style={{ borderColor: token.colorBorderSecondary }}>
                       <div className={styles.fileHeader}>
-                        <code className={styles.filePath}>{file.filePath}</code>
+                        <button
+                          type="button"
+                          className={styles.openFileBtn}
+                          title={file.filePath}
+                          onClick={() => handleOpenFileInternal(file.filePath)}
+                        >
+                          <code className={styles.filePath}>{file.filePath}</code>
+                        </button>
                         <div className={styles.fileBadges}>
+                          {file.untracked && <UITag>{t('inspector.untracked', undefined, 'new')}</UITag>}
                           {file.conflict && <UITag color="error">{t('inspector.conflict', undefined, 'conflict')}</UITag>}
                           {file.binary && <UITag>{t('inspector.binary', undefined, 'binary')}</UITag>}
                           {!file.binary && (
@@ -1073,7 +1653,66 @@ export function RightInspector({
                         </div>
                       </div>
                       {!file.binary && file.diff && (
-                        <UIDiffViewer diff={file.diff} maxHeight={260} />
+                        <LazyCodeDiffViewer
+                          diff={file.diff}
+                          language={file.filePath.includes('.') ? file.filePath.slice(file.filePath.lastIndexOf('.') + 1) : undefined}
+                          maxHeight={320}
+                          onLineAction={(target) => {
+                            setDraftReview({ filePath: file.filePath, target });
+                            setDraftReviewNote('');
+                          }}
+                          renderInlineSlot={(target) => {
+                            const lineNum = target.side === 'old' ? target.oldLineNumber : target.newLineNumber;
+                            const isDraftHere = Boolean(
+                              draftReview
+                              && draftReview.filePath === file.filePath
+                              && draftReview.target.side === target.side
+                              && (draftReview.target.side === 'old'
+                                ? draftReview.target.oldLineNumber === target.oldLineNumber
+                                : draftReview.target.newLineNumber === target.newLineNumber),
+                            );
+                            const savedHere = reviewComments.filter((c) =>
+                              c.filePath === file.filePath && c.side === target.side && c.line === lineNum,
+                            );
+                            if (!isDraftHere && savedHere.length === 0) { return null; }
+                            return (
+                              <>
+                                {savedHere.map((c) => (
+                                  <div key={c.id} className={styles.inlineCommentBox}>
+                                    <div className={styles.inlineCommentQuote}>&gt; {c.lineContent}</div>
+                                    <UITypographyText>{c.note}</UITypographyText>
+                                  </div>
+                                ))}
+                                {isDraftHere && (
+                                  <div className={styles.inlineCommentBox}>
+                                    <div className={styles.inlineCommentQuote}>&gt; {target.content}</div>
+                                    <UIInput
+                                      autoFocus
+                                      value={draftReviewNote}
+                                      placeholder={t('inspector.reviewPlaceholder', undefined, 'Add inline review note…')}
+                                      aria-label={t('inspector.reviewPlaceholder', undefined, 'Add inline review note…')}
+                                      onChange={setDraftReviewNote}
+                                    />
+                                    <div className={styles.inlineCommentActions}>
+                                      <UIButton size="small" onClick={() => { setDraftReview(null); setDraftReviewNote(''); }}>
+                                        {t('common.cancel', undefined, 'Cancel')}
+                                      </UIButton>
+                                      <UIButton
+                                        size="small"
+                                        variant="primary"
+                                        disabled={!draftReviewNote.trim()}
+                                        onClick={handleAddReviewComment}
+                                        style={{ background: token.colorText, color: token.colorBgContainer, borderColor: token.colorText }}
+                                      >
+                                        {t('inspector.addComment', undefined, 'Add comment')}
+                                      </UIButton>
+                                    </div>
+                                  </div>
+                                )}
+                              </>
+                            );
+                          }}
+                        />
                       )}
                     </article>
                   ))}
@@ -1235,8 +1874,34 @@ export function RightInspector({
                   )}
                 </div>
               )}
-              {contextQuery.data && contextQuery.data.totalTokens !== null && (
+              {contextQuery.data && contextQuery.data.totalTokens !== null && (() => {
+                const win = contextQuery.data.modelWindowTokens ?? fallbackWindowTokens ?? null;
+                const used = contextQuery.data.totalTokens;
+                const pct = win && win > 0 ? Math.min(100, Math.round((used / win) * 100)) : null;
+                const remaining = win && win > 0 ? Math.max(0, win - used) : null;
+                const cacheHit = contextQuery.data.cache?.status === 'reported'
+                  && typeof contextQuery.data.cache.inputTokens === 'number'
+                  && contextQuery.data.cache.inputTokens > 0
+                  && typeof contextQuery.data.cache.cachedTokens === 'number'
+                  ? Math.round((contextQuery.data.cache.cachedTokens / contextQuery.data.cache.inputTokens) * 100)
+                  : null;
+                const fmtK = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
+                return (
                 <>
+                  <div className={styles.contextHeroRow} data-testid="context-hero-kpi">
+                    <div className={styles.contextHeroCard}>
+                      <span className={styles.contextHeroLabel}>{t('context.kpiUsed', undefined, 'Used')}</span>
+                      <span className={styles.contextHeroValue}>{pct !== null ? `${pct}%` : fmtK(used)}</span>
+                    </div>
+                    <div className={styles.contextHeroCard}>
+                      <span className={styles.contextHeroLabel}>{t('context.kpiRemaining', undefined, 'Remaining')}</span>
+                      <span className={styles.contextHeroValue}>{remaining !== null ? fmtK(remaining) : '—'}</span>
+                    </div>
+                    <div className={styles.contextHeroCard}>
+                      <span className={styles.contextHeroLabel}>{t('context.kpiCache', undefined, 'Cache hit')}</span>
+                      <span className={styles.contextHeroValue}>{cacheHit !== null ? `${cacheHit}%` : '—'}</span>
+                    </div>
+                  </div>
                   <ContextBreakdown sources={contextQuery.data.sources} total={contextQuery.data.totalTokens} />
                   {(contextQuery.data.modelWindowTokens ?? fallbackWindowTokens) ? (
                     <UITypographyText type="secondary" className={styles.statsText}>
@@ -1281,7 +1946,8 @@ export function RightInspector({
                   )}
                   <ContextTimeline timeline={contextQuery.data.timeline} />
                 </>
-              )}
+                );
+              })()}
               {limits && (limits.snapshots.some((s) => s.windows.length > 0)) && (
                 <LimitsSummary
                   limits={limits}
@@ -1431,6 +2097,7 @@ export function RightInspector({
             body: { padding: 0, display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 },
           }}
         >
+          {dynamicTabsBar}
           {panelBodyContent}
         </UIDrawer>
       </>
@@ -1444,15 +2111,19 @@ export function RightInspector({
         key={sessionId}
         open
         side="right"
-        defaultWidth={440}
+        width={inspectorWidth}
+        onWidthChange={setInspectorWidth}
+        defaultWidth={460}
         minWidth={360}
-        maxWidth={720}
+        maxWidth={960}
         storageKey="kb-agents-inspector-width"
         ariaLabel={t('inspector.title', undefined, 'Inspector')}
         closeLabel={t('inspector.closeAria', undefined, 'Close inspector')}
         resizeHandleLabel={t('inspector.resizeAria', undefined, 'Resize inspector')}
+        headerActions={expandWidthAction}
         onClose={onClose}
         title={tabsStrip}
+        tabs={dynamicTabsBar}
         className={styles.inspectorPanel}
       >
         {panelBodyContent}

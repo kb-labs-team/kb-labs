@@ -69,6 +69,8 @@ export {
   useStudioSurfaceHost,
   UISurfaceSlot,
   type StudioSurfaceAttention,
+  type StudioSurfaceLifecycleState,
+  type StudioSurfacePinnedContext,
   type StudioSurfaceHostBridge,
   type StudioSurfaceContextValue,
   type StudioSurfaceSlotProps,

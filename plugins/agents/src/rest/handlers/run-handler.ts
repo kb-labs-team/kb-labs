@@ -31,6 +31,12 @@ import {
 } from '../../contracts/index.js';
 import { RunManager } from '../run-manager.js';
 import { SessionControls } from '../session-controls.js';
+import {
+  bindAttachmentsToSession,
+  resolveAttachmentCallerScope,
+  validateAttachmentsForCaller,
+} from '../attachment-store.js';
+import { resolveContextRefsForRun } from './workspace-mentions-handler.js';
 import { settleRunTerminal } from '../settle-run.js';
 import { resolveModelSettings, selectInitialTier } from '../../model-routing.js';
 import type { TurnModelInfo } from '../../contracts/index.js';
@@ -43,16 +49,24 @@ import { SessionEventPublisher } from '../session-event-publisher.js';
 
 // Internal metadata never comes from the REST body.
 const THREAD_DELIVERY = Symbol.for('kb.agents.thread-delivery');
+const SESSION_ALREADY_RESERVED = Symbol.for('kb.agents.session-already-reserved');
 type ThreadDeliveryContext = {
   senderId: string;
   lineage: string[];
   policy: 'ask' | 'auto' | 'full';
   senderProfileId?: ThreadAccessProfileId;
 };
-type InternalRunInput = RestInput<RunRequest> & { [THREAD_DELIVERY]?: ThreadDeliveryContext };
+type InternalRunInput = RestInput<RunRequest> & {
+  [THREAD_DELIVERY]?: ThreadDeliveryContext;
+  [SESSION_ALREADY_RESERVED]?: string;
+};
 
 function withThreadDelivery(input: RestInput<RunRequest>, delivery: ThreadDeliveryContext): InternalRunInput {
   return Object.assign(input, { [THREAD_DELIVERY]: delivery });
+}
+
+export function withPreReservedSession(input: RestInput<RunRequest>, sessionId: string): InternalRunInput {
+  return Object.assign(input, { [SESSION_ALREADY_RESERVED]: sessionId });
 }
 
 const runHandler = defineHandler({
@@ -60,7 +74,7 @@ const runHandler = defineHandler({
     ctx: PluginContextV3,
     input: RestInput<RunRequest>
   ): Promise<RunResponse> {
-    let reservedSession: string | undefined;
+    let reservedSession: string | undefined = (input as InternalRunInput)[SESSION_ALREADY_RESERVED];
     let handedOff = false;
     let runTools: RunTools | undefined;
     const release = () => {
@@ -134,6 +148,36 @@ const runHandler = defineHandler({
     if (body.workspace && (body.workspace.mode !== 'worktree' || body.workingDir)) {
       throw new Error('Select a worktree or a working directory, and provide a supported workspace mode');
     }
+
+    // Preflight attachments and contextRefs BEFORE creating worktrees, sessions, or turns (`S-509.1`, `S-509.2`).
+    const preflightContextRefs = body.contextRefs;
+    if (preflightContextRefs !== undefined && !Array.isArray(preflightContextRefs)) {
+      throw new PluginError('contextRefs must be an array.', 'KB_RUNTIME_INPUT_INVALID', { field: 'contextRefs' });
+    }
+    const preflightAttachmentIds = body.attachmentIds;
+    if (preflightAttachmentIds !== undefined && !Array.isArray(preflightAttachmentIds)) {
+      throw new PluginError('attachmentIds must be an array.', 'KB_RUNTIME_INPUT_INVALID', { field: 'attachmentIds' });
+    }
+    if (preflightAttachmentIds && preflightAttachmentIds.length > 0) {
+      await validateAttachmentsForCaller(
+        ctx.cwd,
+        preflightAttachmentIds,
+        body.sessionId,
+        resolveAttachmentCallerScope(ctx),
+      );
+    }
+    if (preflightContextRefs && preflightContextRefs.length > 0 && !body.sessionId) {
+      let preflightDir = ctx.cwd;
+      if (body.workingDir) {
+        const wdPreflight = validatePath(ctx.cwd, body.workingDir);
+        if (!wdPreflight.valid) {
+          throw new Error(wdPreflight.error ?? 'Invalid working directory: outside project root.');
+        }
+        preflightDir = wdPreflight.resolved;
+      }
+      await resolveContextRefsForRun(preflightDir, preflightContextRefs);
+    }
+
     let isolatedWorkspace = !body.sessionId && body.workspace
       ? await materializeAgentWorkspace(ctx.api.workspace, ctx.cwd, runId, body.workspace.sourceRef)
       : undefined;
@@ -213,10 +257,19 @@ const runHandler = defineHandler({
       }
     }
 
-    if (!RunManager.reserveSession(ctx.cwd, sessionId)) {
-      throw new Error('This session already has a running task. Queue the message or stop the current run.');
+    const preReservedSessionId = (input as InternalRunInput)[SESSION_ALREADY_RESERVED];
+    if (preReservedSessionId === sessionId) {
+      reservedSession = sessionId;
+    } else {
+      if (reservedSession && reservedSession !== sessionId) {
+        RunManager.releaseSession(ctx.cwd, reservedSession);
+        reservedSession = undefined;
+      }
+      if (!RunManager.reserveSession(ctx.cwd, sessionId)) {
+        throw new Error('This session already has a running task. Queue the message or stop the current run.');
+      }
+      reservedSession = sessionId;
     }
-    reservedSession = sessionId;
     const savedControls = await SessionControls.read(ctx.cwd, sessionId);
     const savedSettings = savedControls.modelSettings;
     const isNewSession = !body.sessionId;
@@ -318,7 +371,43 @@ const runHandler = defineHandler({
     }
 
     // Create user turn with task/question
-    const userTurn = await sessionManager.createUserTurn(sessionId, body.task, runId, body.clientId, threadDelivery?.senderId);
+    // Bind out-of-band attachments & resolve `@`-mention context references (`S-509.1`, `S-509.2`).
+    let boundAttachmentRefs: import('../../contracts/index.js').TurnAttachmentRef[] = [];
+    if (preflightAttachmentIds && preflightAttachmentIds.length > 0) {
+      const bound = await bindAttachmentsToSession(
+        ctx.cwd,
+        preflightAttachmentIds,
+        sessionId,
+        resolveAttachmentCallerScope(ctx),
+      );
+      boundAttachmentRefs = bound.refs;
+      if (bound.promptBlock) {
+        taskWithAttachments += `\n\n${bound.promptBlock}`;
+      }
+    }
+
+    let resolvedContextRefs: import('../../contracts/index.js').AgentContextRef[] = [];
+    if (preflightContextRefs && preflightContextRefs.length > 0) {
+      const resolvedCtx = await resolveContextRefsForRun(workingDir, preflightContextRefs);
+      resolvedContextRefs = resolvedCtx.refs;
+      if (resolvedCtx.promptBlock) {
+        taskWithAttachments += `\n\n${resolvedCtx.promptBlock}`;
+      }
+    }
+
+    const userTurn = await sessionManager.createUserTurn(
+      sessionId,
+      body.task,
+      runId,
+      body.clientId,
+      threadDelivery?.senderId,
+      (boundAttachmentRefs.length > 0 || resolvedContextRefs.length > 0)
+        ? {
+            ...(boundAttachmentRefs.length > 0 ? { attachments: boundAttachmentRefs } : {}),
+            ...(resolvedContextRefs.length > 0 ? { contextRefs: resolvedContextRefs } : {}),
+          }
+        : undefined,
+    );
 
     // Track run started
     await track(AGENT_ANALYTICS_EVENTS.RUN_STARTED, {
@@ -752,7 +841,16 @@ async function dispatchNext(ctx: PluginContextV3, sessionId: string, previous: R
     } else {
       await runHandler.execute(ctx, {
         params: {},
-        body: { ...previous, workspace: undefined, attachments: undefined, sessionId, task: message.text, clientId: message.id },
+        body: {
+          ...previous,
+          workspace: undefined,
+          attachments: undefined,
+          attachmentIds: undefined,
+          contextRefs: undefined,
+          sessionId,
+          task: message.text,
+          clientId: message.id,
+        },
       } as RestInput<RunRequest>);
     }
     await SessionControls.finishClaim(ctx.cwd, sessionId, message.id);

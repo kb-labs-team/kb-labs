@@ -32,8 +32,18 @@ import {
   type ToolMeta,
   type TranslateFn,
 } from '../tool-presentation.js';
-import type { Turn, TurnStep, FileChangeSummary, SubAgentStep, ToolUseStep } from '../../contracts/index.js';
-import { unstreamedReportAnswer, publicAssistantText, publicAssistantTextSteps } from '../../contracts/turn.js';
+import type {
+  AgentContextRef,
+  GetAttachmentResponse,
+  Turn,
+  TurnAttachmentRef,
+  TurnStep,
+  FileChangeSummary,
+  SubAgentStep,
+  ToolUseStep,
+} from '../../contracts/index.js';
+import { publicAssistantText, publicAssistantTextSteps, unstreamedReportAnswer } from '../../contracts/turn.js';
+import { formatBytes } from '../chat-workspace';
 import {
   useUITheme,
   useMutateData,
@@ -41,7 +51,9 @@ import {
   usePluginI18n,
   UISkeletonDetail,
   UISkeletonList,
+  UIModal,
   UIModalConfirm,
+  UIInputTextArea,
   UIPopover,
   UITooltip,
   UITag,
@@ -54,9 +66,13 @@ import {
   UIButton,
   UIShimmerText,
   UISurfaceSlot,
+  type StudioSurfaceAttention,
   type StudioSurfaceDescriptor,
+  type StudioSurfaceLifecycleState,
+  type StudioSurfacePinnedContext,
 } from '@kb-labs/sdk/studio';
-import { WorkspaceMarkdown } from './WorkspaceMarkdown';
+import { WorkspaceMarkdown, useWorkspaceFileOpener } from './WorkspaceMarkdown';
+import { extractWorkspaceFileReferences } from '../workspace-link';
 import { QuotaRecoveryCard } from './QuotaRecoveryCard';
 import { extractQuotaExceededInfo } from '../quota-display.js';
 import styles from './ConversationView.module.css';
@@ -95,8 +111,13 @@ interface ConversationViewProps {
   isError?: boolean;
   onRetry?: () => void;
   onRetryTurn?: (turn: Turn) => void;
+  onEditRerunTurn?: (turn: Turn, nextTask: string) => Promise<void> | void;
+  canEditTurns?: boolean;
   onInsertDraft?: (text: string) => void;
   onOpenSurface?: (descriptor: StudioSurfaceDescriptor) => void;
+  onPinSurfaceContext?: (descriptor: StudioSurfaceDescriptor, item: StudioSurfacePinnedContext) => void;
+  onSurfaceAttentionChange?: (instanceId: string, state: StudioSurfaceAttention) => void;
+  onSurfaceLifecycleChange?: (instanceId: string, state: StudioSurfaceLifecycleState) => void;
   onInspectRun?: (runId: string) => void;
   sessionId?: string | null;
   projectId?: string | null;
@@ -116,8 +137,13 @@ export function ConversationView({
   onResumeQuota,
   onQuotaRefresh,
   onRetryTurn,
+  onEditRerunTurn,
+  canEditTurns,
   onInsertDraft,
   onOpenSurface,
+  onPinSurfaceContext,
+  onSurfaceAttentionChange,
+  onSurfaceLifecycleChange,
   onInspectRun,
 }: ConversationViewProps) {
   const { token } = useUITheme();
@@ -160,8 +186,13 @@ export function ConversationView({
           onResumeQuota={onResumeQuota}
           onQuotaRefresh={onQuotaRefresh}
           onRetryTurn={onRetryTurn}
+          onEditRerunTurn={onEditRerunTurn}
+          canEditTurns={canEditTurns}
           onInsertDraft={onInsertDraft}
           onOpenSurface={onOpenSurface}
+          onPinSurfaceContext={onPinSurfaceContext}
+          onSurfaceAttentionChange={onSurfaceAttentionChange}
+          onSurfaceLifecycleChange={onSurfaceLifecycleChange}
           onInspectRun={onInspectRun}
         />
       ))}
@@ -182,8 +213,13 @@ const TurnView = React.memo(function TurnView({
   onResumeQuota,
   onQuotaRefresh,
   onRetryTurn,
+  onEditRerunTurn,
+  canEditTurns,
   onInsertDraft,
   onOpenSurface,
+  onPinSurfaceContext,
+  onSurfaceAttentionChange,
+  onSurfaceLifecycleChange,
   onInspectRun,
 }: {
   turn: Turn;
@@ -196,12 +232,25 @@ const TurnView = React.memo(function TurnView({
   onResumeQuota?: () => void;
   onQuotaRefresh?: () => void;
   onRetryTurn?: (turn: Turn) => void;
+  onEditRerunTurn?: (turn: Turn, nextTask: string) => Promise<void> | void;
+  canEditTurns?: boolean;
   onInsertDraft?: (text: string) => void;
   onOpenSurface?: (descriptor: StudioSurfaceDescriptor) => void;
+  onPinSurfaceContext?: (descriptor: StudioSurfaceDescriptor, item: StudioSurfacePinnedContext) => void;
+  onSurfaceAttentionChange?: (instanceId: string, state: StudioSurfaceAttention) => void;
+  onSurfaceLifecycleChange?: (instanceId: string, state: StudioSurfaceLifecycleState) => void;
   onInspectRun?: (runId: string) => void;
 }) {
   const isUser = turn.type === 'user';
   const isStreaming = turn.status === 'streaming';
+  const [editingTurn, setEditingTurn] = useState(false);
+  const [editDraft, setEditDraft] = useState('');
+  const [submittingEdit, setSubmittingEdit] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<TurnAttachmentRef | null>(null);
+  const attachmentPreviewQuery = useData<GetAttachmentResponse>(
+    previewAttachment ? `/v1/plugins/agents/attachments/${previewAttachment.id}` : '',
+    { enabled: Boolean(previewAttachment), staleTime: 60_000 },
+  );
   const textSteps = isUser ? turn.steps.filter((s) => s.type === 'text') : publicAssistantTextSteps(turn);
   const visibleTextSteps = textSteps.filter(
     (s) => s.content?.trim() && (isUser || !isInternalProgressText(s.content)),
@@ -258,18 +307,131 @@ const TurnView = React.memo(function TurnView({
     color: token.colorText,
   };
 
+  const userAttachments = isUser ? (turn.metadata?.attachments ?? []) : [];
+  const userContextRefs: AgentContextRef[] = isUser ? (turn.metadata?.contextRefs ?? []) : [];
+  const allowTurnEdit = Boolean(
+    isUser && !isStreaming && canEditTurns && sessionId && onEditRerunTurn && !turn.id.startsWith('optimistic-'),
+  );
+  const submitEditedTurn = async () => {
+    const trimmed = editDraft.trim();
+    if (!trimmed || !onEditRerunTurn || submittingEdit) { return; }
+    setSubmittingEdit(true);
+    try {
+      await onEditRerunTurn(turn, trimmed);
+      setEditingTurn(false);
+    } finally {
+      setSubmittingEdit(false);
+    }
+  };
+
   return (
     <div className={`${styles.turnWrap} ${isUser ? styles.turnUser : styles.turnAssistant}`}>
       {isUser ? (
-        <div
-          className={styles.userBubble}
-          style={{
-            background: token.colorFill,
-            border: `1px solid ${token.colorBorderSecondary}`,
-            borderRadius: token.borderRadiusLG,
-            color: token.colorText,
-          }}
-        >{message}</div>
+        editingTurn ? (
+          <div
+            className={styles.userEditCard}
+            style={{
+              background: token.colorFill,
+              border: `1px solid ${token.colorBorderSecondary}`,
+              borderRadius: token.borderRadiusLG,
+            }}
+          >
+            <UIInputTextArea
+              value={editDraft}
+              onChange={(e) => setEditDraft(e.target.value)}
+              aria-label={t('conversation.editTurnAria', undefined, 'Edit message')}
+              autoSize={{ minRows: 2, maxRows: 8 }}
+              disabled={submittingEdit}
+              autoFocus
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && editDraft.trim()) {
+                  e.preventDefault();
+                  void submitEditedTurn();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setEditingTurn(false);
+                }
+              }}
+            />
+            <UITypographyText type="secondary" className={styles.userEditHint}>
+              {t(
+                'conversation.editTurnHint',
+                undefined,
+                'Re-runs from this message and replaces later turns in this chat. Workspace files are preserved.',
+              )}
+            </UITypographyText>
+            <div className={styles.userEditActions}>
+              <UIButton size="small" disabled={submittingEdit} onClick={() => setEditingTurn(false)}>
+                {t('common.cancel', undefined, 'Cancel')}
+              </UIButton>
+              <UIButton
+                size="small"
+                variant="primary"
+                disabled={!editDraft.trim() || submittingEdit}
+                loading={submittingEdit}
+                onClick={() => void submitEditedTurn()}
+              >
+                {t('conversation.saveAndRerun', undefined, 'Save & Rerun')}
+              </UIButton>
+            </div>
+          </div>
+        ) : (
+          <div className={styles.userBubbleGroup}>
+            {(userContextRefs.length > 0 || userAttachments.length > 0) && (
+              <div className={styles.userMetaRow}>
+                {userContextRefs.map((ref) => {
+                  const tooltip = ref.kind === 'element'
+                    ? [ref.selector, ref.sourceUrl, ref.bounds].filter(Boolean).join(' · ') || ref.value
+                    : ref.value;
+                  return (
+                    <UITag
+                      key={`${ref.kind}:${ref.surfaceInstanceId ?? ''}:${ref.value}`}
+                      title={tooltip}
+                      icon={
+                        <UIIcon
+                          name={ref.kind === 'element'
+                            ? 'monitor'
+                            : ref.kind === 'folder'
+                              ? 'FolderOutlined'
+                              : ref.kind === 'git'
+                                ? 'BranchesOutlined'
+                                : 'FileOutlined'}
+                          size="xs"
+                        />
+                      }
+                    >
+                      @{ref.label ?? (ref.kind === 'git' ? `git:${ref.value}` : ref.value)}
+                    </UITag>
+                  );
+                })}
+                {userAttachments.map((att) => (
+                  <button
+                    key={att.id}
+                    type="button"
+                    className={styles.turnAttachmentChip}
+                    onClick={() => setPreviewAttachment(att)}
+                  >
+                    <UIIcon
+                      name={att.kind === 'image' ? 'PictureOutlined' : att.kind === 'pdf' ? 'FilePdfOutlined' : 'PaperClipOutlined'}
+                      size="xs"
+                    />
+                    <span>{att.name}</span>
+                    <span className={styles.turnAttachmentSize}>{formatBytes(att.sizeBytes)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div
+              className={styles.userBubble}
+              style={{
+                background: token.colorFill,
+                border: `1px solid ${token.colorBorderSecondary}`,
+                borderRadius: token.borderRadiusLG,
+                color: token.colorText,
+              }}
+            >{message}</div>
+          </div>
+        )
       ) : (
         <>
           {subagentSteps.length > 0 && (
@@ -342,6 +504,15 @@ const TurnView = React.memo(function TurnView({
                   bridge={{
                     insertDraft: onInsertDraft,
                     openInspector: onOpenSurface ? (desc) => onOpenSurface(desc ?? surface) : undefined,
+                    pinContext: onPinSurfaceContext
+                      ? (item) => onPinSurfaceContext(surface, item)
+                      : undefined,
+                    onAttentionChange: onSurfaceAttentionChange
+                      ? (state) => onSurfaceAttentionChange(surface.instanceId, state)
+                      : undefined,
+                    onLifecycleChange: onSurfaceLifecycleChange
+                      ? (state) => onSurfaceLifecycleChange(surface.instanceId, state)
+                      : undefined,
                   }}
                 />
               ))}
@@ -371,12 +542,75 @@ const TurnView = React.memo(function TurnView({
             turnId={turn.id} fileChanges={fileChanges!} token={token} t={t} />}
         </>
       )}
-      {!isStreaming && (message || (!isUser && turn.metadata?.model) || (sessionId && onBranch && (!showFailure || !!message))) && (
+      {!isStreaming && !editingTurn && (message || (!isUser && turn.metadata?.model) || (sessionId && onBranch && (!showFailure || !!message)) || allowTurnEdit) && (
         <div role="group" aria-label={t('conversation.messageActionsAria', undefined, 'Message actions')} className={styles.messageActions} style={{ color: token.colorTextSecondary }}>
           {copyMessage && <CopyMessage message={copyMessage} t={t} />}
+          {allowTurnEdit && (
+            <UITooltip title={t('conversation.editTurn', undefined, 'Edit & Rerun')}>
+              <UIButton
+                size="small"
+                variant="text"
+                aria-label={t('conversation.editTurn', undefined, 'Edit & Rerun')}
+                icon={<UIIcon name="EditOutlined" size="xs" />}
+                onClick={() => {
+                  setEditDraft(message);
+                  setEditingTurn(true);
+                }}
+              />
+            </UITooltip>
+          )}
           {!isUser && turn.metadata?.model && <ResponseDetails turn={turn} t={t} locale={locale} />}
           {sessionId && onBranch && (!showFailure || !!message) && <BranchTurn sessionId={sessionId} turnId={turn.id} onBranch={onBranch} />}
         </div>
+      )}
+      {previewAttachment && (
+        <UIModal
+          open
+          title={previewAttachment.name}
+          width="large"
+          footer={null}
+          onCancel={() => setPreviewAttachment(null)}
+        >
+          {attachmentPreviewQuery.isLoading && <UISkeletonDetail variant="document" />}
+          {attachmentPreviewQuery.isError && (
+            <UITypographyText type="danger">
+              {t('conversation.attachmentPreviewError', undefined, 'Could not load attachment preview.')}
+            </UITypographyText>
+          )}
+          {!attachmentPreviewQuery.isLoading && !attachmentPreviewQuery.isError && attachmentPreviewQuery.data?.attachment && (
+            previewAttachment.kind === 'image' ? (
+              ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(
+                attachmentPreviewQuery.data.attachment.mimeType.toLowerCase(),
+              ) ? (
+                <img
+                  src={`data:${attachmentPreviewQuery.data.attachment.mimeType.toLowerCase()};base64,${attachmentPreviewQuery.data.attachment.contentBase64}`}
+                  alt={previewAttachment.name}
+                  className={styles.attachmentPreviewImg}
+                />
+              ) : (
+                <UITypographyText type="danger">
+                  {t('conversation.attachmentPreviewError', undefined, 'Could not load attachment preview.')}
+                </UITypographyText>
+              )
+            ) : previewAttachment.kind === 'text' ? (
+              <pre className={styles.attachmentPreviewText}>
+                {(() => {
+                  try {
+                    const binary = atob(attachmentPreviewQuery.data.attachment.contentBase64);
+                    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+                    return new TextDecoder('utf-8').decode(bytes);
+                  } catch {
+                    return t('conversation.attachmentDecodeError', undefined, 'Preview unavailable.');
+                  }
+                })()}
+              </pre>
+            ) : (
+              <UITypographyText type="secondary">
+                {t('conversation.pdfAttachmentInfo', { size: formatBytes(previewAttachment.sizeBytes) }, `PDF document (${formatBytes(previewAttachment.sizeBytes)})`)}
+              </UITypographyText>
+            )
+          )}
+        </UIModal>
       )}
     </div>
   );
@@ -1275,8 +1509,54 @@ function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreami
 
 // ---------- TruncatedPre ----------
 
+function renderOutputWithFileLinks(
+  text: string,
+  openFile: ReturnType<typeof useWorkspaceFileOpener>,
+): React.ReactNode {
+  if (!openFile) { return text; }
+  const refs = extractWorkspaceFileReferences(text);
+  if (refs.length === 0) { return text; }
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+  refs.forEach((ref, idx) => {
+    if (ref.index > cursor) {
+      nodes.push(text.slice(cursor, ref.index));
+    }
+    nodes.push(
+      <button
+        key={`${idx}-${ref.index}`}
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          openFile(ref.path, ref.highlightLines);
+        }}
+        style={{
+          border: 'none',
+          background: 'transparent',
+          padding: 0,
+          margin: 0,
+          color: 'inherit',
+          font: 'inherit',
+          textDecoration: 'underline',
+          textDecorationStyle: 'dotted',
+          textUnderlineOffset: '2px',
+          cursor: 'pointer',
+        }}
+      >
+        {ref.raw}
+      </button>,
+    );
+    cursor = ref.index + ref.length;
+  });
+  if (cursor < text.length) {
+    nodes.push(text.slice(cursor));
+  }
+  return nodes;
+}
+
 function TruncatedPre({ output, token, t, isError }: { output: unknown; token: Token; t: TranslateFn; isError?: boolean }) {
   const [expanded, setExpanded] = useState(false);
+  const openFile = useWorkspaceFileOpener();
   const limit = expanded ? 20_000 : 2_000;
   const formatted = formatOutputWithTruncation(output, limit);
   const fullInfo = formatOutputWithTruncation(output, Number.MAX_SAFE_INTEGER);
@@ -1291,7 +1571,7 @@ function TruncatedPre({ output, token, t, isError }: { output: unknown; token: T
           ...(isError ? { borderInlineStart: '3px solid ' + token.colorError } : {}),
         }}
       >
-        {formatted.text}
+        {renderOutputWithFileLinks(formatted.text, openFile)}
       </pre>
       {canToggle && (
         <div className={styles.truncationBar}>

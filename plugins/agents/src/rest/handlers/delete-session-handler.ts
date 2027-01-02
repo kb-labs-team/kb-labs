@@ -3,6 +3,7 @@ import { createProjectSessionManager } from '../../core/index.js';
 import { ThreadAccessProfileStore } from '../../core/tools/access-profile.js';
 import { RunManager } from '../run-manager.js';
 import { SessionControls } from '../session-controls.js';
+import { deleteSessionAttachments } from '../attachment-store.js';
 import { describeSession } from '../session-organization.js';
 import { agentSessionNotFound } from './session-errors.js';
 import { validSessionId } from './session-organization-handler.js';
@@ -104,6 +105,9 @@ export async function deleteAgentSession(
     // Clean up out-of-checkout access profile state (`S-413.3`).
     const profileStore = new ThreadAccessProfileStore(ctx.cwd, { docs: ctx.platform?.documentDatabase });
     await profileStore.delete(ctx.tenantId ?? 'local', ctx.projectId ?? ctx.cwd, sessionId);
+
+    // Cascade-delete out-of-band attachments bound to this session (`S-509.1`).
+    await deleteSessionAttachments(ctx.cwd, sessionId);
 
     // Permanently remove session & turns from both DB and filesystem.
     await sessionManager.deleteSession(sessionId);

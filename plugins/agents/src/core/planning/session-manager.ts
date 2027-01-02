@@ -1125,6 +1125,11 @@ export class SessionManager {
     }
 
     await publishTurns(turnsPath, turns);
+    const key = this.stateKey(sessionId);
+    const currentMax = this.turnSeqCounters.get(key) ?? 0;
+    if (turn.sequence > currentMax) {
+      this.turnSeqCounters.set(key, turn.sequence);
+    }
     await this.persistTurnToDb(sessionId, turn);
   }
 
@@ -1141,7 +1146,7 @@ export class SessionManager {
     const key = this.stateKey(sessionId);
     const prev = this.writeQueues.get(key) ?? Promise.resolve();
     const next = prev.then(() => this._attachFileChangesToTurn(sessionId, runId, fileChanges, projectRootChanges));
-    this.writeQueues.set(key, next.catch(() => {}));
+    this.writeQueues.set(key, next.then(() => undefined, () => undefined));
     return next;
   }
 
@@ -1192,7 +1197,7 @@ export class SessionManager {
     const key = this.stateKey(sessionId);
     const prev = this.writeQueues.get(key) ?? Promise.resolve();
     const next = prev.then(() => this._attachRunOutcomeToTurn(sessionId, runId, outcome));
-    this.writeQueues.set(key, next.catch(() => {}));
+    this.writeQueues.set(key, next.then(() => undefined, () => undefined));
     return next;
   }
 
@@ -1233,6 +1238,11 @@ export class SessionManager {
       turn.metadata.resumable = outcome.resumable;
     }
     await publishTurns(turnsPath, turns);
+    const key = this.stateKey(sessionId);
+    const currentMax = this.turnSeqCounters.get(key) ?? 0;
+    if (turn.sequence > currentMax) {
+      this.turnSeqCounters.set(key, turn.sequence);
+    }
     await this.persistTurnToDb(sessionId, turn);
   }
 
@@ -1389,7 +1399,17 @@ export class SessionManager {
    * Create user turn with task/question
    * Called when user submits a task to agent
    */
-  async createUserTurn(sessionId: string, task: string, runId: string, clientId?: string, threadSenderId?: string): Promise<Turn> {
+  async createUserTurn(
+    sessionId: string,
+    task: string,
+    runId: string,
+    clientId?: string,
+    threadSenderId?: string,
+    extra?: {
+      attachments?: import('../../contracts/index.js').TurnAttachmentRef[];
+      contextRefs?: import('../../contracts/index.js').AgentContextRef[];
+    },
+  ): Promise<Turn> {
     const sequence = await this.reserveNextTurnSequence(sessionId);
     const timestamp = new Date().toISOString();
 
@@ -1413,11 +1433,110 @@ export class SessionManager {
         agentId: 'user',
         ...(clientId ? { clientId } : {}),
         ...(threadSenderId ? { threadSenderId } : {}),
+        ...(extra?.attachments?.length ? { attachments: extra.attachments } : {}),
+        ...(extra?.contextRefs?.length ? { contextRefs: extra.contextRefs } : {}),
       },
     };
 
     await this.storeTurnSnapshot(sessionId, userTurn);
     return userTurn;
+  }
+
+  /**
+   * Atomically truncate turns with `sequence >= fromSequence` from reconciled
+   * FS+DB state, truncate `events.ndjson` consistently so history/stats/branch
+   * cannot resurrect deleted turns, and update `session.task` when editing Turn 1
+   * (`S-509.3` Edit & Rerun).
+   */
+  async truncateTurnsFromSequence(
+    sessionId: string,
+    fromSequence: number,
+    options?: { nextTask?: string },
+  ): Promise<number> {
+    const key = this.stateKey(sessionId);
+    const prev = this.writeQueues.get(key) ?? Promise.resolve();
+    const next = prev.then(async () => {
+      const turnsPath = this.getTurnsPath(sessionId);
+      const sessionDir = this.getSessionDir(sessionId);
+      await fs.mkdir(sessionDir, { recursive: true });
+
+      const turns = await this.getTurns(sessionId);
+      const kept = turns.filter((turn) => turn.sequence < fromSequence);
+      const removed = turns.filter((turn) => turn.sequence >= fromSequence);
+      await publishTurns(turnsPath, kept);
+
+      const db = await this.getEnsuredDb();
+      if (db) {
+        const docs = await db.find<TurnDocument>(
+          AGENT_TURNS_COLLECTION,
+          { tenantKey: this.tenantKey, projectId: this.projectKey, sessionId },
+        );
+        for (const doc of docs) {
+          if (doc.sequence >= fromSequence) {
+            await db.deleteMany<TurnDocument>(AGENT_TURNS_COLLECTION, {
+              tenantKey: this.tenantKey,
+              projectId: this.projectKey,
+              sessionId,
+              turnId: doc.turnId,
+            });
+          }
+        }
+      }
+
+      // Truncate events.ndjson so getSessionInfo / fallback history / runs / usage / branch stay consistent.
+      const eventsPath = path.join(sessionDir, 'events.ndjson');
+      if (kept.length === 0) {
+        await fs.rm(eventsPath, { force: true }).catch(() => undefined);
+      } else {
+        const cutoffMs = Math.max(
+          ...kept.map((turn) => Date.parse(turn.completedAt ?? turn.startedAt) || 0),
+        );
+        try {
+          const rawEvents = await fs.readFile(eventsPath, 'utf-8');
+          const keptEvents = rawEvents
+            .split('\n')
+            .filter((line) => line.trim().length > 0)
+            .map((line) => {
+              try { return JSON.parse(line) as { timestamp?: string; sessionSeq?: number }; }
+              catch { return null; }
+            })
+            .filter((ev): ev is { timestamp?: string; sessionSeq?: number } => {
+              if (!ev) { return false; }
+              const ts = ev.timestamp ? Date.parse(ev.timestamp) : NaN;
+              return Number.isFinite(ts) && ts <= cutoffMs;
+            })
+            .map((ev, idx) => JSON.stringify({ ...ev, sessionSeq: idx + 1 }));
+          const tmpEvents = `${eventsPath}.${randomUUID()}.tmp`;
+          await fs.writeFile(
+            tmpEvents,
+            keptEvents.length ? `${keptEvents.join('\n')}\n` : '',
+            { mode: 0o600 },
+          );
+          await fs.rename(tmpEvents, eventsPath);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+            throw err;
+          }
+        }
+      }
+
+      if (fromSequence <= 1 && options?.nextTask) {
+        const session = await this.loadSession(sessionId);
+        if (session) {
+          await this.saveSession({
+            ...session,
+            task: options.nextTask,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      }
+
+      this.turnSeqCounters.delete(key);
+      this.sessionSeqCounters.delete(key);
+      return removed.length;
+    });
+    this.writeQueues.set(key, next.then(() => undefined, () => undefined));
+    return next;
   }
 
   /**
