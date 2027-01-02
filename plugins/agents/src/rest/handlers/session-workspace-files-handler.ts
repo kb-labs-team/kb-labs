@@ -107,7 +107,7 @@ export function isSecretWorkspacePath(relPath: string): boolean {
   return false;
 }
 
-function normalizeRelativeInputPath(raw: unknown): string {
+export function normalizeRelativeInputPath(raw: unknown): string {
   if (typeof raw !== 'string') {
     throw new PluginError('Query parameter "path" is required.', 'KB_RUNTIME_INPUT_INVALID', { field: 'path' });
   }
@@ -154,7 +154,7 @@ function detectSafeRasterImage(ext: string, header: Buffer): string | null {
   return null;
 }
 
-async function openWorkspaceFileSafely(workingDir: string, relPath: string): Promise<{ handle: fs.FileHandle; stat: Awaited<ReturnType<fs.FileHandle['stat']>> }> {
+export async function openWorkspaceFileSafely(workingDir: string, relPath: string): Promise<{ handle: fs.FileHandle; stat: Awaited<ReturnType<fs.FileHandle['stat']>> }> {
   if (isSecretWorkspacePath(relPath)) {
     throw new PluginError('Access to sensitive files is forbidden.', 'KB_AUTH_FORBIDDEN', { permission: 'workspace:file:read' });
   }

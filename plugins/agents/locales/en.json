@@ -945,7 +945,44 @@
     "quota.unit.kb": "KB",
     "quota.unit.mb": "MB",
     "quota.unit.gb": "GB",
-    "quota.unit.tb": "TB"
+    "quota.unit.tb": "TB",
+
+    "page.uploading": "Uploading…",
+    "page.msg.attachmentsUploading": "Wait for attachments to finish uploading.",
+    "page.msg.fileUploadError": "Could not upload {name}",
+    "page.msg.fileTooLarge": "{name}: supported images, PDFs, or text files up to 5 MB only.",
+    "page.mentionsAria": "Context mentions",
+    "page.insertContext": "Add context (@)",
+
+    "conversation.editTurn": "Edit & Rerun",
+    "conversation.editTurnAria": "Edit message",
+    "conversation.editTurnHint": "Re-runs from this message and replaces later turns in this chat. Workspace files are preserved.",
+    "conversation.saveAndRerun": "Save & Rerun",
+    "conversation.editTurnError": "Could not edit and rerun message",
+    "conversation.attachmentPreviewError": "Could not load attachment preview.",
+    "conversation.attachmentDecodeError": "Preview unavailable.",
+    "conversation.pdfAttachmentInfo": "PDF document ({size})",
+
+    "plan.cardAria": "Plan awaiting review",
+    "plan.statusApproved": "Approved",
+    "plan.statusSpecReady": "Spec ready",
+    "plan.statusDraft": "Draft",
+    "plan.showPreview": "Preview",
+    "plan.hidePreview": "Hide preview",
+    "plan.openFull": "Open full plan",
+    "plan.requestChanges": "Request changes",
+    "plan.approveAndRun": "Approve & Run",
+    "plan.feedbackPlaceholder": "Describe what to change in this plan…",
+    "plan.feedbackAria": "Plan revision feedback",
+    "plan.sendFeedback": "Send feedback",
+    "plan.feedbackError": "Could not submit plan feedback",
+
+    "chatList.searchResultsAria": "Search results",
+    "chatList.searching": "Searching chats…",
+    "chatList.searchError": "Search failed",
+    "chatList.matchTitle": "Title",
+    "chatList.matchTask": "Task",
+    "chatList.matchMessage": "Message"
   },
   "errors": {}
 }

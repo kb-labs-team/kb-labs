@@ -945,7 +945,44 @@
     "quota.unit.kb": "КБ",
     "quota.unit.mb": "МБ",
     "quota.unit.gb": "ГБ",
-    "quota.unit.tb": "ТБ"
+    "quota.unit.tb": "ТБ",
+
+    "page.uploading": "Загрузка…",
+    "page.msg.attachmentsUploading": "Дождитесь завершения загрузки файлов.",
+    "page.msg.fileUploadError": "Не удалось загрузить {name}",
+    "page.msg.fileTooLarge": "{name}: поддерживаются изображения, PDF и текстовые файлы до 5 МБ.",
+    "page.mentionsAria": "Контекст проекта",
+    "page.insertContext": "Добавить контекст (@)",
+
+    "conversation.editTurn": "Изменить и перезапустить",
+    "conversation.editTurnAria": "Редактировать сообщение",
+    "conversation.editTurnHint": "Перезапустит чат с этого сообщения и заменит последующие ответы. Файлы проекта сохранятся.",
+    "conversation.saveAndRerun": "Сохранить и запустить",
+    "conversation.editTurnError": "Не удалось изменить и перезапустить сообщение",
+    "conversation.attachmentPreviewError": "Не удалось загрузить предпросмотр файла.",
+    "conversation.attachmentDecodeError": "Предпросмотр недоступен.",
+    "conversation.pdfAttachmentInfo": "Документ PDF ({size})",
+
+    "plan.cardAria": "План на согласовании",
+    "plan.statusApproved": "Согласован",
+    "plan.statusSpecReady": "Спека готова",
+    "plan.statusDraft": "Черновик",
+    "plan.showPreview": "Предпросмотр",
+    "plan.hidePreview": "Скрыть",
+    "plan.openFull": "Открыть полностью",
+    "plan.requestChanges": "Нужны правки",
+    "plan.approveAndRun": "Согласовать и запустить",
+    "plan.feedbackPlaceholder": "Опишите, что изменить в плане…",
+    "plan.feedbackAria": "Замечания к плану",
+    "plan.sendFeedback": "Отправить правки",
+    "plan.feedbackError": "Не удалось отправить правки к плану",
+
+    "chatList.searchResultsAria": "Результаты поиска",
+    "chatList.searching": "Ищем в чатах…",
+    "chatList.searchError": "Не удалось выполнить поиск",
+    "chatList.matchTitle": "Заголовок",
+    "chatList.matchTask": "Задача",
+    "chatList.matchMessage": "Сообщение"
   },
   "errors": {}
 }

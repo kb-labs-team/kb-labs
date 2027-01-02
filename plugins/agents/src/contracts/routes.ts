@@ -53,6 +53,12 @@ export const AGENTS_ROUTES = {
   SESSION_WORKTREE_APPLY: '/sessions/:sessionId/worktree/apply',
   SESSION_WORKTREE_DISCARD: '/sessions/:sessionId/worktree',
   SESSION_HANDOFF: '/sessions/:sessionId/handoff',
+  ATTACHMENTS_UPLOAD: '/attachments',
+  ATTACHMENT_GET: '/attachments/:attachmentId',
+  ATTACHMENT_DELETE: '/attachments/:attachmentId',
+  WORKSPACE_MENTIONS: '/workspace/mentions',
+  SESSIONS_SEARCH: '/sessions/search',
+  SESSION_TURN_EDIT_RERUN: '/sessions/:sessionId/turns/:turnId/edit-rerun',
   MODEL_CAPABILITIES: '/models/capabilities',
   BACKENDS: '/backends',
   BACKEND_VERIFY: '/backends/:backendId/verify',
@@ -93,6 +99,8 @@ export const AGENTS_ROUTES = {
 
   /** POST /sessions/:sessionId/plan/approve - Approve current session plan */
   SESSION_PLAN_APPROVE: '/sessions/:sessionId/plan/approve',
+  SESSION_PLAN_APPROVE_EXECUTE: '/sessions/:sessionId/plan/approve-and-execute',
+  SESSION_PLAN_FEEDBACK: '/sessions/:sessionId/plan/feedback',
   SESSION_PLAN_DECLINE: '/sessions/:sessionId/plan/decline',
 
   /** POST /sessions/:sessionId/plan/execute - Execute approved session plan */

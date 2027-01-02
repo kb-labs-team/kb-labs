@@ -962,6 +962,8 @@ export interface TaskPlan {
   /** Optional approval comment */
   approvalComment?: string;
   approvalRevision?: string;
+  /** Optional user revision feedback recorded when requesting plan changes. */
+  revisionFeedback?: string;
   executionOptions?: {
     workspace?: { mode: 'worktree'; sourceRef?: string };
     workingDir?: string;
