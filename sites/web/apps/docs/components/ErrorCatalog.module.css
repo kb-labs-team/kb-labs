@@ -19,9 +19,9 @@
 }
 
 .badgeRetry {
-  border-color: var(--callout-tip-border);
-  background: var(--callout-tip-bg);
-  color: var(--callout-tip-fg);
+  border-color: var(--line-strong);
+  background: var(--surface-subtle);
+  color: var(--fg);
 }
 
 .badgeFinal {
@@ -36,8 +36,9 @@
 
 .filterInput {
   width: 100%;
-  padding: 0.65rem 0.875rem;
-  border-radius: 8px;
+  height: 36px;
+  padding: 0 0.875rem;
+  border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--fg);
@@ -47,7 +48,7 @@
 }
 
 .filterInput:focus {
-  border-color: var(--accent);
+  border-color: var(--line-strong);
 }
 
 .filterCount {
@@ -82,7 +83,7 @@
 }
 
 .categoryChip:hover {
-  border-color: var(--accent);
+  border-color: var(--line-strong);
   color: var(--fg) !important;
 }
 
@@ -120,12 +121,15 @@
 }
 
 .copyBtn {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
   border: 1px solid var(--code-block-btn-border);
   background: transparent;
   color: var(--code-block-btn);
-  border-radius: 5px;
-  padding: 0.15rem 0.5rem;
-  font-size: 0.72rem;
+  border-radius: 6px;
+  padding: 0 0.6rem;
+  font-size: 0.75rem;
   cursor: pointer;
   transition: background 0.15s ease;
 }
@@ -147,20 +151,20 @@
 
 .infoBox {
   margin: 1.25rem 0;
-  padding: 1rem 1.125rem;
-  border: 1px solid var(--callout-info-border);
-  border-left-width: 3px;
-  border-radius: 6px;
-  background: var(--callout-info-bg);
-  color: var(--callout-info-fg);
-  font-size: 0.875rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 0.86rem;
   line-height: 1.6;
 }
 
 .infoBox code {
-  color: inherit !important;
-  background: color-mix(in oklab, var(--callout-info-border) 12%, transparent) !important;
-  border-color: color-mix(in oklab, var(--callout-info-border) 25%, transparent) !important;
+  color: var(--code-fg) !important;
+  background: var(--code-bg) !important;
+  border-color: var(--code-border) !important;
 }
 
 .relatedGrid {
@@ -186,14 +190,15 @@
 }
 
 .relatedLink:hover {
-  border-color: var(--accent);
+  border-color: var(--line-strong);
 }
 
 .relatedCode {
   display: block;
   font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
   font-size: 0.78rem;
-  color: var(--accent);
+  font-weight: 600;
+  color: var(--fg);
   margin-bottom: 0.2rem;
 }
 

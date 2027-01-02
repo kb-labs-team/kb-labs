@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
 import { useTranslations } from 'next-intl';
-import { Camera, Maximize2, X } from 'lucide-react';
+import { Maximize2, X } from 'lucide-react';
 import { resolveMediaAsset } from '@/lib/media-manifest';
 import s from './StudioScreen.module.css';
 
@@ -102,7 +102,7 @@ function WireframeBody({ layout }: { layout: StudioScreenLayout }) {
 }
 
 export function StudioScreen({
-  id,
+  id: _id,
   route,
   title,
   caption,
@@ -110,7 +110,7 @@ export function StudioScreen({
   lightSrc,
   layout = 'table',
   highlights,
-  todo,
+  todo: _todo,
   priority = false,
 }: StudioScreenProps) {
   const t = useTranslations('studioScreen');
@@ -178,7 +178,7 @@ export function StudioScreen({
                   onClick={() => setExpanded(false)}
                   aria-label={t('close')}
                 >
-                  <X size={15} aria-hidden="true" />
+                  <X size={16} strokeWidth={1.75} aria-hidden="true" />
                 </button>
               </div>
               <div className={s.lightboxBody}>
@@ -221,14 +221,11 @@ export function StudioScreen({
                 onClick={() => setExpanded(true)}
                 aria-label={t('expandAria')}
               >
-                <Maximize2 size={12} aria-hidden="true" />
+                <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
                 <span>{t('expand')}</span>
               </button>
             ) : (
-              <span className={s.todoBadge}>
-                <Camera size={11} aria-hidden="true" />
-                <span>{t('todoBadge')}</span>
-              </span>
+              <span className={s.previewMeta}>{t('previewLabel')}</span>
             )}
           </div>
 
@@ -255,35 +252,19 @@ export function StudioScreen({
               />
             </button>
           ) : (
-            <div className={s.mockCanvas}>
-              <div className={s.wfShell} aria-hidden="true">
-                <div className={s.wfSidebar}>
-                  <span className={s.wfLogo} />
-                  <span className={s.wfNavItem} />
-                  <span className={`${s.wfNavItem} ${s.wfNavActive}`} />
-                  <span className={s.wfNavItem} />
-                  <span className={s.wfNavItem} />
-                  <span className={s.wfNavItem} />
-                </div>
-                <WireframeBody layout={layout} />
-              </div>
-
-              <div className={s.overlayCard}>
-                <div className={s.overlayHead}>
-                  <span className={s.overlayTitle}>{title}</span>
-                  <code className={s.overlayRoute}>{route}</code>
-                </div>
+            <div className={s.schematicGrid}>
+              <div className={s.schematicInfo}>
+                <div className={s.schematicTitle}>{title}</div>
                 {highlightItems.length > 0 && (
-                  <ul className={s.overlayList}>
+                  <ul className={s.schematicList}>
                     {highlightItems.map((item) => (
                       <li key={item}>{item}</li>
                     ))}
                   </ul>
                 )}
-                <div className={s.overlayFooter}>
-                  <code className={s.dropPath}>public/images/studio/{id}-dark.png</code>
-                  {todo && <span className={s.todoNote}>{todo}</span>}
-                </div>
+              </div>
+              <div className={s.schematicWireframe} aria-hidden="true">
+                <WireframeBody layout={layout} />
               </div>
             </div>
           )}

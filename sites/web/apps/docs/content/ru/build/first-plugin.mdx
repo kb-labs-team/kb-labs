@@ -1,75 +1,119 @@
 ---
 title: "Первый плагин"
-description: "Шаблон standalone-плагина kb.plugin/3, настройки через useConfig, вызов внешнего MCP через useMcp и локальное подключение."
-updatedAt: "2026-12-28"
-sourceHash: "4da7551e665b"
+description: "Генерация standalone-пакета kb.plugin/3, команда CLI, маршрут REST, unit-тест без сети, локальная привязка по относительному пути и выдача dev-доверия."
+updatedAt: "2027-01-02"
+sourceHash: "1a89744e361b"
 order: 3
-caseRefs: ["S-003", "S-049", "S-417", "S-428", "S-461"]
-keywords: ["kb.plugin/3", "kb scaffold run plugin", "useConfig", "useMcp", "плагин kb labs"]
+caseRefs: ["S-003"]
+keywords: ["kb.plugin/3", "kb scaffold run plugin", "defineManifest", "defineCommand", "defineHandler", "kb marketplace trust grant"]
 ---
 
-Собрать, подключить, поправить и проверить standalone-плагин `kb.plugin/3` можно целиком локально, без публикации и ручной правки `.kb/marketplace.lock`.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Не требуется"
+  prerequisites="Зарегистрированный проект (/ru/use/projects)"
+/>
 
-## Локальный цикл разработки
+Пакет `kb.plugin/3` добавляет в проект типизированные команды CLI, маршруты REST, экраны Studio и шаги Workflow из одного скомпилированного манифеста. Ниже разобран полный локальный цикл разработки без публикации в Registry и без ручной правки `.kb/marketplace.lock`.
 
-<Steps>
-  <Step title="Сгенерируйте шаблон плагина">
-    ```bash
-    kb scaffold run plugin demo --mode standalone --yes
-    ```
-    Создаётся `.kb/plugins/demo` (`@kb-labs/demo`) с импортами только из `@kb-labs/sdk`.
-  </Step>
-  <Step title="Соберите пакет">
-    ```bash
-    cd .kb/plugins/demo
-    pnpm build
-    cd -
-    ```
-    Сборка выпускает манифест с путями CLI-обработчиков внутри `dist/cli/commands`.
-  </Step>
-  <Step title="Подключите и доверьте локальный путь">
-    ```bash
-    kb marketplace link .kb/plugins/demo
-    kb marketplace trust grant @kb-labs/demo --dev-path
-    kb marketplace list --kind plugin --json
-    ```
-    Передавайте в `kb marketplace link` только относительный путь: абсолютный отклоняется до обращения к Marketplace. Локально подключённые пакеты стартуют в статусе **Untrusted** — одобрите доверие через `kb marketplace trust grant @kb-labs/demo --dev-path` или нажмите **Доверять dev-пути** на странице пакета в Studio.
-  </Step>
-  <Step title="Запускайте и правьте">
-    ```bash
-    kb --help
-    kb demo hello
-    ```
-    Поменяйте код в `src/core`, пересоберите через `pnpm build` и снова запустите `kb demo hello`.
-  </Step>
-</Steps>
+## 1. Сгенерируйте standalone-плагин
 
-## Чтение настроек через `useConfig<T>()`
+В корне зарегистрированного проекта запустите встроенный генератор в режиме `standalone`:
 
-Опишите параметры в `manifest.settings` (при необходимости перечислите скалярные пути в `userOverridable`) и читайте их в обработчике через `await useConfig<T>()`. Платформа сама разрешит цепочку уровней (`manifest` → `generated` → `platform` → `local` → `container` → `project` → `overlay` → `user`), проверит типы и права RBAC, не раскрывая плагину пути к хранилищу.
+```bash
+kb scaffold run plugin demo --mode standalone --yes
+```
 
-## Вызов внешнего MCP через `useMcp()`
+Генератор создаёт автономный пакет в `.kb/plugins/demo` (`@kb-labs/demo`), где `@kb-labs/sdk` указан в `peerDependencies` и `devDependencies`, а внутренних платформенных пакетов в runtime-зависимостях нет. Если вы создаёте внешний пакет для публикации в Marketplace вне каталога `.kb`, передайте `--author acme --out packages/release-notes`, чтобы сразу получить `@acme/release-notes`.
 
-Не тяните `@modelcontextprotocol/sdk` в плагин и не читайте cookie или секреты напрямую. Объявите `permissions.platform.mcp` в манифесте (`discover`, `call`, `propose`) и используйте `useMcp()` из `@kb-labs/sdk`.
+## 2. Опишите команду CLI и манифест `kb.plugin/3`
 
-Итоговое разрешение всегда считается как пересечение:
+Плагин экспортирует манифест `kb.plugin/3` через `defineManifest` и связывает каждую команду CLI со скомпилированным обработчиком `defineCommand` из `@kb-labs/sdk`:
 
-`manifest grant ∩ caller RBAC / execution scope ∩ platform & project policy ∩ server tool allowlist`
+<CodeSnippet src="plugin-settings/generate-command.ts" title="src/cli/commands/generate.ts" />
 
-## Объявление и публикация доменных событий
+Как связаны обработчик и манифест:
 
-Плагин может публиковать каталогизированные доменные события для триггеров воркфлоу через `ManifestV3.exports.events` и надёжно отправлять их методом `ctx.api.events.publish()`.
+- `defineCommand({ id, description, handler })` передаёт в `execute(ctx)` типизированный вывод `ctx.ui` (`info`, `warn`, `success`) и возвращает `{ exitCode: 0 }`.
+- `useConfig<ReleaseNotesSettings>()` читает итоговые настройки, проверенные по схеме `manifest.settings.schema` (`tagPrefix` и `draftByDefault`).
+- `manifest.cli.commands` связывает вызов `kb release-notes generate` (`path: 'release-notes generate'`) с путём `./dist/cli/commands/generate.js#generateCommand` относительно собранного манифеста в `dist/`.
 
-- Опишите каждое событие с версионированной JSON-схемой, уровнем детализации `granularity` (`"primary"` или `"detail"`), ключами локализации (`titleKey`, опционально `descriptionKey`), примерами `sample` / `sampleVariants` для dry-run и указателями `correlationKey` / `idempotencyFields`.
-- Выдайте явные права в `permissions.platform.events.publish` только для пространства имён своего плагина (зарезервированные префиксы вроде `platform.*`, `marketplace.*` и чужие префиксы плагинов отклоняются общей политикой).
-- Отправляйте события вызовом `await ctx.api.events.publish({ type, version, data })` через доверенный IPC хоста. Если надёжный издатель недоступен, вызов завершается с ошибкой `EventPublisherUnavailableError` (`KB_EVENT_PUBLISHER_UNAVAILABLE`) в режиме fail-closed. Устаревший `emit()` (best-effort) сохранён для обратной совместимости.
+## 3. Добавьте типизированный обработчик REST
 
-## Синхронизация и удаление
+Чтобы отдавать данные по HTTP и на страницы Studio, опишите маршрут через `defineHandler` и пробрасывайте платформенные ошибки через `rethrowForRest`:
 
-- После добавления команды или правки манифеста пересоберите пакет и выполните `kb marketplace sync --scope project`.
-- Отключить локальный плагин: `kb marketplace unlink <plugin-id>`.
-- Выгрузить CLI-справку внутри репозитория плагина: `kb docs generate-cli-reference --output docs/CLI-REFERENCE.md`.
+<CodeSnippet src="first-plugin/rest-status-handler.ts" title="src/rest/handlers/status-handler.ts" />
 
-<AgentTask title="Собрать и подключить демо-плагин" verify="kb demo hello">
-Выполни `kb scaffold run plugin demo --mode standalone --yes`, собери пакет командой `pnpm build`, подключи относительным путём (`kb marketplace link .kb/plugins/demo`), доверь dev-путь (`kb marketplace trust grant @kb-labs/demo --dev-path`) и проверь, что `kb demo hello` выводит `Hello, World from demo!`.
+Зарегистрируйте маршрут в секции `rest` внутри `defineManifest`:
+
+```ts title="src/manifest.ts (секция rest)"
+rest: {
+  basePath: '/v1/plugins/@acme/release-notes',
+  routes: [
+    {
+      method: 'GET',
+      path: '/status',
+      description: 'Return effective release-notes settings for the active project',
+      handler: './dist/rest/handlers/status-handler.js#default',
+    },
+  ],
+},
+```
+
+Вызов `rethrowForRest(error)` сохраняет HTTP-статусы структурированных ошибок `ErrorEnvelopeError` (например `403` или `429`) при передаче через IPC хоста, не превращая их в обезличенный ответ `500`.
+
+## 4. Напишите unit-тест без сетевых вызовов
+
+Команды CLI и обработчики REST тестируются детерминированно без запуска Gateway и реальных запросов к LLM с помощью `createTestContext` и `mockLLM` из `@kb-labs/sdk/testing`:
+
+<CodeSnippet src="first-plugin/command-unit-test.ts" title="src/__tests__/generate.test.ts" />
+
+Фабрика `createTestContext({ platform: { llm } })` подставляет стаб одновременно в `ctx.platform.llm` и в хуки SDK на время теста, а `cleanup()` в блоке `finally` сбрасывает контекст. Проверить типы, тесты в одном воркере и сборку манифеста можно одной командой:
+
+```bash
+cd .kb/plugins/demo
+pnpm run verify
+cd -
+```
+
+## 5. Соберите, подключите относительным путём и выдайте dev-доверие
+
+Скомпилируйте пакет, привяжите его к проекту по **относительному** пути и пройдите **Developer Trust Gate**:
+
+```bash
+cd .kb/plugins/demo && pnpm build && cd -
+kb marketplace link .kb/plugins/demo
+kb marketplace trust grant @kb-labs/demo --dev-path
+kb marketplace list --kind plugin --json
+```
+
+Три правила Marketplace при локальной разработке:
+
+1. **Только относительный путь:** команда `kb marketplace link /abs/path/to/demo` отклоняется ещё до вызова Marketplace, так как `.kb/marketplace.lock` хранит переносимый путь относительно скоупа (`{ link: ".kb/plugins/demo", enabled: true, source: "local" }`).
+2. **Developer Trust Gate:** локально привязанный пакет получает статус `Untrusted`, чтобы неподтверждённый код и UI-бандлы не исполнялись автоматически. Выдайте доверие командой `kb marketplace trust grant @kb-labs/demo --dev-path` или кнопкой **Доверять dev-пути** на странице пакета в Studio Marketplace.
+3. **Синхронизация после изменений манифеста:** правки кода внутри `src/` подхватываются сразу после `pnpm build`. Если вы добавили новую команду CLI или поменяли экспорты `manifest`, выполните идемпотентную команду `kb marketplace sync --scope project`, чтобы обновить `.kb/marketplace.manifests.json`.
+
+Проверьте подключённую команду в терминале:
+
+```bash
+kb --help
+kb demo hello
+```
+
+Ожидаемый вывод:
+
+```text
+Hello, World from demo!
+```
+
+Чтобы отключить локальный пакет без удаления исходников, выполните `kb marketplace unlink @kb-labs/demo`. Сгенерировать Markdown-справочник команд внутри зарегистрированного репозитория плагина можно командой `kb docs generate-cli-reference --output docs/CLI-REFERENCE.md`.
+
+<AgentTask title="Собрать, подключить и проверить локальный плагин" verify="kb demo hello">
+Выполни `kb scaffold run plugin demo --mode standalone --yes`, собери `.kb/plugins/demo` через `pnpm build`, подключи относительным путём (`kb marketplace link .kb/plugins/demo`), выдай доверие (`kb marketplace trust grant @kb-labs/demo --dev-path`) и убедись, что `kb demo hello` выводит `Hello, World from demo!`.
 </AgentTask>
+
+## 6. Что дальше
+
+- Подключите настройки со скоупами, внешний MCP, доменные события и проверку квот в разделе [Возможности плагина](/ru/build/plugin-capabilities).
+- Соберите экран плагина на React 19 для Studio V2 в разделе [Studio UI Kit](/ru/build/studio-ui-kit).

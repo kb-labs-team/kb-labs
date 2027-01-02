@@ -1,61 +1,121 @@
 ---
 title: "Первый адаптер"
-description: "Шаблон standalone-адаптера под ILLM или другой контракт платформы, сборка, локальная привязка и поэтапная правка конфига."
-updatedAt: "2026-12-26"
-sourceHash: "3e85a695ac56"
-order: 4
+description: "Реализация типизированного пакета kb.adapter/1 на @kb-labs/sdk/adapters, контрактные тесты SDK, привязка к слоту платформы и двухфазное применение конфига с автооткатом."
+updatedAt: "2027-01-02"
+sourceHash: "1e2b213c6c07"
+order: 6
 caseRefs: ["S-346", "S-048", "S-292", "S-419"]
-keywords: ["kb scaffold run adapter", "kb marketplace bind", "ILLM", "свой адаптер"]
+keywords: ["kb.adapter/1", "@kb-labs/sdk/adapters", "defineAdapterManifest", "ICache", "runKVStoreContract", "kb marketplace bind"]
 ---
 
-Адаптеры отделяют плагины и Platform Apps от конкретных вендоров (LLM, эмбеддинги, кэш, БД, векторное хранилище, файлы, логи). Реализуйте контракт из `@kb-labs/sdk/adapters`, привяжите к слоту, и все потребители подхватят его без правок кода.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner / developer"
+  apiKey="Зависит от провайдера"
+  prerequisites="Зарегистрированный проект (/ru/use/projects)"
+/>
 
-## Локальный цикл разработки
+Адаптеры отделяют плагины и приложения Platform App от конкретных инфраструктурных и AI-провайдеров (`ILLM`, `IEmbeddings`, `ICache`, `IDocumentDatabase`, `IKVStore`, `IVectorStore`, `IStorage`, `INotifier`). Достаточно реализовать интерфейс из `@kb-labs/sdk/adapters` и привязать пакет `kb.adapter/1` к слоту платформы: потребители переключатся без правки своего кода.
 
-<Steps>
-  <Step title="Сгенерируйте шаблон адаптера">
-    ```bash
-    kb scaffold run adapter demo-adapter --scope @acme --mode standalone --yes
-    ```
-    Создаётся `adapters/demo-adapter` (`@acme/demo-adapter`) с манифестом `ILLM`.
-  </Step>
-  <Step title="Поставьте зависимости и соберите">
-    ```bash
-    cd adapters/demo-adapter
-    pnpm install
-    pnpm build
-    ```
-    Неизменённый шаблон должен собираться чисто поверх `@kb-labs/sdk/adapters`.
-  </Step>
-  <Step title="Реализуйте логику провайдера">
-    Поправьте `src/llm.ts`, чтобы `complete()` возвращал ответ `ILLM` с содержимым и метриками usage, и пересоберите через `pnpm build`.
-  </Step>
-  <Step title="Подключите, доверьте, привяжите и перезапустите хост">
-    ```bash
-    kb marketplace link adapters/demo-adapter --scope platform
-    kb marketplace trust grant @acme/demo-adapter --scope platform --dev-path
-    kb marketplace bind llm @acme/demo-adapter
-    kb-create restart --platform-root "$PLATFORM_ROOT"
-    kb marketplace slots --json
-    ```
-    Убедитесь, что слот `llm` указывает на `@acme/demo-adapter` со статусом `mode: "real"`.
-  </Step>
-</Steps>
+## 1. Сгенерируйте и реализуйте пакет `kb.adapter/1`
 
-## Настройка параметров в Studio
-
-Установленные адаптеры видны на `/admin/platform/adapters` (поля `secret: true` принимают только ссылки `${ENV_VAR}`). Сохранение пишет черновую ревизию, а рестарт под управлением лаунчера проверяет `bootId`, `activeConfigRevision` и `/ready` перед фиксацией.
-
-## Сквозная проверка
-
-При установленном `@kb-labs/commit` и подготовленных изменениях в Git:
+Создайте standalone-заготовку адаптера в рабочем каталоге или отдельной папке:
 
 ```bash
-kb commit commit --dry-run --json
+kb scaffold run adapter prefix-cache --author acme --mode standalone --yes
 ```
 
-Ответ с `plan.metadata.llmUsed: true` и `applied: false` подтверждает, что плагин вызвал именно ваш адаптер. Все интерфейсы собраны в [SDK Exports](/ru/reference/sdk-api).
+Генератор создаёт `adapters/prefix-cache` (`@acme/prefix-cache`) с полем `"kb": { "adapter": { "manifest": "./dist/manifest.js" } }` в `package.json` и без `workspace:*` в runtime-зависимостях.
 
-<AgentTask title="Собрать и привязать локальный адаптер ILLM" verify="kb marketplace slots --json">
-Выполни `kb scaffold run adapter demo-adapter --scope @acme --mode standalone --yes`, проверь `pnpm install && pnpm build`, подключи пакет на уровне платформы (`kb marketplace link adapters/demo-adapter --scope platform`), доверь dev-путь (`kb marketplace trust grant @acme/demo-adapter --scope platform --dev-path`), привяжи слот `llm` (`kb marketplace bind llm @acme/demo-adapter`) и сверь `kb marketplace slots --json`.
+Опишите манифест и фабрику адаптера, импортируя контракты **только** из `@kb-labs/sdk/adapters`:
+
+<CodeSnippet src="custom-adapter/redis-cache-adapter.ts" title="src/index.ts" />
+
+Ключевые детали контракта в `src/index.ts`:
+
+- `defineAdapterManifest({ schema: 'kb.adapter/1', implements: 'ICache', configSchema, ... })` фиксирует целевой слот (`ICache`) и схему настроек (`namespace`).
+- Если адаптеру нужны ключи доступа или строки подключения (`apiKey`, `redisUrl`), помечайте такие поля `secret: true` в `configSchema`. Studio и валидатор конфигурации принимают в `secret: true` **только** разрешённые ссылки вида `${ENV_VAR}` и отклоняют открытые секреты или произвольные переменные окружения вроде `${HOME}` до сохранения.
+- `createAdapter(config)` возвращает реализацию `ICache` (`get`, `set` с `ttl` в миллисекундах, `delete`, `clear`, `setIfNotExists` и методы sorted set). Сам драйвер не знает про тенантов и квоты: платформа оборачивает его изоляцией пространств имён и учётом лимитов.
+
+## 2. Запустите контрактные тесты SDK
+
+Перед подключением драйвера БД, KV или кэша проверьте его совместимость общими контрактными тестами из `@kb-labs/sdk/testing` (`runKVStoreContract` для `IKVStore` и `runDocumentDatabaseContract` для `IDocumentDatabase`), а для `ICache` добавьте unit-тесты на TTL и `setIfNotExists`:
+
+```ts title="src/__tests__/adapter.contract.test.ts"
+import { describe, expect, it } from 'vitest';
+import {
+  createInMemoryDocumentDatabase,
+  createInMemoryKVStore,
+  runDocumentDatabaseContract,
+  runKVStoreContract,
+} from '@kb-labs/sdk/testing';
+import { createAdapter } from '../index.js';
+
+describe('prefix-memory-cache ICache', () => {
+  it('isolates keys by namespace and honors atomic setIfNotExists', async () => {
+    const cache = createAdapter({ namespace: 'release-notes' });
+    expect(await cache.setIfNotExists('latest', 'v0.4.0', 5_000)).toBe(true);
+    expect(await cache.setIfNotExists('latest', 'v0.4.1', 5_000)).toBe(false);
+    expect(await cache.get<string>('latest')).toBe('v0.4.0');
+  });
+});
+
+// Подключите контрактные наборы SDK, если пакет реализует IKVStore или IDocumentDatabase:
+runKVStoreContract({
+  name: 'custom IKVStore driver',
+  createInstance: async () => createInMemoryKVStore(),
+});
+
+runDocumentDatabaseContract({
+  name: 'custom IDocumentDatabase driver',
+  createInstance: async () => createInMemoryDocumentDatabase(),
+});
+```
+
+Соберите и проверьте пакет локально:
+
+```bash
+cd adapters/prefix-cache
+pnpm install
+pnpm test
+pnpm build
+cd -
+```
+
+## 3. Подключите, доверьте и привяжите адаптер к слоту
+
+Адаптеры подключаются на уровне `platform` (при необходимости с проектными переопределениями). Привяжите каталог по относительному пути, выдайте dev-доверие, назначьте пакет в слот `cache` и перезапустите хост:
+
+```bash
+kb marketplace link adapters/prefix-cache --scope platform
+kb marketplace trust grant @acme/prefix-cache --scope platform --dev-path
+kb marketplace bind cache @acme/prefix-cache
+kb-create restart --platform-root "$PLATFORM_ROOT"
+kb marketplace slots --json
+```
+
+Ожидаемая запись слота в выводе `kb marketplace slots --json`:
+
+```json
+{
+  "slot": "cache",
+  "package": "@acme/prefix-cache",
+  "mode": "real"
+}
+```
+
+Готовые адаптеры из Marketplace (например `@kb-labs/adapters-redis` или `@kb-labs/adapters-vibeproxy`) назначаются той же командой `kb marketplace bind <slot> <pkg>` после `kb marketplace install`.
+
+## 4. Двухфазное применение конфига и автоматический откат
+
+На управляемых инсталляциях (`adapters.writable: true`) администратор может менять привязки слотов и параметры `configSchema` в Studio на странице **Administration -> Platform -> Adapters** (`/admin/platform/adapters`).
+
+Изменения применяются по двухфазному протоколу с защитой от нерабочей конфигурации (`ADR-0066`):
+
+1. **Атомарная проверка и staging:** Studio проверяет установку пакета (`KB_ADAPTER_NOT_INSTALLED`), совпадение слота (`KB_ADAPTER_SLOT_MISMATCH`), типы параметров (`KB_CONFIG_INVALID`) и ссылки `${ENV_VAR}` (индикаторы `Set` / `Not set`). Сохранение записывает кандидат-ревизию без перезаписи рабочего `last-known-good` `kb.config.jsonc` (статус **Pending restart**). При смене провайдера старые ключи доступа никогда не переносятся на новый эндпоинт.
+2. **Защита `authProvider` и RBAC:** в режиме `secured` просмотр `/admin/platform/adapters` требует `platform-settings:read`, а сохранение и рестарт требуют сессии оператора `browser-operator` с правом `platform-settings:write`. Слот `authProvider` защищён от редактирования через общую форму (`409 KB_AUTH_OWNER_PROTECTED` без повторной step-up аутентификации `system:owner`).
+3. **Асинхронный рестарт и откат по healthcheck:** кнопка **Restart host** выполняет фазу `prepare` (`202 Accepted { operationId, priorBootId, targetConfigRevision }`), проверяет активные задачи (`409 KB_RESTART_WORK_IN_FLIGHT`, если не передан `interrupt: true`), останавливает `kb-host`, активирует новую ревизию и сверяет `/health` (`bootId !== priorBootId` и `activeConfigRevision`) вместе с `/ready`. Если старт или `/ready` не проходят, `kb-create` автоматически возвращает снимок `last-known-good`, поднимает `kb-host` и фиксирует `status: "rolled-back"` с очищенной диагностикой.
+
+<AgentTask title="Сгенерировать, собрать и привязать локальный адаптер" verify="kb marketplace slots --json">
+Сгенерируй адаптер командой `kb scaffold run adapter prefix-cache --author acme --mode standalone --yes`, выполни `pnpm install && pnpm build` в `adapters/prefix-cache`, подключи на уровне платформы (`kb marketplace link adapters/prefix-cache --scope platform`), выдай доверие (`kb marketplace trust grant @acme/prefix-cache --scope platform --dev-path`), привяжи слот `cache` (`kb marketplace bind cache @acme/prefix-cache`), перезапусти платформу и проверь `mode: "real"` в `kb marketplace slots --json`.
 </AgentTask>

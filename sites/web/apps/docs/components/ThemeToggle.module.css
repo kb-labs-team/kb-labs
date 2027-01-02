@@ -7,7 +7,7 @@
   border: none;
   background: transparent;
   color: var(--fg-muted);
-  border-radius: 7px;
+  border-radius: 6px;
   cursor: pointer;
   transition: color 0.12s ease, background 0.12s ease, transform 0.1s ease;
   flex-shrink: 0;
@@ -29,7 +29,7 @@
 
 @media (max-width: 640px) {
   .btn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
 }

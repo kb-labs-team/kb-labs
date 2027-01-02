@@ -18,6 +18,9 @@ export function extractThreadSlug(body) {
 }
 
 export function isPageUpdatedInFiles(page, fileSet) {
+  if (page.slug?.endsWith('.md') && fileSet.has(page.slug)) {
+    return true;
+  }
   if (fileSet.has(`sites/web/apps/docs/content/en/${page.slug}.mdx`)) {
     return true;
   }
@@ -34,6 +37,14 @@ export function isPageUpdatedInFiles(page, fileSet) {
   if (refs.some((r) => r.startsWith('SdkExports:')) && fileSet.has('sites/web/apps/docs/generated/sdk-exports.json')) {
     return true;
   }
+  for (const ref of refs) {
+    if (ref.startsWith('CodeSnippet:')) {
+      const snippetRel = ref.slice('CodeSnippet:'.length);
+      if (fileSet.has(`sites/web/apps/docs/snippets/${snippetRel}`)) {
+        return true;
+      }
+    }
+  }
   return false;
 }
 
@@ -47,6 +58,13 @@ export function findPatchPosition(patch) {
 }
 
 function buildThreadBody(page, owner, repo) {
+  const isRepoDoc = page.slug?.endsWith('.md');
+  const openUrl = isRepoDoc
+    ? `https://github.com/${owner}/${repo}/blob/master/${page.slug}`
+    : `https://docs.kblabs.ru${page.docPath}`;
+  const editPath = isRepoDoc ? page.slug : `sites/web/apps/docs/content/en/${page.slug}.mdx`;
+  const editUrl = `https://github.com/${owner}/${repo}/edit/master/${editPath}`;
+
   let matchReason;
   if (page.matchKind === 'exact') {
     const refs = (page.sourceReferences ?? []).map((ref) => `\`${ref}\``).join(', ');
@@ -59,13 +77,13 @@ function buildThreadBody(page, owner, repo) {
   }
 
   return [
-    `📚 **Check doc page:** [\`${page.slug}\`](https://docs.kblabs.ru${page.docPath})`,
+    `📚 **Check doc page:** [\`${page.slug}\`](${openUrl})`,
     '',
     matchReason,
     '',
-    `Update \`sites/web/apps/docs/content/en/${page.slug}.mdx\` in this PR (the bot auto-resolves this thread on push), **or** reply with an explicit no-change reason and resolve this thread before merging.`,
+    `Update \`${editPath}\` in this PR (the bot auto-resolves this thread on push), **or** reply with an explicit no-change reason and resolve this thread before merging.`,
     '',
-    `_Risk: **${page.stalenessRisk}** · [Edit](https://github.com/${owner}/${repo}/edit/master/sites/web/apps/docs/content/en/${page.slug}.mdx)_`,
+    `_Risk: **${page.stalenessRisk}** · [Edit](${editUrl})_`,
     threadMarker(page.slug),
     BOT_MARKER,
   ].join('\n');
@@ -182,7 +200,10 @@ export function planDocsBotActions({
       } else {
         status = 'ℹ️ Review in queue';
       }
-      return `| ${icon} | \`${a.slug}\` | ${status} | [open](https://docs.kblabs.ru${a.docPath}) | ${files}${more} |`;
+      const openLink = a.slug?.endsWith('.md')
+        ? `https://github.com/${owner}/${repo}/blob/master/${a.slug}`
+        : `https://docs.kblabs.ru${a.docPath}`;
+      return `| ${icon} | \`${a.slug}\` | ${status} | [open](${openLink}) | ${files}${more} |`;
     }).join('\n');
 
     summaryBody = [

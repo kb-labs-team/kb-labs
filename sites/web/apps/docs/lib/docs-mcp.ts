@@ -6,12 +6,25 @@ import {
   findKbCreateError,
   type KbCreateErrorEntry,
 } from './kb-create-errors';
+import { syncDocSources, type DocSnapshots, type GeneratedDocSources } from './expand-doc-sources.mjs';
 import { parseSearchLocale } from './search-safety';
+import { createHeadingSlugger, stripInlineMarkdown } from './slugify.mjs';
+import generatedDocSources from '../generated/doc-source-snippets.json' with { type: 'json' };
+import generatedErrorsCatalog from '../generated/errors-catalog.json' with { type: 'json' };
+import generatedCliReference from '../generated/cli-reference.json' with { type: 'json' };
+import generatedSdkExports from '../generated/sdk-exports.json' with { type: 'json' };
 
 export const MAX_BODY_BYTES = 16_384;
 export const MAX_QUERY_LEN = 200;
 export const MAX_LIMIT = 10;
-export const MAX_DOC_CHARS = 12_000;
+export const MAX_DOC_CHARS = 32_000;
+
+const mcpDocSnapshots: DocSnapshots = {
+  errorsCatalog: generatedErrorsCatalog as DocSnapshots['errorsCatalog'],
+  cliReference: generatedCliReference as DocSnapshots['cliReference'],
+  sdkExports: generatedSdkExports as DocSnapshots['sdkExports'],
+};
+const mcpGeneratedSources = generatedDocSources as GeneratedDocSources;
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const MCP_SERVER_INFO = {
@@ -112,19 +125,25 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: 'get_doc',
-    description: 'Fetch a single KB Labs documentation markdown page by relative slug.',
+    description: 'Fetch a single KB Labs documentation markdown page by relative slug (optionally filtered to a specific H2/H3 section).',
     inputSchema: {
       type: 'object',
       properties: {
         slug: {
           type: 'string',
           minLength: 1,
-          description: 'Relative documentation slug (e.g. "guides/testing" or "quick-start").',
+          description: 'Relative documentation slug (e.g. "build/first-plugin" or "use/quick-start").',
         },
         locale: {
           type: 'string',
           enum: ['en', 'ru'],
           description: 'Documentation locale (defaults to "en").',
+        },
+        section: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 200,
+          description: 'Optional H2/H3 heading slug or heading title substring to fetch only one section.',
         },
       },
       required: ['slug'],
@@ -228,8 +247,8 @@ function stripMdx(content: string): string {
   return content
     .replace(/^---[\s\S]*?---/, '')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`[^`]+`/g, ' ')
+    .replace(/```[A-Za-z0-9_-]*[^\n]*\n([\s\S]*?)```/g, ' $1 ')
+    .replace(/`([^`]+)`/g, '$1')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/[*_]{1,3}([^*_]+)[*_]{1,3}/g, '$1')
@@ -469,7 +488,13 @@ function runSearchDocs(
       const cleanSlug = fileToCleanSlug(rel);
       const title = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : cleanSlug || 'Docs';
       const description = typeof data.description === 'string' ? data.description.trim() : '';
-      const body = stripMdx(content);
+      let expandedForSearch = content;
+      try {
+        expandedForSearch = syncDocSources(content, rel, mcpGeneratedSources, mcpDocSnapshots);
+      } catch {
+        expandedForSearch = content;
+      }
+      const body = stripMdx(expandedForSearch);
 
       const score =
         scoreField(title, queryLower, tokens, 60, 15) +
@@ -512,6 +537,65 @@ function runSearchDocs(
   return jsonRpcResult(null, toolResult({ query, locale, results }));
 }
 
+function extractDocSections(markdown: string): Array<{
+  id: string;
+  title: string;
+  level: 2 | 3;
+  startLine: number;
+}> {
+  const sections: Array<{ id: string; title: string; level: 2 | 3; startLine: number }> = [];
+  const nextSlug = createHeadingSlugger();
+  const lines = markdown.split('\n');
+  let inFence = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const h2 = line.match(/^##\s+(.+?)\s*#*\s*$/);
+    const h3 = line.match(/^###\s+(.+?)\s*#*\s*$/);
+    if (h2) {
+      const rawTitle = h2[1]!.trim();
+      sections.push({ id: nextSlug(rawTitle), title: stripInlineMarkdown(rawTitle), level: 2, startLine: i });
+    } else if (h3) {
+      const rawTitle = h3[1]!.trim();
+      sections.push({ id: nextSlug(rawTitle), title: stripInlineMarkdown(rawTitle), level: 3, startLine: i });
+    } else {
+      const other = line.match(/^#{1,6}\s+(.+?)\s*#*\s*$/);
+      if (other) nextSlug(other[1]!.trim());
+    }
+  }
+  return sections;
+}
+
+function sliceDocSection(
+  markdown: string,
+  sections: ReturnType<typeof extractDocSections>,
+  sectionQuery: string,
+): { matched: { id: string; title: string; level: 2 | 3 }; body: string } | null {
+  const needle = sectionQuery.trim().replace(/^#+/, '').toLowerCase();
+  const idx = sections.findIndex(
+    (sec) => sec.id.toLowerCase() === needle || sec.title.toLowerCase().includes(needle),
+  );
+  if (idx === -1) return null;
+  const target = sections[idx]!;
+  let endLine = markdown.split('\n').length;
+  for (let next = idx + 1; next < sections.length; next += 1) {
+    if (sections[next]!.level <= target.level) {
+      endLine = sections[next]!.startLine;
+      break;
+    }
+  }
+  const lines = markdown.split('\n');
+  return {
+    matched: { id: target.id, title: target.title, level: target.level },
+    body: lines.slice(target.startLine, endLine).join('\n').trim(),
+  };
+}
+
 function runGetDoc(
   args: Record<string, unknown>,
   options: DocsMcpOptions,
@@ -538,6 +622,14 @@ function runGetDoc(
     locale = parsedLocale;
   }
 
+  let sectionFilter: string | undefined;
+  if (args.section !== undefined) {
+    if (typeof args.section !== 'string' || args.section.trim().length === 0 || args.section.length > 200) {
+      throw new InvalidParamsError('Parameter "section" must be a non-empty string up to 200 characters');
+    }
+    sectionFilter = args.section.trim();
+  }
+
   const baseUrl = normalizeBaseUrl(options.baseUrl);
   const realRoot = getRealContentRoot(options.contentRoot);
   if (!realRoot) {
@@ -560,11 +652,46 @@ function runGetDoc(
     return jsonRpcResult(null, toolResult({ found: false, slug: validated.normalized, locale, error: 'Documentation page not found' }, true));
   }
 
+  let expandedContent = content;
+  try {
+    expandedContent = syncDocSources(content, match.rel, mcpGeneratedSources, mcpDocSnapshots);
+  } catch {
+    expandedContent = content;
+  }
+
   const cleanSlug = fileToCleanSlug(match.rel);
-  const truncated = content.length > MAX_DOC_CHARS;
-  const boundedContent = truncated ? content.slice(0, MAX_DOC_CHARS) : content;
+  const rawSections = extractDocSections(expandedContent);
+  const sections = rawSections.map(({ id, title: secTitle, level }) => ({ id, title: secTitle, level }));
+
+  let finalBody = expandedContent;
+  let matchedSection: { id: string; title: string; level: 2 | 3 } | undefined;
+  if (sectionFilter) {
+    const sliced = sliceDocSection(expandedContent, rawSections, sectionFilter);
+    if (!sliced) {
+      return jsonRpcResult(
+        null,
+        toolResult(
+          {
+            found: false,
+            slug: cleanSlug,
+            locale,
+            section: sectionFilter,
+            error: `Section "${sectionFilter}" not found on "${cleanSlug}"`,
+            sections,
+          },
+          true,
+        ),
+      );
+    }
+    finalBody = sliced.body;
+    matchedSection = sliced.matched;
+  }
+
+  const truncated = finalBody.length > MAX_DOC_CHARS;
+  const boundedContent = truncated ? finalBody.slice(0, MAX_DOC_CHARS) : finalBody;
   const title = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : cleanSlug || 'Docs';
   const description = typeof data.description === 'string' ? data.description.trim() : undefined;
+  const pageUrl = buildDocUrl(baseUrl, locale, cleanSlug);
 
   return jsonRpcResult(
     null,
@@ -574,7 +701,9 @@ function runGetDoc(
       ...(description ? { description } : {}),
       slug: cleanSlug,
       locale,
-      url: buildDocUrl(baseUrl, locale, cleanSlug),
+      url: matchedSection ? `${pageUrl}#${matchedSection.id}` : pageUrl,
+      ...(matchedSection ? { section: matchedSection } : {}),
+      sections,
       truncated,
       content: boundedContent,
     }),

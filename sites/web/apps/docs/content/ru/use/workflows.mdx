@@ -1,0 +1,103 @@
+---
+title: "Воркфлоу"
+description: "Запускайте декларативные YAML-воркфлоу из CLI и Visual Workflow Studio, анализируйте логи шагов и подтверждайте ручные гейты в Activity Center."
+updatedAt: "2027-01-02"
+sourceHash: "de946ef7cf8e"
+order: 6
+caseRefs: ["S-322", "S-351", "S-354", "S-361"]
+keywords: ["воркфлоу", "workflow studio", "kb workflow run", "activity center", "подтверждение шагов"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Не требуется"
+  prerequisites="Зарегистрированный проект (/ru/use/projects)"
+/>
+
+Плагин `@kb-labs/workflow-studio` входит в базовый набор Core 4 и объединяет CLI `kb workflow` с визуальным интерфейсом **Visual Workflow Studio** (`/p/workflows`). Воркфлоу исполняют многошаговые YAML-пайплайны, шаблоны из установленных плагинов (`S-322`), задачи по расписанию cron и событийные триггеры с подробными логами шагов и гейтами ручного подтверждения.
+
+<StudioScreen
+  id="workflows-runs"
+  route="/p/workflows/runs"
+  title="Воркфлоу, Visual Studio и подтверждения"
+  layout="table"
+  highlights="Визуальный граф DAG в Workflow Studio и форма запуска с параметрами|Живая шкала выполнения, логи stdout/stderr по шагам и фильтры статусов|Гейты подтверждения для оператора, синхронизированные между Activity Center и CLI"
+  caption="Запускайте параметризованные воркфлоу, просматривайте логи шагов и подтверждайте гейты в Studio."
+/>
+
+## Просмотр и запуск воркфлоу из CLI
+
+Получите список доступных проектных и плагинных воркфлоу и откройте схему нужного определения:
+
+```bash
+kb workflow defs list --json
+kb workflow defs view --id <workflow-id> --json
+```
+
+Запустите параметризованный прогон с входными данными в формате JSON (`S-351`):
+
+<CommandExamples command="workflow run" match="--input" />
+
+Проверьте статус запуска и логи отдельных шагов:
+
+<CommandExamples command="workflow runs status" />
+
+<CommandExamples command="workflow runs logs" />
+
+Ожидаемые поля проверки в `kb workflow runs status <runId> --json`:
+
+```json
+{
+  "ok": true,
+  "data": {
+    "id": "run_01J...",
+    "status": "completed"
+  }
+}
+```
+
+## Запуск и редактирование в Visual Workflow Studio
+
+Откройте раздел **Workflows** (`/p/workflows`) в Studio с 5 рабочими вкладками:
+
+1. **Runs (`/p/workflows/runs`):** фильтрация активных, ожидающих, завершённых и упавших запусков с переходом к таймлайну и логам каждого шага (`S-361`).
+2. **Definitions (`/p/workflows/definitions`):** запуск пользовательских YAML-файлов и шаблонов плагинов (`S-322`) через типизированные формы ввода, собранные по схеме входных параметров (`S-351`).
+3. **Studio (`/p/workflows/studio`):** визуальный просмотр и редактирование графа DAG параллельно с исходным YAML (локальная валидация схемы доступна командой `kb workflow lint --json`).
+4. **Triggers (`/p/workflows/triggers`):** привязка доменных событий (например `release.promoted`) к воркфлоу и пробный прогон тестовых нагрузок через `kb workflow triggers test`.
+5. **Schedules (`/p/workflows/crons`):** включение и приостановка периодических расписаний cron (`kb workflow crons list --json`).
+
+## Подтверждение ручных гейтов в Activity Center
+
+На шаге `builtin:approval` выполнение переходит в статус `waiting` и публикует карточку решения для оператора в **Activity Center** (`/activity`, `S-354`, `S-361`):
+
+<Tabs syncKey="approval-surface">
+  <Tab label="Activity Center в Studio">
+    Нажмите на иконку колокольчика или откройте **Activity** (`/activity`) в боковом меню. Проверьте ссылку на ожидающий запуск Workflow, при необходимости оставьте комментарий и выберите **Approve** или **Reject**, чтобы продолжить или остановить пайплайн.
+  </Tab>
+  <Tab label="CLI">
+    Одобрить или отклонить ожидающий шаг можно из авторизованной пользовательской сессии CLI:
+
+    ```bash
+    kb workflow runs list --status=waiting --json
+    kb workflow runs approve --run-id <runId> --step-id <stepId> --action approve --comment "Проверки на стенде пройдены" --json
+    ```
+  </Tab>
+</Tabs>
+
+<Details summary="Перезапуск упавших шагов и повтор доставки триггеров">
+- Перезапустить только упавшие шаги или продолжить прогон с конкретного шага:
+  ```bash
+  kb workflow runs rerun --run-id <runId> --failed-only --json
+  kb workflow runs restart --run-id <runId> --from-step <stepId> --json
+  ```
+- Проверить историю доставки событий по триггерам:
+  ```bash
+  kb workflow deliveries list --limit 10 --json
+  ```
+- Хотите написать собственный YAML-воркфлоу с нуля? Переходите к руководству [Первый воркфлоу](/ru/build/first-workflow).
+</Details>
+
+<AgentTask title="Вывести список воркфлоу проекта и проверить ожидающие подтверждения" verify="kb workflow runs list --limit=5 --json">
+Выполни `kb workflow defs list --json` для инвентаризации доступных воркфлоу в текущем проекте, затем проверь `kb workflow runs list --limit=5 --json` и сообщи об упавших запусках или шагах, ожидающих подтверждения в Activity Center.
+</AgentTask>

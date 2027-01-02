@@ -1,0 +1,102 @@
+---
+title: "Code Quality"
+description: "Install the zero-API-key @kb-labs/quality add-on to audit codebase anatomy, architectural zone boundaries, file hotspots, and shrink-only debt ceilings."
+updatedAt: "2027-01-02"
+order: 9
+caseRefs: ["S-475"]
+keywords: ["code quality", "@kb-labs/quality", "architectural boundaries", "hotspots", "debt ceilings", "ratchets"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Not required"
+  prerequisites="Registered project (/en/use/projects)"
+/>
+
+`@kb-labs/quality` is the flagship zero-API-key Marketplace add-on (`S-475`). It computes deterministic polyglot codebase telemetry, retroactive Git churn trends, architectural zone boundaries, Tornhill file-modularity hotspots, and shrink-only debt ceilings (`ratchets`) without creating `.kb/quality.json` files inside your repository.
+
+## Audit and govern repository quality
+
+<Steps>
+  <Step title="Install @kb-labs/quality from Marketplace">
+    Install the package for your project from Studio **Marketplace** or the terminal:
+
+    ```bash
+    kb marketplace install @kb-labs/quality --scope project --approve-permissions --json
+    kb marketplace list --kind plugin --scope project --json
+    ```
+
+    All plugin settings resolve from `kb.config.jsonc` (`plugins.quality`), while commit-keyed history and active debt ceilings live in the project's isolated `documentDatabase`. Your Git working tree remains completely clean.
+  </Step>
+
+  <Step title="Run overview, meta-audit, and debt checks">
+    Compute deterministic line anatomy (`codeLines`, `commentLines`, `blankLines`, `testToProdRatio`) and 30-day Git trend points:
+
+    ```bash
+    kb quality overview show --window 30d --json
+    ```
+
+    Inspect prioritized modularity hotspots, active debt-ceiling targets, and repository check hygiene:
+
+    ```bash
+    kb quality debt list --kind hotspots --json
+    kb quality debt list --kind ratchets --json
+    kb quality audit show --json
+    ```
+
+    Expected verification fields from `kb quality overview show --window 30d --json`:
+
+    ```json
+    {
+      "ok": true,
+      "data": {
+        "window": "30d",
+        "metrics": {
+          "codeLines": 48210,
+          "testToProdRatio": 0.64
+        }
+      }
+    }
+    ```
+  </Step>
+
+  <Step title="Check file headroom and branch diffs during agent edits">
+    Before refactoring a large module, coding agents can query per-file line-budget headroom, decomposition hints, and zone import rules, then verify staged or branch diffs before committing:
+
+    ```bash
+    kb quality brief show --paths src/services/billing.ts --json
+    kb quality diff --staged --json
+    ```
+
+    `kb quality diff` compares against `git merge-base` (tracking file renames and untracked non-ignored files), exits `0` when compliant, and exits `1` with `QUALITY_GATE_FAILED` and line-level diagnostics if a change breaches zone boundaries, diff guards, or scoped debt ceilings.
+  </Step>
+
+  <Step title="Tighten or reconcile shrink-only debt ceilings (ratchets)">
+    Scoped debt ceilings (`{ [path]: count }`) prevent new violations in clean files while letting teams burn down legacy debt incrementally. Developers can tighten ceilings downward as violations are fixed:
+
+    ```bash
+    kb quality ratchet update --action tighten --standard budgets:prod-file-error --json
+    ```
+
+    If a temporary migration requires freezing a ceiling, open an operator-only exception request in **Activity Center** (`/activity`) and sync the answered decision back into project storage:
+
+    ```bash
+    kb quality ratchet request --standard budgets:prod-file-error --reason "Temporary v2 adapter bridge" --json
+    kb quality ratchet sync --json
+    ```
+  </Step>
+</Steps>
+
+## Inspect the Studio Quality dashboard
+
+Open **Quality** (`/p/quality`) in Studio to explore five views in English or Russian:
+
+- **Overview (`/p/quality`):** qualitative verdict strip, 4-metric summary band, historical trend chart, language/zone anatomy, top 5 hotspots, and active debt ceilings.
+- **Architecture (`/p/quality?tab=architecture`):** topological zone layer stack with interactive focus mode distinguishing amber under-ceiling edges from red active boundary breaches.
+- **Hotspots & Standards (`/p/quality?tab=hotspots`, `?tab=standards`):** slide-over drawers with **Copy agent brief** so you can hand an exact refactoring specification directly to your coding agent.
+- **Audit & Settings (`/p/quality?tab=audit`, `?view=settings`):** rule-grouped hygiene findings (`Active / Baseline / All`) and admin policy controls backed by `plugins.quality` (read-only for non-admins; `403 KB_AUTH_FORBIDDEN` on unauthorized mutations).
+
+<AgentTask title="Run a baseline quality and hotspot scan" verify="kb quality overview show --window 30d --json">
+Confirm `@kb-labs/quality` is installed in the current project, run `kb quality overview show --window 30d --json` and `kb quality debt list --kind hotspots --json`, verify `git status --short` stays clean, and summarize the top 3 refactoring hotspots.
+</AgentTask>

@@ -1,23 +1,60 @@
 ---
-title: "Лицензия и планы развития"
-description: "Лицензия Apache-2.0, правила использования бренда TRADEMARK.md и статус возможностей для Local, Team и Enterprise."
-updatedAt: "2026-12-25"
-sourceHash: "d8c2c5ac39e9"
-order: 5
+title: "Лицензии и зрелость"
+description: "Лицензия Apache-2.0 на исходный код, метаданные KBPL-1.1 официальных адаптеров, правила TRADEMARK.md, линейка плагинов Core 4 + Official 3 и уровни зрелости Stable / Beta."
+updatedAt: "2027-01-02"
+sourceHash: "5c02f59f39c9"
+order: 4
 caseRefs: []
-keywords: ["apache-2.0", "trademark", "roadmap", "solo", "team", "enterprise"]
+keywords: ["apache-2.0", "kbpl-1.1", "товарный знак", "матрица зрелости", "плагины core 4", "marketplace add-ons"]
 ---
 
-## Лицензия
+## Лицензирование кода и товарные знаки
 
-Весь исходный код в репозитории KB Labs распространяется по лицензии **[Apache License, Version 2.0](https://github.com/kb-labs-team/kb-labs/blob/master/LICENSE)**.
+- **Исходный код репозитория (`Apache-2.0`):** весь исходный код репозитория [`kb-labs`](https://github.com/kb-labs-team/kb-labs/blob/master/LICENSE), включая рантайм, Gateway, интерфейс Studio, CLI, инсталлер `kb-create`, `@kb-labs/sdk` и `@kb-labs/platform-client`, распространяется под лицензией **Apache License, Version 2.0**. Платформу можно разворачивать у себя, форкать, модифицировать и встраивать в коммерческие продукты без отчислений и лицензионных ключей.
+- **Манифесты официальных адаптеров (`KBPL-1.1`):** манифесты официальных адаптеров указывают идентификатор пакетной лицензии `KBPL-1.1` в подписанных метаданных Marketplace Registry (`marketplace.manifests.json`), при этом их исходный код поставляется в общем монорепозитории под Apache-2.0.
+- **Бренд и логотип (`TRADEMARK.md`):** использование названия **KB Labs**, логотипа и знаков доверия официального Marketplace регулируется политикой **[TRADEMARK.md](https://github.com/kb-labs-team/kb-labs/blob/master/TRADEMARK.md)**. Внутренние внедрения и честные формулировки совместимости (*«совместимо с KB Labs»*) не требуют согласования; публичные форки и коммерческие облачные сервисы на базе кода выпускаются под собственным брендом с сохранением уведомлений Apache-2.0.
 
-Использование названия, логотипа и товарных знаков **KB Labs** регулируется **[TRADEMARK.md](https://github.com/kb-labs-team/kb-labs/blob/master/TRADEMARK.md)**.
+## Матрица зрелости возможностей (`Stable` и `Beta`)
 
-## Доступность и планы развития
+KB Labs поставляет единую кодовую базу для локальной, командной и корпоративной эксплуатации. Готовые подсистемы маркируются по уровню производственной проверки (`Stable` и `Beta`):
 
-| Вариант | Статус | Состав |
+| Контур развёртывания | Зрелость | Доступные возможности |
 | --- | --- | --- |
-| **Local (Solo)** | Доступно сейчас | Локальные пресеты `kb-create`, CLI с опциональными Workflow, MCP и Studio, официальные плагины (`agents`, `mind`, `ops`, `commit`, `release`), многоуровневые настройки плагинов, поэтапная правка адаптеров с асинхронным перезапуском, платформенный реестр MCP, управляемый `useMcp()` и запросы с подтверждением |
-| **Team** | В составе Release 1 | Self-hosted защищённый многопользовательский Gateway (`gateway.access.mode: "secured"`), RBAC, приглашения, сессии, API-токены, общие проекты и VPS-адаптеры (`redis`, `mongodb`, `fs`, `analytics-sqlite`) |
-| **Enterprise** | В планах | SSO/OIDC/JIT, управление RBAC на уровне организаций и проектов, эксплуатация распределённых воркеров `kb-node` |
+| **Solo Local (режим `local`)** | **`Stable`** | Установка через `kb-create` за 3-5 минут, старт без ключей API, 1-клик подключение MCP для внешних CLI (`Claude Code`, `Codex`, `Gemini CLI`, `AGY`, сниппет `Cursor`), локальные CLI-раннеры Studio (`codex`, `claude`, `agy`), SDK `kb.plugin/3`, YAML Workflow, слоёные настройки и адаптеры SQLite/FS |
+| **Командный сервер — хост (`secured`, `kb-create`)** | **`Stable`** | Одиночный Linux VPS (`kb-create install --preset team-gateway`) за single-origin TLS, вход через Gateway, 7 встроенных ролей RBAC, одноразовые инвайты, токены `kbl_pat_*`, сервисные приложения `kbl_app_*`, step-up `owner-reauthenticated`, двухфазный рестарт адаптеров, онлайн-бэкапы SQLite и откат снапшотов |
+| **Командный сервер — Docker Compose (8 образов `GHCR`)** | **`Stable`** | Официальные образы `ghcr.io/kb-labs-team/*` (`infra/docker-compose.backend.yml`) с явным тегом версии или `docker-compose.pinned.yml`, `kb-redis` + `kb-minio`, read-only монтирование конфига, fail-fast `${VAR}` и опциональный профиль `kb-marketplace-registry` ([руководство](/ru/deploy/cloud-and-vps)) |
+| **Kubernetes / Helm-чарт (`deploy/helm/kb-labs-platform`, `GHCR`)** | **`Beta`** | Защищённая топология поверх `ghcr.io/kb-labs-team/*` с обязательным `image.tag`, `GATEWAY_INTERNAL_SECRET`, оверлеем `topology: k8s` и защитой `workflow.replicas=1`; `helm lint`, `helm template` и `verify_topology.mjs` проходят в CI — перед продом проверьте на staging-кластере ([руководство](/ru/deploy/cloud-and-vps)) |
+| **Масштабирование Enterprise: SSO и аудит** | **`Beta`** | Встроенный OIDC, проверенные пакеты `IAuthAdapter`, Trusted Proxy по IP сокета, транзакционный JIT и синхронизация групп IdP с ролями, исключения приватных проектов, двухуровневый RBAC плагинов и единый журнал `/admin/audit` ([руководство](/ru/deploy/sso-and-audit)) |
+| **Масштабирование Enterprise: флот нод** | **`Beta`** | Исходящие воркеры `kb-host-agent` (`kbl_enroll_*` → `kbl_host_*`), устойчивая очередь pull-leases с epoch fencing, усиленные Docker-ячейки, снапшоты до 50 МиБ, режим `drain` и резидентность `local-only` / `prefer-cloud` ([руководство](/ru/deploy/node-fleet)) |
+| **Масштабирование Enterprise: внешние хранилища** | **`Beta`** | Подключение `MongoDB` (replica set), `Redis`, `Qdrant`, `S3/MinIO` и корпоративных OpenAI-совместимых шлюзов LLM/Embeddings через ссылки `${ENV_VAR}` ([руководство](/ru/deploy/storage-and-adapters)) |
+| **Масштабирование Enterprise: квоты и бюджеты** | **`Beta`** | Сужающие общие пулы (`installation ∩ tenant ∩ project ∩ subject`) для 10 ресурсов, точный учёт `bigint` `femto_usd`, пресеты, каталог цен моделей и бесплатные оверрайды `--free`, экраны Studio и CLI `kb quotas` ([руководство](/ru/deploy/quotas-and-budgets)) |
+
+## Официальная линейка плагинов (`Core 4` + `Official 3`)
+
+Базовая поставка намеренно компактна, чтобы свежее окружение укладывалось в бюджет 32 прямых MCP-инструментов и не содержало ненастроенных экранов:
+
+### Базовый набор Core 4 (предустановлен)
+
+| Пакет | Назначение | Ключ API провайдера |
+| --- | --- | --- |
+| `@kb-labs/agents` | Рабочее место агентов в Studio, политика `Ask \| Auto \| Full`, локальные CLI-раннеры (в `local`) и нативные запуски LLM | Без ключей для локальных CLI-раннеров; ключ LLM для нативного бэкенда |
+| `@kb-labs/workflow-studio` | Декларативные YAML Workflow, триггеры cron/Webhook, таймлайны запусков и подтверждения в Activity Center | Не требуется |
+| `@kb-labs/analytics` | Локальная телеметрия запусков, задержек и расхода токенов поверх SQLite | Не требуется (`requires: []`) |
+| `@kb-labs/mind` | Гибридный семантический поиск по коду и RAG поверх встроенного векторного хранилища SQLite (или Qdrant) | Перед индексацией нужен ключ провайдера эмбеддингов (например `OPENAI_API_KEY`) |
+
+### Официальные дополнения Official 3 (установка в 1 клик из Marketplace)
+
+Подписаны в официальном KB Labs Marketplace Registry и ставятся по требованию через Studio Marketplace или `kb marketplace install <pkg>`:
+
+| Пакет | Назначение | Ключ API провайдера |
+| --- | --- | --- |
+| `@kb-labs/quality` | Мультиязыковая анатомия кода, границы архитектурных зон, хотспоты Tornhill и невозвратные потолки техдолга | Не требуется |
+| `@kb-labs/release` | Версионирование, формирование Changelog и управляемые пайплайны Release Train | Опционально (только для AI-сводок релиза) |
+| `@kb-labs/ops` | Мониторинг контейнеров, дисков, бэкапов и состояния Linux VPS | Не требуется |
+
+## Направления разработки после Release 1
+
+Функции, вынесенные за рамки текущих self-hosted поставок `Stable` / `Beta`:
+
+- **Управляемое облако и биллинг SaaS PAYG:** облачный control plane с `WalletAuthority`, `IQuotaEntitlementProvider` и транзакционными проекциями в `ExecutionMeteringJournal`.
+- **Дополнительные движки капсул и прямые S3-снапшоты:** микровиртуальные среды Sysbox, Firecracker и Kata, а также прямая выгрузка снапшотов рабочих каталогов в S3 для флота `kb-host-agent`.

@@ -46,9 +46,9 @@
 
 .searchInput {
   width: 100%;
-  height: 38px;
+  height: 36px;
   padding: 0 2.25rem 0 2.25rem;
-  border-radius: 8px;
+  border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--fg);
@@ -59,8 +59,8 @@
 
 .searchInput:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 16%, transparent);
+  border-color: var(--line-strong);
+  box-shadow: 0 0 0 2px var(--surface-hover);
 }
 
 .searchInput::-webkit-search-cancel-button {
@@ -69,14 +69,14 @@
 
 .clearBtn {
   position: absolute;
-  right: 0.5rem;
-  width: 26px;
-  height: 26px;
+  right: 0.35rem;
+  width: 28px;
+  height: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--fg-subtle);
   cursor: pointer;
@@ -96,21 +96,23 @@
 
 .segmented {
   display: inline-flex;
+  align-items: center;
+  height: 32px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: 6px;
   border: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--surface-subtle);
 }
 
 .segBtn {
-  height: 32px;
+  height: 26px;
   padding: 0 0.7rem;
   border: none;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
   color: var(--fg-muted);
   font-family: inherit;
-  font-size: 0.8rem;
+  font-size: 0.79rem;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
@@ -121,8 +123,9 @@
 }
 
 .segBtnActive {
-  background: color-mix(in oklab, var(--accent) 14%, transparent);
-  color: var(--accent);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 /* ─── Group / area chips ────────────────────────────────────────────── */
@@ -159,9 +162,9 @@
 }
 
 .chipActive {
-  border-color: color-mix(in oklab, var(--accent) 55%, var(--line));
-  background: color-mix(in oklab, var(--accent) 11%, transparent);
-  color: var(--accent);
+  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--fg-inverse);
 }
 
 .chipMono {
@@ -176,7 +179,8 @@
 }
 
 .chipActive .chipCount {
-  color: color-mix(in oklab, var(--accent) 80%, var(--fg));
+  color: var(--fg-inverse);
+  opacity: 0.72;
 }
 
 /* ─── Sections ──────────────────────────────────────────────────────── */
@@ -420,9 +424,9 @@
 }
 
 .retryYes {
-  color: #22c55e;
-  border-color: color-mix(in oklab, #22c55e 38%, var(--line));
-  background: color-mix(in oklab, #22c55e 9%, transparent);
+  color: var(--fg);
+  border-color: var(--line-strong);
+  background: var(--surface-subtle);
 }
 
 .errMsg {
@@ -500,9 +504,9 @@
 }
 
 .kindType {
-  color: var(--accent);
-  border-color: color-mix(in oklab, var(--accent) 30%, var(--line));
-  background: color-mix(in oklab, var(--accent) 7%, transparent);
+  color: var(--fg);
+  border-color: var(--line-strong);
+  background: var(--surface-subtle);
 }
 
 /* ─── Copy icon button ──────────────────────────────────────────────── */
@@ -532,7 +536,7 @@
 }
 
 .copyIconBtnDone {
-  color: #22c55e;
+  color: var(--fg);
   animation: kbPop 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 

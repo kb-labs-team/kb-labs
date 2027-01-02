@@ -4,10 +4,9 @@
 
 .frame {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--surface);
   overflow: hidden;
-  box-shadow: 0 8px 28px color-mix(in oklab, #000 18%, transparent);
 }
 
 .chrome {
@@ -47,9 +46,9 @@
   font-size: 0.68rem;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 12%, transparent);
-  border: 1px solid color-mix(in oklab, var(--accent) 28%, transparent);
+  color: var(--fg);
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
   border-radius: 4px;
   padding: 0.08rem 0.38rem;
   flex-shrink: 0;
@@ -67,18 +66,10 @@
   text-overflow: ellipsis;
 }
 
-.todoBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 0.66rem;
-  font-weight: 600;
-  color: #f59e0b;
-  background: color-mix(in oklab, #f59e0b 12%, transparent);
-  border: 1px solid color-mix(in oklab, #f59e0b 32%, transparent);
-  border-radius: 5px;
-  padding: 0.14rem 0.45rem;
+.previewMeta {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--fg-subtle);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -86,15 +77,15 @@
 .expandBtn {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  height: 24px;
-  padding: 0 0.5rem;
-  border-radius: 5px;
+  gap: 0.35rem;
+  height: 28px;
+  padding: 0 0.6rem;
+  border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--fg-muted);
   font-family: inherit;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -135,54 +126,49 @@
   }
 }
 
-/* ─── Sleek TODO Wireframe Mock ─────────────────────────────────────── */
-.mockCanvas {
-  position: relative;
-  min-height: 252px;
-  background: var(--bg);
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1.5rem 1.25rem;
-}
-
-.wfShell {
-  position: absolute;
-  inset: 0;
+/* ─── Flat Single-Surface Schematic Preview ─────────────────────────── */
+.schematicGrid {
   display: grid;
-  grid-template-columns: 128px 1fr;
-  opacity: 0.52;
-  pointer-events: none;
+  grid-template-columns: minmax(0, 1.35fr) minmax(200px, 0.9fr);
+  background: var(--surface);
 }
 
-.wfSidebar {
-  border-right: 1px solid var(--line);
-  padding: 0.9rem 0.75rem;
+.schematicInfo {
+  padding: 1.1rem 1.25rem;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 0.55rem;
-  background: color-mix(in oklab, var(--surface) 60%, var(--bg));
 }
 
-.wfLogo {
-  height: 12px;
-  width: 68%;
-  border-radius: 4px;
-  background: var(--line-strong);
-  margin-bottom: 0.5rem;
+.schematicTitle {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--fg);
+  line-height: 1.35;
 }
 
-.wfNavItem {
-  height: 10px;
-  width: 82%;
-  border-radius: 4px;
-  background: var(--line);
+.schematicList {
+  margin: 0 !important;
+  padding-left: 1.1rem !important;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--fg-muted);
 }
 
-.wfNavActive {
-  width: 92%;
-  background: color-mix(in oklab, var(--accent) 42%, var(--line));
+.schematicList li {
+  margin: 0.2rem 0 !important;
+}
+
+.schematicWireframe {
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  opacity: 0.75;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 184px;
 }
 
 .wfContent {
@@ -248,7 +234,7 @@
   height: 14px;
   width: 78%;
   border-radius: 4px;
-  background: color-mix(in oklab, var(--accent) 26%, var(--line));
+  background: var(--line-strong);
 }
 
 .wfBlock {
@@ -285,7 +271,7 @@
   height: 24px;
   width: 58%;
   border-radius: 5px;
-  background: color-mix(in oklab, var(--accent) 36%, var(--line));
+  background: var(--line-strong);
   margin-top: auto;
 }
 
@@ -321,8 +307,8 @@
   height: 28px;
   width: 48%;
   border-radius: 8px;
-  background: color-mix(in oklab, var(--accent) 22%, var(--surface));
-  border: 1px solid color-mix(in oklab, var(--accent) 34%, var(--line));
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-strong);
 }
 
 .wfComposer {
@@ -331,80 +317,6 @@
   border-radius: 8px;
   border: 1px solid var(--line-strong);
   background: var(--surface);
-}
-
-.overlayCard {
-  position: relative;
-  z-index: 1;
-  width: min(500px, 100%);
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  padding: 0.95rem 1.1rem;
-  background: color-mix(in oklab, var(--surface) 88%, transparent);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 12px 32px color-mix(in oklab, #000 24%, transparent);
-}
-
-.overlayHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.4rem 0.65rem;
-  margin-bottom: 0.55rem;
-}
-
-.overlayTitle {
-  font-size: 0.875rem;
-  font-weight: 650;
-  color: var(--fg);
-}
-
-.overlayRoute {
-  font-family: var(--font-mono), ui-monospace, monospace !important;
-  font-size: 0.68rem !important;
-  color: var(--fg-subtle) !important;
-  background: var(--bg) !important;
-  border: 1px solid var(--line) !important;
-  border-radius: 4px;
-  padding: 0.08rem 0.36rem !important;
-}
-
-.overlayList {
-  margin: 0 !important;
-  padding-left: 1.1rem !important;
-  font-size: 0.8rem;
-  line-height: 1.5;
-  color: var(--fg-muted);
-}
-
-.overlayList li {
-  margin: 0.18rem 0 !important;
-}
-
-.overlayFooter {
-  margin-top: 0.7rem;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--line);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.6rem;
-}
-
-.dropPath {
-  font-family: var(--font-mono), ui-monospace, monospace !important;
-  font-size: 0.67rem !important;
-  color: var(--fg-subtle) !important;
-  background: none !important;
-  border: none !important;
-  padding: 0 !important;
-}
-
-.todoNote {
-  font-size: 0.69rem;
-  color: var(--fg-subtle);
 }
 
 .caption {
@@ -483,16 +395,18 @@
   height: auto;
 }
 
-@media (max-width: 640px) {
-  .dots {
-    display: none;
-  }
-
-  .wfShell {
+@media (max-width: 720px) {
+  .schematicGrid {
     grid-template-columns: 1fr;
   }
 
-  .wfSidebar {
+  .schematicWireframe {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .dots {
     display: none;
   }
 
@@ -515,7 +429,7 @@
   }
 
   .iconBtn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
 }

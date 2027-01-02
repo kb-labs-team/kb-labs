@@ -8,6 +8,7 @@ status: planned
 release: true
 modes: [local]
 surfaces: [cli]
+doc_targets: [use/index, use/workflows, build/first-workflow, services/workflow/README.md, services/workflow/studio/README.md]
 ---
 
 ## Goal

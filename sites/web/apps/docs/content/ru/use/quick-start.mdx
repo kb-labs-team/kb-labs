@@ -1,76 +1,137 @@
 ---
 title: "Быстрый старт"
-description: "Локальная установка KB Labs через kb-create, первый запуск Studio и подключение Git-репозитория без лишних файлов внутри проекта."
-updatedAt: "2026-12-26"
-sourceHash: "7ae28adaadb2"
-order: 2
-caseRefs: ["S-348", "S-349", "S-336"]
-keywords: ["kb labs быстрый старт", "kb-create", "ai-control-plane", "локальная установка"]
+description: "Локальная установка KB Labs за 3–5 минут без ключей API, регистрация Git-репозитория без папки .kb/ и подключение вашего AI-агента."
+updatedAt: "2027-01-02"
+sourceHash: "f6ab365daf97"
+order: 1
+caseRefs: ["S-348", "S-349", "S-336", "S-413", "S-492"]
+keywords: ["kb labs быстрый старт", "kb-create", "без ключей api", "подключение mcp", "локальный cli раннер"]
 ---
 
-За пару минут вы поднимете локальный хост KB Labs на macOS или Linux, откроете Studio в браузере и подключите существующий Git-репозиторий — без папки `.kb/` внутри проекта, без Docker и без обязательных API-ключей на старте.
+<ContextPassport
+  appliesTo="Solo (macOS · Linux)"
+  role="local owner"
+  apiKey="Не требуется"
+  prerequisites="Node.js 24+ · Git · curl"
+/>
+
+За 3–5 минут вы развернёте локальный хост KB Labs на macOS или Linux, зарегистрируете существующий репозиторий Git без создания каталога `.kb/`, подключите привычного AI-агента и выполните первую детерминированную задачу без ключей LLM или эмбеддингов.
 
 ## Что понадобится
 
 - macOS или Linux.
-- Node.js <NodePolicy />.x.
-- `curl` для загрузки лаунчера `kb-create`.
+- Node.js <NodePolicy />.x (`node --version`).
+- `git` и `curl`.
 
-## Первый запуск
+## Локальный старт без ключей API
 
 <Steps>
-  <Step title="Установите и запустите kb-create">
+  <Step title="Установите KB Labs и проверьте состояние хоста">
+    Скачайте лаунчер `kb-create` и установите пресет `ai-control-plane` (CLI, Studio, проектный MCP и Workflows):
+
     ```bash
     curl -fsSL https://kblabs.ru/install.sh | sh
-    kb-create
+    kb-create install --preset ai-control-plane
     ```
-    Выберите пресет `ai-control-plane` — в нём сразу идут Studio, MCP и Workflows. Запросы про API-ключи можно пропустить через Enter и добавить провайдеров позже. Если не нужно открывать браузер автоматически, передайте `--no-open`.
-  </Step>
-  <Step title="Откройте Studio и проверьте статус">
-    `kb-create` сам откроет Studio (`http://localhost:4000` по умолчанию). Убедитесь, что Gateway в статусе **Healthy** — либо проверьте из терминала командами `kb-create doctor --json` и `kb --version`.
+
+    Если предпочитаете интерактивный мастер, запустите `kb-create` без флагов и нажмите Enter на шаге с опциональными ключами провайдеров. Флаг `--no-open` отключает автоматическое открытие Studio (`http://localhost:4000`) в браузере.
+
+    Проверьте квитанцию установки и локальные сервисы:
+
+    ```bash
+    kb-create doctor --json
+    kb --version
+    ```
+
+    Ожидаемый фрагмент ответа `kb-create doctor --json`:
+
+    ```json
+    {
+      "ok": true,
+      "data": {
+        "status": "healthy"
+      }
+    }
+    ```
 
     <StudioScreen
       id="studio-dashboard"
       route="/"
       title="Дашборд Studio"
       layout="cards"
-      highlights="Статус Gateway и установленных компонентов|Переключатель проектов в верхней панели|Быстрый переход к добавлению проекта, маркетплейсу и воркфлоу"
-      caption="Чистое рабочее пространство Studio сразу после установки."
+      highlights="Статус Gateway и установленных компонентов|Переключатель проектов в верхней панели|Быстрый переход к добавлению проекта, Agents, Marketplace и Workflows"
+      caption="Рабочее пространство Studio сразу после завершения kb-create."
     />
   </Step>
-  <Step title="Подключите Git-репозиторий">
-    <Tabs syncKey="interface">
-      <Tab label="Studio">
-        Откройте **Проекты → Добавить проект**, укажите путь к репозиторию и подтвердите. KB Labs сохранит ссылку в `~/.kb/projects.json` — в самом репозитории не появится ни одного лишнего файла.
-      </Tab>
-      <Tab label="CLI">
+
+  <Step title="Зарегистрируйте существующий репозиторий Git без правок в нём">
+    Привяжите любой локальный репозиторий Git. Путь запишется в `~/.kb/projects.json`, а в самом репозитории не появится ни одного служебного файла:
+
+    ```bash
+    cd /path/to/your-repo
+    kb project add .
+    kb project list --json
+    git status --short
+    ```
+
+    Команда `kb project list --json` вернёт стабильный `projectId` и канонический путь к корню, а `git status --short` останется пустым. То же действие доступно в Studio через **Projects → Add project**.
+  </Step>
+
+  <Step title="Подключите AI-агента (внешний MCP или локальный CLI-раннер в Studio)">
+    Используйте уже оформленную подписку вашего агента одним из двух способов (или обоими сразу):
+
+    <Tabs syncKey="agent-connect">
+      <Tab label="Вариант А: Внешний MCP в 1 клик">
+        Подключите **Claude Code**, **Codex**, **Gemini CLI**, **Antigravity (AGY)** или **Cursor** к проектному эндпоинту MCP (`/api/v1/projects/<projectId>/mcp`).
+
+        В Studio откройте **Account → My connections → Connect external agent** (`/account/connections?tab=connect` или **Administration → Platform → MCP → Connect external agent**). Нажмите **Connect** напротив найденного CLI-клиента и подтвердите создание детерминированного слота `kb-labs-<slug>-<hash8>`, либо скопируйте JSON-конфиг для Cursor.
+
+        В терминале готовый конфиг для любого клиента выводится командой:
+
         ```bash
-        kb project add /path/to/your-repo --json
-        cd /path/to/your-repo
-        kb project show
+        kb mcp config claude
+        kb mcp config codex
+        kb mcp config cursor --json
         ```
-        Рабочее дерево репозитория остаётся чистым: метаданные хранятся в `KB_HOME/projects.json` (по умолчанию `~/.kb`).
+      </Tab>
+      <Tab label="Вариант Б: Локальный CLI-раннер в Studio">
+        В режиме `local` раздел Studio Agents (`/p/agent`) умеет запускать **Codex** (`codex`), **Claude Code** (`claude`) и **Antigravity** (`agy`) прямо внутри интерфейса Studio через вашу текущую авторизацию на ноутбуке, без ключей API.
+
+        Откройте **Agents** (`/p/agent`) в Studio и нажмите **Verify & connect** на карточке обнаруженного CLI либо выполните проверку из терминала:
+
+        ```bash
+        kb agent backends list --json
+        kb agent backends verify --id codex --json
+        ```
+
+        При активном логине проверка вернёт `"status": "ready"`, не читая и не сохраняя OAuth-токены вендора. (В командном режиме `secured` запуск локальных бинарников отключён с кодом `403 KB_AUTH_FORBIDDEN`, вместо них работают серверные раннеры.)
       </Tab>
     </Tabs>
   </Step>
+
+  <Step title="Запустите первую детерминированную задачу без ключей">
+    Посмотрите список доступных определений воркфлоу и сводку диагностики проекта из терминала:
+
+    ```bash
+    kb workflow defs list --json
+    kb diag --json
+    ```
+
+    Команда `kb workflow defs list --json` вернёт `"ok": true` и каталог воркфлоу зарегистрированного проекта, а все команды установленных плагинов сразу доступны подключённому MCP-клиенту.
+  </Step>
 </Steps>
 
-## Установка без мастера
+<Callout type="info">
+**Семантическая индексация (`@kb-labs/mind`) опциональна:** CLI, Studio Agents с локальными CLI-раннерами, инструменты MCP, Workflows, Analytics и `@kb-labs/quality` работают без ключей API. Ключ провайдера эмбеддингов (например `OPENAI_API_KEY`) понадобится только тогда, когда вы захотите построить локальный векторный индекс командой `kb mind index update`. Настройка описана в разделе [Семантический поиск по коду](/ru/use/semantic-code-search).
+</Callout>
 
-Для скриптов и чистых ноутбуков передайте пресет напрямую:
-
-```bash
-kb-create install --preset ai-control-plane
-```
-
-Сравнение всех пресетов, обновлений и откатов — в разделе [Установка и пресеты](/ru/use/installation).
+<AgentTask title="Проверить локальную установку и зарегистрировать текущий репозиторий" verify="kb project show --json">
+Выполни `kb-create doctor --json` и `kb --version`, чтобы убедиться в работоспособности локального хоста. Проверь, что `kb auth status --json` отвечает без логина в режиме local, зарегистрируй текущий репозиторий Git через `kb project add . --json`, убедись по `git status --short`, что внутри репозитория не появился каталог `.kb/`, и выведи список воркфлоу командой `kb workflow defs list --json`.
+</AgentTask>
 
 ## Что дальше
 
-- Поставить плагины и подключить Cursor, Claude Code, Codex или Gemini CLI: [Плагины и MCP](/ru/use/plugins-and-mcp).
-- Нужен VPS или флот нод для параллельных агентов? Переходите в [Развёртывание и масштаб](/ru/deploy).
-- Ошибка установщика? Справочник [Коды ошибок kb-create](/ru/errors).
-
-<AgentTask title="Проверить локальную установку KB Labs" verify="kb-create doctor --json">
-Убедись, что установлен Node.js <NodePolicy />.x, выполни `kb-create doctor --json` и `kb --version`, проверь, что `kb auth status --json` отвечает без логина в режиме local, и зарегистрируй текущий Git-репозиторий через `kb project add . --json`, не создавая в нём каталог `.kb/`.
-</AgentTask>
+- Добавить проверку архитектуры и горячих точек без ключей API: [Качество кода (`@kb-labs/quality`)](/ru/use/code-quality).
+- Запускать чаты агентов в изолированных Git worktree с политиками `Ask | Auto | Full`: [Агент Studio](/ru/use/studio-agent).
+- Включить гибридный поиск по коду после добавления ключа эмбеддингов: [Семантический поиск по коду](/ru/use/semantic-code-search).
+- Подключаетесь к общему серверу команды? Переходите в [Вход на сервер команды](/ru/use/join-team-server).

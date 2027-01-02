@@ -1,22 +1,59 @@
 ---
-title: "License & Roadmap"
-description: "Apache-2.0 source licensing, TRADEMARK.md policy, and availability across Local, Team, and Enterprise deployments."
-updatedAt: "2026-12-25"
-order: 5
+title: "Licensing & Maturity"
+description: "Apache-2.0 source license, KBPL-1.1 official adapter metadata, TRADEMARK.md rules, Core 4 + Official 3 plugin tiers, and Stable vs Beta deployment maturity."
+updatedAt: "2027-01-02"
+order: 4
 caseRefs: []
-keywords: ["apache-2.0", "trademark", "roadmap", "solo", "team", "enterprise"]
+keywords: ["apache-2.0", "kbpl-1.1", "trademark", "maturity matrix", "core 4 plugins", "marketplace add-ons"]
 ---
 
-## License
+## Source Licensing & Trademarks
 
-All source code in the KB Labs repository is licensed under the **[Apache License, Version 2.0](https://github.com/kb-labs-team/kb-labs/blob/master/LICENSE)**.
+- **Repository source (`Apache-2.0`):** All source code in the [`kb-labs`](https://github.com/kb-labs-team/kb-labs/blob/master/LICENSE) repository, including the runtime, Gateway, Studio UI, CLI, `kb-create` launcher, `@kb-labs/sdk`, and `@kb-labs/platform-client`, is licensed under the **Apache License, Version 2.0**. You can self-host, fork, modify, and embed it in commercial products without royalties or phone-home license keys.
+- **Official adapter manifests (`KBPL-1.1`):** First-party adapter manifests declare the `KBPL-1.1` Marketplace package license identifier in signed Registry distribution metadata (`marketplace.manifests.json`), while their workspace source code ships inside the Apache-2.0 monorepo.
+- **Brand & wordmarks (`TRADEMARK.md`):** Use of the **KB Labs** name, logo, and official Marketplace trust marks is governed by **[TRADEMARK.md](https://github.com/kb-labs-team/kb-labs/blob/master/TRADEMARK.md)**. Internal deployments and truthful compatibility statements (*"built for KB Labs"*) require no permission; redistributed forks or commercial hosted offerings must use their own brand and retain Apache-2.0 notices.
 
-Use of the **KB Labs** name, logo, and wordmarks is covered by **[TRADEMARK.md](https://github.com/kb-labs-team/kb-labs/blob/master/TRADEMARK.md)**.
+## Shipped Maturity Matrix (`Stable` vs `Beta`)
 
-## Availability and roadmap
+KB Labs ships one unified platform codebase across Solo, Team, and Enterprise topologies. Capabilities are labeled by production verification maturity (`Stable` vs `Beta`):
 
-| Tier | Status | Scope |
+| Deployment Tier | Maturity | Shipped Capabilities |
 | --- | --- | --- |
-| **Local (Solo)** | Available now | Local `kb-create` presets, CLI with optional Workflow, MCP, and Studio, official plugins (`agents`, `mind`, `ops`, `commit`, `release`), layered plugin settings, staged adapter configuration with async restart, platform MCP registry, governed `useMcp()`, and approval proposals |
-| **Team** | Release 1 scope | Self-hosted secured multi-user Gateway (`gateway.access.mode: "secured"`), RBAC, invites, sessions, API tokens, shared projects, and VPS storage/data adapters (`redis`, `mongodb`, `fs`, `analytics-sqlite`) |
-| **Enterprise** | Planned | SSO/OIDC/JIT provisioning, organization and project RBAC playbooks, and distributed `kb-node` execution runbooks |
+| **Solo Local (`local` mode)** | **`Stable`** | ~3-5 minute `kb-create` install, zero-API-key initial loop, 1-click external CLI MCP connect (`Claude Code`, `Codex`, `Gemini CLI`, `AGY`, plus `Cursor` snippet), local Studio CLI runners (`codex`, `claude`, `agy`), `kb.plugin/3` SDK, YAML workflows, layered settings, and zero-dependency SQLite/FS defaults |
+| **Team Self-Hosted — Host-Managed (`secured`, `kb-create`)** | **`Stable`** | Single-server Linux VPS (`kb-create install --preset team-gateway`) behind single-origin TLS, Gateway auth, 7 built-in RBAC roles, single-use invites, `kbl_pat_*` agent PATs, `kbl_app_*` Platform Apps, `owner-reauthenticated` step-up, staged two-phase adapter restarts, online SQLite backups, and snapshot rollbacks |
+| **Team Self-Hosted — Docker Compose (`GHCR` 8-service stack)** | **`Stable`** | Official `ghcr.io/kb-labs-team/*` images (`infra/docker-compose.backend.yml`) with explicit version tags / digest-pinned `docker-compose.pinned.yml`, `kb-redis` + `kb-minio`, read-only config mounts, fail-fast `${VAR}` interpolation, and optional `kb-marketplace-registry` profile ([runbook](/en/deploy/cloud-and-vps)) |
+| **Kubernetes / Helm Chart (`deploy/helm/kb-labs-platform`, `GHCR`)** | **`Beta`** | Secured default topology over `ghcr.io/kb-labs-team/*` with mandatory `image.tag`, `GATEWAY_INTERNAL_SECRET`, `topology: k8s` override, and single-replica `workflow` guard; `helm lint`, `helm template`, and `verify_topology.mjs` pass in CI — validate on a staging cluster before production cutover ([runbook](/en/deploy/cloud-and-vps)) |
+| **Enterprise Scale-Out: SSO & Audit** | **`Beta`** | Built-in OIDC, supply-chain-verified `IAuthAdapter` packages, socket-verified Trusted Proxy CIDRs, transactional JIT & IdP group-to-role sync, private project exclusions, Tier-1/Tier-2 plugin RBAC, and unified actor-attributed `/admin/audit` logs ([runbook](/en/deploy/sso-and-audit)) |
+| **Enterprise Scale-Out: Node Fleet** | **`Beta`** | Outbound-only `kb-host-agent` workers (`kbl_enroll_*` → `kbl_host_*`), durable pull-lease queue with epoch fencing, hardened OCI Docker cells, 50 MiB workspace snapshots, node draining, and `local-only` / `prefer-cloud` residency locks ([runbook](/en/deploy/node-fleet)) |
+| **Enterprise Scale-Out: External Storage** | **`Beta`** | Drop-in `MongoDB` (replica set), `Redis`, `Qdrant`, `S3/MinIO`, and corporate OpenAI-compatible LLM/Embeddings gateways using `${ENV_VAR}` secret references ([runbook](/en/deploy/storage-and-adapters)) |
+| **Enterprise Scale-Out: Quotas & Budgets** | **`Beta`** | Tightening-only shared pools (`installation ∩ tenant ∩ project ∩ subject`) across 10 governed resources, exact `bigint` `femto_usd` ledger, presets, custom model pricing & explicit `--free` overrides, Studio Hub & Spokes, and `kb quotas` CLI ([runbook](/en/deploy/quotas-and-budgets)) |
+
+## Official Plugin Lineup (`Core 4` + `Official 3`)
+
+Default installations stay lean so fresh workspaces remain under the 32-tool direct MCP budget and work immediately without unconfigured screens:
+
+### Core 4 Default Bundle (Pre-Installed)
+
+| Package | Role | API Key Requirement |
+| --- | --- | --- |
+| `@kb-labs/agents` | Studio Agents workspace, `Ask \| Auto \| Full` tool governance, local CLI runners (`local` mode), and native LLM runs | Zero keys for local CLI runners; LLM key for native backend runs |
+| `@kb-labs/workflow-studio` | Declarative YAML workflows, cron/webhook triggers, run timelines, and Activity Center approvals | Not required |
+| `@kb-labs/analytics` | Local-first execution metrics, latency, and token/cost dashboards over SQLite | Not required (`requires: []`) |
+| `@kb-labs/mind` | Hybrid semantic code search and RAG over built-in SQLite vectors (or Qdrant) | Embeddings provider key (such as `OPENAI_API_KEY`) required before indexing |
+
+### Official 3 1-Click Marketplace Add-Ons
+
+Signed in the official KB Labs Marketplace Registry and installed on demand via Studio Marketplace or `kb marketplace install <pkg>`:
+
+| Package | Role | API Key Requirement |
+| --- | --- | --- |
+| `@kb-labs/quality` | Polyglot codebase anatomy, zone boundaries, Tornhill churn hotspots, and shrink-only debt ratchets | Not required |
+| `@kb-labs/release` | Structured versioning, changelogs, and human-approved Release Train pipelines | Optional (only if enabling AI release summaries) |
+| `@kb-labs/ops` | Container, disk, backup, and Linux VPS operational monitoring | Not required |
+
+## Post-Release-1 Engineering Direction
+
+Capabilities intentionally scoped beyond current self-hosted `Stable` / `Beta` releases:
+
+- **Managed Cloud & SaaS PAYG Metering:** Hosted control-plane tenancy backed by `WalletAuthority`, `IQuotaEntitlementProvider`, and transactional `ExecutionMeteringJournal` projections.
+- **Additional Sandbox Engines & Direct S3 Snapshots:** Sysbox, Firecracker, and Kata microVM capsule backends alongside direct S3 workspace snapshot streaming for `kb-host-agent` fleets.

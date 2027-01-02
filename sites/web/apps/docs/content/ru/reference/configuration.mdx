@@ -1,0 +1,193 @@
+---
+title: "Конфигурация и окружение"
+description: "Полный справочник по .kb/kb.config.jsonc, реестру MCP-серверов, 8 слоям приоритета конфигурации, переменным окружения и файловой структуре рантайма."
+updatedAt: "2027-01-02"
+sourceHash: "078512c27b49"
+order: 1
+caseRefs: ["S-417", "S-419"]
+keywords: ["kb.config.jsonc", "kb.config.json", "kb config show --trace", "KB_HOME", "KB_MCP_TOKEN", "KB_GATEWAY_URL", "mcp-servers.json"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner / developer"
+  apiKey="Не требуется"
+  prerequisites="Установленный хост KB Labs (/ru/use/installation)"
+/>
+
+KB Labs хранит платформенную, проектную и личную конфигурацию в собственных каталогах (`<platformRoot>` и `$KB_HOME`), не загрязняя зарегистрированные Git-репозитории. Поддерживаются форматы `.jsonc` (комментарии сохраняются при вызове `kb config set`) и `.json`.
+
+## Аннотированная схема `kb.config.jsonc`
+
+Настройки уровня платформы находятся в `<platformRoot>/.kb/kb.config.jsonc` (на хостах `kb-create` это симлинк на постоянный файл `<platformRoot>/state/kb.config.jsonc`):
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "platform": {
+    // Режим разрешения пакетов: "production" (установленная платформа) | "development" (монорепозиторий)
+    "mode": "production",
+    "deployment": {
+      // Топология исполнения: "local" | "cloud" | "k8s"
+      "topology": "local"
+    },
+    "adapters": {
+      "documentDatabase": "@kb-labs/adapters-sqlite",
+      "kvStore": "@kb-labs/adapters-sqlite/kv",
+      "vectorStore": "@kb-labs/adapters-sqlite/vector-store",
+      "analytics": "@kb-labs/adapters-analytics-sqlite",
+      "storage": "@kb-labs/adapters-fs",
+      "cache": "@kb-labs/adapters-state-broker",
+      "eventBus": "@kb-labs/adapters-eventbus-cache",
+      "logger": "@kb-labs/adapters-pino",
+      "llm": "@kb-labs/adapters-openai",
+      "embeddings": "@kb-labs/adapters-openai/embeddings"
+    },
+    "adapterOptions": {
+      "llm": { "apiKey": "${OPENAI_API_KEY}", "defaultTier": "medium" },
+      "embeddings": { "apiKey": "${OPENAI_API_KEY}", "model": "text-embedding-3-small" }
+    },
+    "execution": {
+      // Бэкенд плагинов: "auto" | "in-process" | "worker-pool" | "container"
+      "mode": "auto"
+    },
+    "core": {
+      "pricing": { "llm": { "ollama/*": { "free": true } } },
+      "workflows": { "maxConcurrent": 5, "defaultTimeout": 600000 }
+    }
+  },
+  "gateway": {
+    "access": {
+      // Режим доступа: "local" (авто-владелец на loopback) | "secured" (вход и RBAC)
+      "mode": "local",
+      "localMcpAuth": "required"
+    }
+  },
+  // Настройки плагинов по ключу configSection манифеста (читаются через await useConfig<T>())
+  "plugins": {
+    "quality": { "defaultScope": "changed" },
+    "mind": { "chunkSize": 1200 }
+  }
+}
+```
+
+### Реестр исходящих MCP-серверов (`mcp-servers.json`)
+
+Исходящие MCP-серверы имеют собственные учётные данные и цикл согласования, поэтому хранятся отдельно от `kb.config.jsonc` в `<platformRoot>/.kb/mcp-servers.json` (платформа) и `$KB_HOME/state/<projectId>/agents/mcp-servers.json` (проект):
+
+```json title=".kb/mcp-servers.json"
+{
+  "policy": {
+    "allowUserMcpServers": false,
+    "allowedRemoteDomains": ["mcp.internal.acme.com", "*.githubcopilot.com"]
+  },
+  "servers": [
+    {
+      "id": "sentry-prod",
+      "name": "Sentry Production",
+      "transport": "http",
+      "url": "https://mcp.internal.acme.com/sentry",
+      "headerRefs": { "Authorization": "${KB_MCP_SENTRY_TOKEN}" },
+      "enabled": true,
+      "allowedTools": ["list_issues", "get_event"]
+    }
+  ],
+  "proposals": []
+}
+```
+
+Поля `envRefs` и `headerRefs` принимают только ссылки `${KB_MCP_[A-Z0-9_]+}` (префиксы `KB_MCP_VAULT_*` и `KB_MCP_OAUTH_*` зарезервированы).
+
+## 8 слоёв приоритета конфигурации
+
+Слои сливаются от низшего приоритета (`1`) к высшему (`8`). Обычные объекты объединяются рекурсивно, скаляры и массивы заменяют значения нижних слоёв, а `unset` возвращает наследование:
+
+| Приоритет | Слой | Канонический путь | Контур и изменяемость |
+| --- | --- | --- | --- |
+| `1` | `manifest` | Дефолты `ManifestV3.settings` внутри пакета плагина | Read-only значения пакета |
+| `2` | `generated` | `<platformRoot>/.kb/generated/*.json\|jsonc` | Генерируется `kb-create`; только для чтения |
+| `3` | `platform` | `<platformRoot>/.kb/kb.config.jsonc` (`state/kb.config.jsonc`) | Пользовательский конфиг платформы (`kb config set --scope platform`) |
+| `4` | `local` | `<platformRoot>/.kb/kb.config.local.jsonc` | Локальные переопределения машины (в `.gitignore`) |
+| `5` | `container` | `<platformRoot>/.kb/kb.config.override.json` | Read-only том Docker / Helm (`:ro`) |
+| `6` | `project` | `$KB_HOME/state/<projectId>/config.jsonc` | Общие настройки плагинов проекта (`plugins:write` в `secured`) |
+| `7` | `overlay` | `$KB_HOME/state/<projectId>/overlays/*.jsonc` | Сценарные оверлеи |
+| `8` | `user` | `$KB_HOME/state/<projectId>/users/<userId>/config.jsonc` | Личные настройки `userOverridable`; не наследуются PAT, cron и Webhook |
+
+Проверить итоговый конфиг и источник каждого поля можно с флагом `--trace`:
+
+```bash
+kb config show --trace --overrides-only
+kb config get platform.adapters.vectorStore --trace --json
+kb config set plugins.quality.defaultScope all --scope platform --json
+```
+
+Ожидаемый вывод `kb config get ... --trace --json`:
+
+```json
+{
+  "key": "platform.adapters.vectorStore",
+  "scope": "effective",
+  "found": true,
+  "value": "@kb-labs/adapters-sqlite/vector-store",
+  "layer": "generated",
+  "source": "/Users/dev/kb-platform/current/.kb/generated/platform.json",
+  "overridden": false,
+  "history": [
+    {
+      "layer": "generated",
+      "source": "/Users/dev/kb-platform/current/.kb/generated/platform.json",
+      "value": "@kb-labs/adapters-sqlite/vector-store"
+    }
+  ]
+}
+```
+
+## Переменные окружения
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| `KB_HOME` | `<platformRoot>/home` (шим) или `~/.kb` | Корень для `projects.json`, сессий CLI, CAS-хранилища пакетов и настроек `state/<projectId>/` |
+| `KB_GATEWAY_URL` | `http://127.0.0.1:4000` | Базовый URL Gateway для `kb` CLI и `@kb-labs/platform-client` |
+| `KB_MCP_TOKEN` | Не задана | Общий токен `kbl_pat_*` по умолчанию для 1-клик MCP-клиентов (`claude`, `codex`, `gemini`, `agy`) |
+| `KB_MCP_TOKEN_<HASH8>` | Не задана | Изолированный на один проект токен `kbl_pat_*` для слота `kb-labs-<slug>-<hash8>` |
+| `KB_API_TOKEN` | Не задана | Неинтерактивный токен `kbl_pat_*` для запуска `kb` CLI в пайплайнах CI |
+| `KB_DOCS_BASE_URL` | `https://docs.kblabs.ru` | Переопределяет базовый адрес документации в подсказках ошибок CLI и `kb-create` |
+| `OPENAI_API_KEY` | Не задана | Ключ по умолчанию для `@kb-labs/adapters-openai` (запуски LLM и эмбеддинги `@kb-labs/mind` через `${OPENAI_API_KEY}`) |
+| `NO_COLOR` | Не задана | Значение `1` отключает ANSI-цвета в выводе `kb` и `kb-create` |
+| `DO_NOT_TRACK` | Не задана | Значение `1` (или `KB_TELEMETRY=0`) полностью отключает опциональную диагностику инсталлера `kb-create` |
+
+## Файловая структура рантайма
+
+```text
+~/kb-platform/  (или /srv/kb-labs — <platformRoot>)
+├── current -> versions/<release-id>        # Симлинк активной версии
+│   └── .kb/{generated/platform.json, kb.config.jsonc, marketplace.lock}
+├── state/                                  # Сохраняется при update и rollback
+│   ├── kb.config.jsonc                     # Слой 3: конфиг платформы
+│   ├── secret-state.json                   # Права 0600, секреты лаунчера
+│   ├── data/                               # kb.sqlite, vectors.sqlite, analytics.sqlite, storage/
+│   └── logs/ & diagnostics/                # Структурированные логи рантайма
+├── installer/                              # Логи операций, досье 0600, 2 снапшота
+└── home/  ($KB_HOME по умолчанию, или ~/.kb)
+    ├── projects.json                       # Канонический путь репозитория -> prj_<sha256>
+    ├── credentials.json                    # Права 0600, сессии CLI / PAT
+    ├── store/{cas,entries}/                # Контентно-адресуемый кеш пакетов Marketplace
+    └── state/<projectId>/
+        ├── config.jsonc                    # Слой 6: проектные настройки плагинов
+        ├── overlays/*.jsonc                # Слой 7: сценарные оверлеи
+        ├── users/<userId>/config.jsonc     # Слой 8: личные настройки userOverridable
+        └── agents/mcp-servers.json         # Проектные исходящие MCP-серверы и заявки
+
+~/code/my-app/  (зарегистрированный репозиторий Git — без автоматической папки .kb/)
+└── .kb/                                    # Создаётся ТОЛЬКО если вы сами храните файлы в Git:
+    ├── workflows/*.yaml                    # Опциональные YAML Workflow в репозитории
+    └── quality.json                        # Опциональные бюджеты и потолки @kb-labs/quality
+```
+
+Проверьте активные пути и регистрацию текущего проекта:
+
+```bash
+kb project show --json
+kb diag --json
+```
+
+Ожидаемый вывод возвращает `platformRoot`, `kbHome` и `projectId` (`prj_...`) без создания служебных файлов внутри вашего репозитория.

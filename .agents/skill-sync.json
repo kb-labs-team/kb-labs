@@ -1,19 +1,9 @@
 {
   "claude": {
     "agent-guidance": {},
-    "docs-authoring": {
-      "paths": [
-        "**/*.md",
-        "**/*.mdx"
-      ]
-    },
+    "docs-authoring": {},
     "docs-source-sync": {},
-    "intent-flow": {
-      "paths": [
-        "docs/qa/scenarios/**",
-        "docs/product/**"
-      ]
-    },
+    "intent-flow": {},
     "kb-labs-dev-stand": {},
     "kb-labs-ci": {},
     "kb-labs-workflow": {},

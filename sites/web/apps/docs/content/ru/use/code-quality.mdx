@@ -1,0 +1,103 @@
+---
+title: "Качество кода"
+description: "Установите дополнение @kb-labs/quality без ключей API для аудита анатомии репозитория, границ архитектурных зон, горячих точек и невозрастающих потолков техдолга."
+updatedAt: "2027-01-02"
+sourceHash: "ac572fa19cfd"
+order: 9
+caseRefs: ["S-475"]
+keywords: ["качество кода", "@kb-labs/quality", "архитектурные границы", "горячие точки", "потолки техдолга", "ratchets"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Не требуется"
+  prerequisites="Зарегистрированный проект (/ru/use/projects)"
+/>
+
+`@kb-labs/quality` представляет флагманское дополнение Marketplace, работающее без ключей API (`S-475`). Плагин рассчитывает детерминированную анатомию полиглот-кодовой базы, ретроспективные тренды истории Git, границы архитектурных зон, горячие точки модульности файлов по Торнхиллу и невозрастающие потолки техдолга (`ratchets`), не создавая файлов `.kb/quality.json` внутри репозитория.
+
+## Аудит и контроль качества репозитория
+
+<Steps>
+  <Step title="Установите @kb-labs/quality из Marketplace">
+    Добавьте пакет в проект через раздел **Marketplace** в Studio или из терминала:
+
+    ```bash
+    kb marketplace install @kb-labs/quality --scope project --approve-permissions --json
+    kb marketplace list --kind plugin --scope project --json
+    ```
+
+    Настройки плагина читаются из `kb.config.jsonc` (`plugins.quality`), а история по коммитам и активные потолки техдолга хранятся в изолированной проектной `documentDatabase`. Рабочее дерево Git остаётся чистым.
+  </Step>
+
+  <Step title="Запустите сводку анатомии, мета-аудит и список техдолга">
+    Рассчитайте точную статистику строк (`codeLines`, `commentLines`, `blankLines`, `testToProdRatio`) и точки тренда Git за 30 дней:
+
+    ```bash
+    kb quality overview show --window 30d --json
+    ```
+
+    Выведите приоритетные горячие точки модульности, активные потолки техдолга и аудит репозиторных проверок:
+
+    ```bash
+    kb quality debt list --kind hotspots --json
+    kb quality debt list --kind ratchets --json
+    kb quality audit show --json
+    ```
+
+    Ожидаемые поля проверки в `kb quality overview show --window 30d --json`:
+
+    ```json
+    {
+      "ok": true,
+      "data": {
+        "window": "30d",
+        "metrics": {
+          "codeLines": 48210,
+          "testToProdRatio": 0.64
+        }
+      }
+    }
+    ```
+  </Step>
+
+  <Step title="Проверяйте запас по размеру файлов и дифф ветки при правках агента">
+    Перед рефакторингом крупного файла AI-агент может запросить запас бюджета строк, рекомендации по декомпозиции и правила импортов зоны, а перед коммитом проверить индексированный или веточный дифф:
+
+    ```bash
+    kb quality brief show --paths src/services/billing.ts --json
+    kb quality diff --staged --json
+    ```
+
+    Команда `kb quality diff` сверяет изменения относительно `git merge-base` (с учётом переименований файлов и новых неотслеживаемых файлов), возвращает код `0` при соблюдении правил и код `1` с ошибкой `QUALITY_GATE_FAILED` и построчной диагностикой при нарушении границ зон, diff-правил или потолков техдолга.
+  </Step>
+
+  <Step title="Понижайте и синхронизируйте потолки техдолга (ratchets)">
+    Точечные потолки техдолга (`{ [path]: count }`) блокируют появление нарушений в чистых файлах и позволяют планомерно снижать исторический долг. Разработчики могут опускать потолок вниз по мере устранения нарушений:
+
+    ```bash
+    kb quality ratchet update --action tighten --standard budgets:prod-file-error --json
+    ```
+
+    Если на время миграции требуется заморозить новый потолок, отправьте заявку на подтверждение оператору в **Activity Center** (`/activity`) и синхронизируйте принятое решение:
+
+    ```bash
+    kb quality ratchet request --standard budgets:prod-file-error --reason "Временный мост адаптера v2" --json
+    kb quality ratchet sync --json
+    ```
+  </Step>
+</Steps>
+
+## Дашборд Quality в Studio
+
+Откройте раздел **Quality** (`/p/quality`) в Studio с 5 экранами на русском и английском языках:
+
+- **Overview (`/p/quality`):** полоса итогового вердикта, панель из 4 ключевых метрик, график исторической динамики, разбивка по языкам и зонам, топ-5 горячих точек и активные потолки техдолга.
+- **Architecture (`/p/quality?tab=architecture`):** топологическая карта слоёв зон с режимом фокуса, отделяющая жёлтые связи в пределах потолка от красных активных нарушений границ.
+- **Hotspots и Standards (`/p/quality?tab=hotspots`, `?tab=standards`):** боковые инспекторы с кнопкой **Copy agent brief** для передачи готового технического задания на декомпозицию напрямую в чат агента.
+- **Audit и Settings (`/p/quality?tab=audit`, `?view=settings`):** сгруппированные замечания по проверкам (`Active / Baseline / All`) и настройки политик `plugins.quality` для администраторов проекта (режим чтения для остальных ролей; `403 KB_AUTH_FORBIDDEN` при неавторизованной записи).
+
+<AgentTask title="Выполнить базовое сканирование качества и горячих точек" verify="kb quality overview show --window 30d --json">
+Убедись, что `@kb-labs/quality` установлен в текущем проекте, запусти `kb quality overview show --window 30d --json` и `kb quality debt list --kind hotspots --json`, проверь чистоту репозитория по `git status --short` и составь краткую сводку по 3 главным горячим точкам для рефакторинга.
+</AgentTask>

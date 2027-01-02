@@ -1,0 +1,109 @@
+---
+title: "Возможности плагина"
+description: "Четыре практических рецепта kb.plugin/3: настройки со скоупами через useConfig, внешний MCP через useMcp, надёжные доменные события и проверка квот вызывающего."
+updatedAt: "2027-01-02"
+sourceHash: "4fe32766735c"
+order: 4
+caseRefs: ["S-417", "S-428", "S-461", "S-502"]
+keywords: ["useConfig", "useMcp", "ctx.api.events.publish", "useQuotas", "isQuotaExceededError", "kb.plugin/3"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Не требуется"
+  prerequisites="Standalone-пакет kb.plugin/3 (/ru/build/first-plugin)"
+/>
+
+Когда базовый пакет `kb.plugin/3` собирается и подключается локально, подключайте платформенные возможности через декларации в манифесте и хуки `@kb-labs/sdk`. Все четыре рецепта ниже одинаково работают в моделях исполнения `in-process`, `worker-pool` и `container` через IPC, не раскрывая коду плагина пути к файловым хранилищам и секреты.
+
+## Рецепт 1: Настройки со скоупами (`useConfig<T>()`)
+
+Опишите JSON Schema в `manifest.settings`: Studio автоматически отрисует нативную форму в разделе **Plugins -> Settings** без выполнения кода плагина в браузере, а обработчик прочитает итоговый снимок вызовом `await useConfig<T>()`:
+
+<CodeSnippet src="plugin-settings/generate-command.ts" title="src/cli/commands/generate.ts" />
+
+Как платформа разрешает и защищает настройки плагина:
+
+- **Цепочка из 8 уровней:** итоговое значение собирается строго по порядку `manifest` -> `generated` -> `platform` -> `local` -> `container` -> `project` -> `overlay` -> `user`.
+- **Список `userOverridable`:** отдельные участники проекта могут переопределять для себя только скалярные пути, перечисленные в `userOverridable` (в примере `['draftByDefault']`). Изменение общих настроек проекта в режиме `secured` требует роли `project-admin` (`plugins:write` + `plugin:<id>:access`).
+- **Обновление без рестарта хоста:** сохранение формы в Studio отправляет атомарный `PATCH /api/v1/plugins/settings` с ревизией `expectedRevision` (`409 KB_CONFIG_CONFLICT` при параллельной правке, `400 KB_PLUGIN_SETTINGS_INVALID` при нарушении схемы) и пишет данные вне Git-дерева проекта. Уже идущий запрос завершается со своим исходным снимком, а следующий вызов в тёплом процессе `kb-project-runtime` сразу получает обновлённые значения.
+- **Свой экран настроек:** если у плагина есть собственная страница Studio для конфигурации, укажите `manifest.studio.settings: { pageId, query }` со ссылкой на объявленный `StudioPageEntry`.
+
+Проверьте чтение настроек из CLI:
+
+```bash
+kb release-notes generate
+```
+
+Ожидаемый вывод:
+
+```text
+Using prefix "v" (draft=true)
+```
+
+## Рецепт 2: Управляемый внешний MCP (`useMcp()`)
+
+Не включайте `@modelcontextprotocol/sdk` в зависимости плагина и не читайте переменные `${KB_MCP_*}` или параметры транспорта напрямую. Объявите `permissions.platform.mcp` в манифесте и вызывайте `useMcp()` из `@kb-labs/sdk`:
+
+```ts title="src/manifest.ts (доступ к внешнему MCP)"
+permissions: {
+  platform: {
+    mcp: {
+      discover: true,
+      call: [{ serverId: 'github', tools: ['list_issues'] }],
+      propose: false,
+    },
+  },
+},
+```
+
+<CodeSnippet src="plugin-mcp/call-external-mcp.ts" title="src/cli/commands/issues.ts" />
+
+Для каждого вызова `listServers()`, `searchTools()` и `callTool()` проверяется пересечение четырёх границ:
+
+```text
+права манифеста ∩ RBAC и скоуп вызывающего ∩ политика платформы и проекта ∩ allowlist инструментов сервера
+```
+
+Плагин без `permissions.platform.mcp` получает отказ по IPC с кодом `KB_PERMISSION_DENIED`. Отключение MCP-сервера или удаление `list_issues` из его allowlist блокирует следующий вызов `callTool()` сразу, без перезапуска воркеров. Подключение внешних MCP-серверов описано в разделе [Плагины и MCP](/ru/use/plugins-and-mcp).
+
+## Рецепт 3: Надёжные доменные события (`exports.events` и `ctx.api.events.publish`)
+
+Каталогизированные события плагинов запускают триггеры Workflow через персистентный `EventInboxStore`. Опишите версионированные JSON Schema в `exports.events`, запросите своё пространство имён в `permissions.platform.events.publish` и публикуйте события через доверенный IPC хоста методом `ctx.api.events.publish()`:
+
+<CodeSnippet src="plugin-events/publish-domain-event.ts" title="src/cli/commands/publish.ts" />
+
+Инварианты публикации событий:
+
+- **Владение пространством имён:** в `permissions.platform.events.publish` разрешены только префиксы вашего плагина (`['release-notes.*']`). Системные префиксы (`marketplace.*`, `workflow.*`, `metering.*`, `system.*`, `sys.*`, `internal.*`) и префиксы чужих плагинов блокируются при установке и публикации с кодом `KB_AUTH_FORBIDDEN`.
+- **Доверенный источник и идемпотентность:** IPC хоста сам проставляет `source` (`"plugin:@acme/release-notes"`), `tenantId`, `projectId` и цепочку причинности из проверенного контекста. Параллельные или повторные вызовы после рестарта с одинаковыми `requestKey` и данными сходятся ровно в **1** событие и **1** запуск Workflow, а повтор `requestKey` с другим payload возвращает ошибку конфликта.
+- **Отказ при недоступности хранилища (fail-closed):** если персистентный издатель недоступен, `ctx.api.events.publish()` выбрасывает `EventPublisherUnavailableError` (`KB_EVENT_PUBLISHER_UNAVAILABLE`), не теряя триггеры молча.
+
+## Рецепт 4: Проверка квот вызывающего и обработка `429`
+
+В примере `publishNotesCommand` выше вызов `useQuotas().getStatus({ resource: 'llm' })` в режиме чтения возвращает активные счётчики вызывающего (`settled`, `held`, `available` и качественный статус `parentHealth`) по всем 10 управляемым ресурсам (`llm`, `embeddings`, `vectorStore`, `storage`, `runtime.fs`, `documentDatabase`, `kvStore`, `notifier`, `eventBus`, `cache`), не создавая резерваций.
+
+Если запись или вызов LLM упирается в жёсткий потолок, перехватывайте и типизируйте `ErrorEnvelopeError` функциями `isQuotaExceededError` и `toErrorEnvelope` из `@kb-labs/sdk`:
+
+```ts title="src/core/handle-quota-error.ts"
+import { isQuotaExceededError, toErrorEnvelope, useLLM } from '@kb-labs/sdk';
+
+export async function draftSummaryWithFallback(prompt: string): Promise<string> {
+  const llm = useLLM();
+  if (!llm) throw new Error('LLM capability is not bound');
+
+  try {
+    const res = await llm.complete(prompt, { maxTokens: 400 });
+    return res.content;
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      const { scopeType, metric, resetsAt, recoveryActions } = err.envelope.details;
+      return `Quota exhausted (${scopeType} ${metric}); resets at ${resetsAt} [${recoveryActions.join(', ')}]`;
+    }
+    throw toErrorEnvelope(err);
+  }
+}
+```
+
+Даже при `100%` заполнении квоты хранилища, векторов или KV операции без роста объёма (`read`, `list`, `search`, `delete`, перезапись меньшим размером) и `ctx.platform.logger` не блокируются, чтобы задачи очистки и аудит продолжали работать.

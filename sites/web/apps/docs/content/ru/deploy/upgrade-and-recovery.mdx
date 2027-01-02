@@ -1,0 +1,171 @@
+---
+title: "Обновления и восстановление"
+description: "Регламент Day-2 эксплуатации KB Labs: обновления и откат снапшотов kb-create, двухфазный рестарт адаптеров, онлайн-бэкапы SQLite, ротация секретов и восстановление Owner."
+updatedAt: "2027-01-02"
+sourceHash: "427454f267bb"
+order: 3
+caseRefs: ["S-023", "S-400", "S-426", "S-427"]
+keywords: ["kb-create update", "kb-create rollback", "staged config", "бэкап sqlite", "ротация секретов", "восстановление owner"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner"
+  apiKey="Не требуется"
+  prerequisites="Установленный хост KB Labs (/ru/deploy/cloud-and-vps)"
+/>
+
+KB Labs разделяет неизменяемые артефакты релизов (`versions/<id>`) и рабочие данные (`state/`). Обновления платформы, правки адаптеров и аварийное восстановление проверяют готовность `/ready` до фиксации результата и сохраняют детерминированный путь отката.
+
+## Обновление платформы и откат по снапшоту
+
+<Tabs syncKey="deploy-method">
+  <Tab label="kb-create (Один VPS)">
+    До скачивания пакетов `kb-create update` сверяет установленные плагины и адаптеры с матрицей совместимости целевого релиза (`KB_UPDATE_INCOMPATIBLE` блокирует несовместимое обновление заранее) и сохраняет снапшот в `installer/snapshots/` (хранятся 2 последних снапшота).
+
+    Подготовьте и примените обновление из канала `stable`:
+
+    ```bash
+    kb-create update \
+      --platform-root /srv/kb-labs \
+      --platform-channel stable \
+      --json
+    ```
+
+    Перезапустите хост в окно обслуживания и проверьте новую версию и `bootId`:
+
+    ```bash
+    kb-create restart --platform-root /srv/kb-labs
+    curl -fsS http://127.0.0.1:4000/health
+    ```
+
+    Для возврата на предыдущий проверенный снапшот используйте `rollback` (понижение версии через `update` намеренно отклоняется с `KB_UPDATE_DOWNGRADE_REFUSED`):
+
+    ```bash
+    kb-create rollback --platform-root /srv/kb-labs --yes --json
+    ```
+
+    JSON-ответ возвращает `"ok": true`, восстановленную версию и успешный `/ready`, а базы в `state/` остаются нетронутыми.
+  </Tab>
+  <Tab label="Docker Compose">
+    В контейнерной топологии самообновление из UI отключено (`canSelfUpdate: false`, `409 KB_UPDATE_SELF_UPDATE_UNSUPPORTED`), а Studio показывает готовые команды для оператора.
+
+    1. Снимите онлайн-бэкап томов SQLite и `state/` (см. [Онлайн-бэкап SQLite и состояния](#онлайн-бэкап-sqlite-и-состояния)).
+    2. Скачайте закреплённые теги или `@sha256`-дайджесты образов и пересоздайте контейнеры, оставив `kb-workflow` в единственной реплике:
+
+    ```bash
+    docker compose -f infra/docker-compose.backend.yml --env-file /etc/kb-labs/compose.env pull
+    docker compose -f infra/docker-compose.backend.yml --env-file /etc/kb-labs/compose.env up -d --remove-orphans
+    curl -fsS http://127.0.0.1:4000/ready
+    ```
+
+    Для отката верните предыдущий тег образа в `docker-compose.backend.yml` и повторите `docker compose up -d`.
+  </Tab>
+</Tabs>
+
+## Двухфазное применение адаптеров и автооткат
+
+На хостах под управлением `kb-create` редактирование адаптеров в Studio (**Администрирование → Платформа → Адаптеры**, `/admin/platform/adapters`) никогда не перезаписывает рабочий `.kb/kb.config.jsonc` напрямую:
+
+1. **Staged-ревизия:** сохранение записывает проверенного кандидата в `state/installer/host/`, сохраняя подтверждённый `last-known-good` конфиг активным.
+2. **Проверка активных задач:** кнопка **Перезапустить** проверяет текущие выполнения (`409 KB_RESTART_WORK_IN_FLIGHT`, если не передано подтверждение прерывания) и отдаёт `202 Accepted { operationId, priorBootId, targetConfigRevision }` до остановки `kb-host`.
+3. **Активация и проверка:** лаунчер переключает конфиг, поднимает новый процесс и проверяет `bootId !== priorBootId`, `activeConfigRevision === targetConfigRevision` и `GET /ready`.
+4. **Автоматический откат:** если старт или `/ready` завершились ошибкой, `kb-create` возвращает `last-known-good` `.kb/kb.config.jsonc`, перезапускает `kb-host` и фиксирует статус `rolled-back` с очищенной от секретов причиной сбоя.
+
+Проверить активную ревизию конфига и идентификатор загрузки можно запросом:
+
+```bash
+curl -fsS http://127.0.0.1:4000/health
+```
+
+```json
+{
+  "ok": true,
+  "status": "healthy",
+  "bootId": "boot_01j8z4...",
+  "activeConfigRevision": "rev_4"
+}
+```
+
+Если прерванная операция оставила блокировку или расхождение манифестов, запустите диагностику и восстановление:
+
+```bash
+kb-create doctor --platform-root /srv/kb-labs --json
+kb-create doctor --fix --platform-root /srv/kb-labs --yes
+```
+
+## Онлайн-бэкап SQLite и состояния
+
+Не копируйте живые WAL-файлы SQLite (`kb.sqlite`, `vectors.sqlite`, `analytics.sqlite`) командами `cp` или `rsync` во время записи. Используйте встроенную команду SQLite `.backup`, которая снимает консистентный транзакционный снимок без остановки сервера:
+
+```bash
+BACKUP_DIR="/var/backups/kblabs/$(date -u +%Y%m%dT%H%M%SZ)"
+sudo install -d -m 0700 "$BACKUP_DIR"
+
+for db in kb.sqlite vectors.sqlite analytics.sqlite; do
+  if [ -f "/srv/kb-labs/state/data/$db" ]; then
+    sqlite3 "/srv/kb-labs/state/data/$db" ".backup '$BACKUP_DIR/$db'"
+  fi
+done
+
+sudo cp -a /srv/kb-labs/state/kb.config.jsonc "$BACKUP_DIR/"
+sudo cp -a /srv/kb-labs/state/secret-state.json "$BACKUP_DIR/"
+sudo cp -a /srv/kb-labs/current/.kb/marketplace.lock "$BACKUP_DIR/"
+sudo ls -la "$BACKUP_DIR"
+```
+
+Проверьте целостность снимка перед отправкой в `restic` или объектное хранилище:
+
+```bash
+sqlite3 "$BACKUP_DIR/kb.sqlite" "PRAGMA integrity_check;"
+```
+
+Ожидаемый вывод: `ok`.
+
+<Callout type="info">
+Включите в регламент бэкапа также `/srv/kb-labs/state/data/storage/` (локальные артефакты Workflow, если не подключён S3), `/srv/kb-labs/home/state/` (проектные и личные настройки плагинов), конфиг nginx и `/etc/kb-labs/*.env`.
+</Callout>
+
+## Ротация секретов и отзыв токенов
+
+- **Скомпрометированный токен `kbl_pat_*` или `kbl_app_*`:** отзовите сразу без рестарта хоста. Активные потоки WebSocket, SSE и MCP закроются в течение 1 секунды после обновления `policyRevision`:
+
+  ```bash
+  kb auth tokens --revoke tok_01j8... --gateway-url https://kb.acme.com
+  ```
+
+  Токены `kbl_app_*` отзываются и перевыпускаются на экране **Администрирование → Платформа → Приложения** (`/admin/platform/apps`).
+
+- **Ключи внешних провайдеров (`OPENAI_API_KEY`, `KB_REDIS_URL`, `OIDC_CLIENT_SECRET`):** обновите `/etc/kb-labs/platform.env` (или `compose.env`) и перезапустите сервис (`sudo systemctl restart kb-labs.service` или `docker compose up -d`). В JSONC-файлах хранятся только ссылки `${ENV_VAR}`, поэтому править конфиг не нужно.
+- **`GATEWAY_JWT_SECRET` и `GATEWAY_INTERNAL_SECRET`:** смена `GATEWAY_JWT_SECRET` сразу инвалидирует браузерные access-куки и CLI JWT (пользователи войдут заново, а хеши `kbl_pat_*` и `kbl_app_*` в `kb.sqlite` сохранят действие). `GATEWAY_INTERNAL_SECRET` меняйте синхронно во всех контейнерах Compose.
+
+## Аварийное восстановление Owner
+
+Если доступ ко всем сессиям корневого `Owner` утерян (забыт пароль или недоступен внешний IdP на SSO-сервере), выполните офлайн-восстановление на самом сервере.
+
+`kb-create doctor --recover` требует эксклюзивного доступа к БД и откажется работать, пока запущен `kb-host` или `kb-state-daemon`:
+
+```bash
+sudo systemctl stop kb-labs.service
+
+kb-create doctor --recover \
+  --platform-root /srv/kb-labs \
+  --email owner@acme.com \
+  --yes
+
+sudo ls -l /srv/kb-labs/.kb/recovery/owner-recovery.code
+sudo systemctl start kb-labs.service
+```
+
+В одной транзакции команда активирует аккаунт `Owner`, восстанавливает роль `system:owner`, отзывает все старые сессии и токены `kbl_pat_*` владельца и записывает одноразовый 256-битный код (TTL 15 минут) **только** в файл `/srv/kb-labs/.kb/recovery/owner-recovery.code` с правами `0600` (без вывода в stdout или логи).
+
+Обменяйте код через `--code-stdin` (или на странице `https://kb.acme.com/recover` в Studio), чтобы открыть ремонтную сессию с уровнем `owner-reauthenticated`:
+
+```bash
+kb auth recover \
+  --gateway-url https://kb.acme.com \
+  --code-stdin < /srv/kb-labs/.kb/recovery/owner-recovery.code \
+  --json
+```
+
+Ожидаемый ответ возвращает `"ok": true`, а одноразовый файл `owner-recovery.code` автоматически удаляется сразу после использования.

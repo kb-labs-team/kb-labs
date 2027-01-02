@@ -1,49 +1,161 @@
 ---
-title: "Первый воркфлоу"
-description: "Создание, проверка, запуск и разбор логов локального YAML-воркфлоу внутри зарегистрированного проекта."
-updatedAt: "2026-12-25"
-sourceHash: "0fa9392e77d7"
+title: "Первый Workflow"
+description: "Описание типизированного YAML-пайплайна с параллельными проверками, ручным подтверждением и триггером на доменное событие плагина с проверкой через CLI или агента."
+updatedAt: "2027-01-02"
+sourceHash: "74bedd162080"
 order: 2
 caseRefs: ["S-002", "S-006", "S-009", "S-351"]
-keywords: ["kb workflow create", "kb workflow lint", "kb workflow run", "yaml воркфлоу"]
+keywords: ["kb workflow lint", "kb workflow run", "builtin:approval", "builtin:gate", "yaml workflow"]
 ---
 
-Воркфлоу связывает повторяемые шаги в один наблюдаемый запуск с логами, параметрами и точками подтверждения. Понадобится зарегистрированный проект с включённым модулем **Workflow**.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Не требуется (если шаги не вызывают LLM)"
+  prerequisites="Зарегистрированный проект (/ru/use/projects)"
+/>
 
-## Создание, проверка и запуск
+Workflow объединяет shell-шаги, команды плагинов и точки ручного подтверждения в наблюдаемый граф (DAG) с типизированными входами и логами каждого шага. В этом руководстве мы соберём пайплайн `release-verify` для `@acme/release-notes`, запустим его с JSON-параметрами и привяжем к доменному событию `release-notes.published`.
 
-<Steps>
-  <Step title="Создайте стартовый файл">
+## 1. Создайте `.kb/workflows/release-verify.yaml`
+
+Минимальный стартовый файл в любой момент генерируется командой `kb workflow create` (создаёт `.kb/workflows/hello.yml`). Для полноценного графа с входными параметрами, параллельными задачами и гейтом одобрения сохраните `.kb/workflows/release-verify.yaml`:
+
+```yaml title=".kb/workflows/release-verify.yaml"
+name: release-verify
+version: 1.0.0
+description: Validate release notes artifacts in parallel and gate publication on human approval
+on:
+  manual: true
+
+inputs:
+  tag:
+    type: string
+    description: Release tag to verify (for example v0.4.0)
+    required: true
+  environment:
+    type: string
+    description: Target release channel
+    default: staging
+  dryRun:
+    type: boolean
+    description: Skip final publication side effects
+    default: false
+
+jobs:
+  lint-notes:
+    runsOn: local
+    steps:
+      - id: check_tag
+        name: Validate release tag format
+        run: |
+          echo "Checking tag ${{ inputs.tag }} for ${{ inputs.environment }}"
+          test -n "${{ inputs.tag }}"
+
+  test-package:
+    runsOn: local
+    steps:
+      - id: unit_suite
+        name: Run package verification
+        run: |
+          echo "Verified @acme/release-notes test suite (dryRun=${{ inputs.dryRun }})"
+
+  approve-release:
+    needs: [lint-notes, test-package]
+    runsOn: local
+    steps:
+      - id: human_signoff
+        name: Request release sign-off
+        uses: builtin:approval
+        with:
+          message: "Approve @acme/release-notes ${{ inputs.tag }} for ${{ inputs.environment }}?"
+      - id: decision_gate
+        name: Route operator decision
+        uses: builtin:gate
+        with:
+          decision: ${{ steps.human_signoff.outputs.action }}
+          routes:
+            approve: continue
+            reject: fail
+          default: fail
+
+  finalize:
+    needs: [approve-release]
+    runsOn: local
+    steps:
+      - id: summary
+        name: Record verified release
+        run: |
+          echo "Release ${{ inputs.tag }} approved for ${{ inputs.environment }}"
+        summary: "Verified ${{ inputs.tag }} (${{ inputs.environment }})"
+```
+
+Правила схемы, которые проверяет `kb workflow lint`:
+
+- **Параллельные задачи:** у `lint-notes` и `test-package` нет поля `needs`, поэтому движок запускает обе задачи одновременно. Задача `approve-release` ждёт завершения обеих (`needs: [lint-notes, test-package]`).
+- **Строгий блок `on`:** схема `WorkflowSpec` проверяет `on` в strict-режиме (`manual: true` или `manual: false`). Расписания и подписки на события вынесены в отдельные файлы `.kb/crons/*.yml` и `.kb/triggers/*.yaml`, чтобы один Workflow можно было переиспользовать между проектами и ветками.
+- **Пространства выражений:** входные параметры читаются через `${{ inputs.<name> }}`, выходы предыдущих шагов внутри одной задачи через `${{ steps.<id>.outputs.<key> }}`, а полезная нагрузка триггера через `${{ trigger.data.<field> }}`.
+
+## 2. Запустите Workflow с типизированными входами
+
+Проверьте граф линтером и запустите выполнение с передачей JSON во флаге `--input`:
+
+```bash
+kb workflow lint
+kb workflow run --workflow-id=release-verify --input='{"tag":"v0.4.0","environment":"staging","dryRun":true}'
+```
+
+Канонический формат вызова с `--input` из CLI-контракта:
+
+<CommandExamples command="workflow run" match="--input" />
+
+Команда `kb workflow run` вернёт идентификатор `runId`. Пока `approve-release` ожидает ответа на шаге `builtin:approval`, подтвердите карточку в Studio в разделе **Activity** (или **Workflows -> Runs**), после чего выполнится задача `finalize`.
+
+## 3. Привяжите триггер на доменное событие плагина
+
+Когда плагин `@acme/release-notes` отправляет событие `release-notes.published` через `ctx.api.events.publish()` (подробно разобрано в разделе [Возможности плагина](/ru/build/plugin-capabilities)), свяжите его с `release-verify` декларативной спецификацией в `.kb/triggers/release-verify-on-publish.yaml`:
+
+```yaml title=".kb/triggers/release-verify-on-publish.yaml"
+subscriptionId: sub-release-notes-verify
+name: Verify published release notes
+enabled: true
+source: plugin:@acme/release-notes
+event: release-notes.published
+match:
+  draft: false
+workflowRef: release-verify
+grantId: grant-release-verify
+inputs:
+  tag: "${{ trigger.data.tag }}"
+  environment: staging
+  dryRun: "false"
+concurrencyPolicy: queue
+cooldownMs: 5000
+maxRunsPerWindow: 20
+windowMs: 3600000
+```
+
+Импортируйте `.kb/triggers/release-verify-on-publish.yaml` в Studio через **Workflows -> Triggers** (с предпросмотром и подтверждением оператора). Если в `.kb/workflows/release-verify.yaml` указать `on: { manual: false }`, пайплайн будет запускаться только автоматическими триггерами; при `on: { manual: true }` работают и ручной старт, и события.
+
+## 4. Проверьте статус и логи шагов
+
+<Tabs syncKey="workflow-verify">
+  <Tab label="Проверка через CLI">
+    Проверьте статус запуска и логи шагов по `<runId>`, полученному от `kb workflow run`:
+
+    <CommandExamples command="workflow runs status" />
+
+    <CommandExamples command="workflow runs logs" />
+
     ```bash
-    kb workflow create
+    kb workflow runs view <runId>
     ```
-    Появится `.kb/workflows/hello.yml` с ручным воркфлоу `hello` и шагом `builtin:shell` (`echo hello-workflow`).
-  </Step>
-  <Step title="Проверьте YAML">
-    ```bash
-    kb workflow lint
-    ```
-    При валидной спецификации команда завершается с кодом `0`.
-  </Step>
-  <Step title="Запустите и откройте результат">
-    ```bash
-    kb workflow run --workflow-id=hello
-    kb workflow runs view <run-id>
-    ```
-    Подставьте ID из вывода `kb workflow run`. Итоговый статус станет `success`, в выводе шага будет `hello-workflow`.
-  </Step>
-</Steps>
 
-## История, статус и логи
-
-<CommandExamples command="workflow runs list" />
-
-<CommandExamples command="workflow runs status" />
-
-<CommandExamples command="workflow runs logs" />
-
-Запрос несуществующего ID вернёт `KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND` и подсказку: `Run "kb workflow runs list" to inspect available runs.`
-
-<AgentTask title="Создать и проверить стартовый воркфлоу" verify="kb workflow lint">
-Убедись, что проект зарегистрирован (`kb project show` или `kb project add .`). Выполни `kb workflow create`, проверь файл командой `kb workflow lint`, запусти `kb workflow run --workflow-id=hello` и проверь, что `kb workflow runs view <run-id>` показывает `success` и строку `hello-workflow`.
-</AgentTask>
+    У завершённого запуска отображается `status: "success"`, сохранённый набор `inputs` (`{"tag":"v0.4.0","environment":"staging","dryRun":true}`) и строка `Checking tag v0.4.0 for staging` в логе задачи `lint-notes`. Несуществующий идентификатор запуска завершается ненулевым кодом `KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND` с подсказкой выполнить `kb workflow runs list`.
+  </Tab>
+  <Tab label="Промпт для агента">
+    <AgentTask title="Проверить и запустить Workflow release-verify" verify="kb workflow lint">
+      Убедись, что текущий репозиторий зарегистрирован (`kb project list`). Создай `.kb/workflows/release-verify.yaml` с `on: { manual: true }`, типизированными входами `tag` и `environment` и параллельными задачами `lint-notes` и `test-package`. Проверь схему через `kb workflow lint`, запусти тестовый прогон `kb workflow run --workflow-id=release-verify --input='{"tag":"v0.4.0","environment":"staging","dryRun":true}'` и выведи логи через `kb workflow runs logs <runId>`.
+    </AgentTask>
+  </Tab>
+</Tabs>

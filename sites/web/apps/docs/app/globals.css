@@ -1,101 +1,113 @@
-/* ─── Design tokens — light (aligned with KB Labs site-tokens) ──────── */
+/* ─── Design tokens — light (KB Labs Studio neutral paper & hairline system) */
 :root {
-  --bg: #f4f5f7;
-  --bg-rgb: 244 245 247;
+  color-scheme: light;
+  --bg: #fafafa;
+  --bg-rgb: 250 250 250;
   --surface: #ffffff;
-  --fg: #0f1115;
-  --fg-muted: #5c616d;
-  --fg-subtle: #7a8394;
-  --line: #d9dde6;
-  --line-strong: #c4cad8;
-  --accent: #0c66ff;
-  --accent-hover: #0052d9;
+  --surface-subtle: #f4f4f5;
+  --surface-hover: #eceef0;
+  --surface-glass: rgba(250, 250, 250, 0.9);
+  --fg: #09090b;
+  --fg-muted: #52525b;
+  --fg-subtle: #71717a;
+  --fg-inverse: #ffffff;
+  --line: rgba(9, 9, 11, 0.08);
+  --line-strong: rgba(9, 9, 11, 0.16);
+  --accent: #09090b;
+  --accent-hover: #27272a;
+  --focus-ring: rgba(9, 9, 11, 0.32);
 
   /* Inline code */
-  --code-bg: #eef0f5;
-  --code-border: #d9dde6;
-  --code-fg: #1f2937;
+  --code-bg: #f4f4f5;
+  --code-border: rgba(9, 9, 11, 0.09);
+  --code-fg: #18181b;
 
   /* Code blocks */
   --code-block-bg: #ffffff;
-  --code-block-toolbar-bg: #f6f7f9;
-  --code-block-border: #d9dde6;
-  --code-block-toolbar-border: #d9dde6;
-  --code-block-lang: #6a7385;
-  --code-block-btn: #525b6d;
-  --code-block-btn-border: #d4dae4;
-  --code-block-btn-hover-bg: #ebeef4;
-  --code-block-highlight-line: rgba(12, 102, 255, 0.08);
-  --code-block-highlight-bar: #0c66ff;
+  --code-block-toolbar-bg: #f6f6f7;
+  --code-block-border: rgba(9, 9, 11, 0.09);
+  --code-block-toolbar-border: rgba(9, 9, 11, 0.07);
+  --code-block-lang: #71717a;
+  --code-block-btn: #52525b;
+  --code-block-btn-border: rgba(9, 9, 11, 0.12);
+  --code-block-btn-hover-bg: #eceef0;
+  --code-block-highlight-line: rgba(9, 9, 11, 0.045);
+  --code-block-highlight-bar: #09090b;
 
-  /* Callouts */
-  --callout-info-bg: #eff6ff;
-  --callout-info-border: #3b82f6;
-  --callout-info-fg: #1e40af;
-  --callout-warning-bg: #fffbeb;
-  --callout-warning-border: #f59e0b;
-  --callout-warning-fg: #92400e;
-  --callout-tip-bg: #f0fdf4;
-  --callout-tip-border: #22c55e;
-  --callout-tip-fg: #166534;
-  --callout-danger-bg: #fef2f2;
-  --callout-danger-border: #ef4444;
-  --callout-danger-fg: #991b1b;
+  /* Callouts — calm monochrome surfaces, subtle edge indicator only */
+  --callout-info-bg: #ffffff;
+  --callout-info-border: rgba(9, 9, 11, 0.22);
+  --callout-info-fg: #52525b;
+  --callout-tip-bg: #ffffff;
+  --callout-tip-border: #09090b;
+  --callout-tip-fg: #3f3f46;
+  --callout-warning-bg: #ffffff;
+  --callout-warning-border: #d97706;
+  --callout-warning-fg: #3f3f46;
+  --callout-danger-bg: #ffffff;
+  --callout-danger-border: #dc2626;
+  --callout-danger-fg: #3f3f46;
 
   /* Docs layout */
-  --docs-header-height: 56px;
-  --docs-sidebar-width: 260px;
-  --docs-toc-width: 228px;
+  --docs-header-height: 54px;
+  --docs-sidebar-width: 248px;
+  --docs-toc-width: 224px;
   --docs-content-max: 760px;
   --docs-content-wide: 920px;
 }
 
-/* ─── Design tokens — dark (aligned with KB Labs site-tokens / kblabs.ru) */
+/* ─── Design tokens — dark (KB Labs Studio obsidian & neutral graphite) ── */
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #09090b;
   --bg-rgb: 9 9 11;
   --surface: #0f1014;
-  --fg: #e6eaf4;
-  --fg-muted: #8b98ad;
-  --fg-subtle: #5c677a;
-  --line: #1e2535;
-  --line-strong: #2c3650;
-  --accent: #3a82f6;
-  --accent-hover: #60a5fa;
+  --surface-subtle: #15161c;
+  --surface-hover: #1c1e26;
+  --surface-glass: rgba(9, 9, 11, 0.88);
+  --fg: #eceef4;
+  --fg-muted: #949ba8;
+  --fg-subtle: #68707e;
+  --fg-inverse: #09090b;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --accent: #eceef4;
+  --accent-hover: #ffffff;
+  --focus-ring: rgba(236, 238, 244, 0.36);
 
-  --code-bg: #131620;
-  --code-border: #1e2535;
-  --code-fg: #d6deed;
+  /* Inline code — calm graphite chip without blue tint */
+  --code-bg: rgba(255, 255, 255, 0.055);
+  --code-border: rgba(255, 255, 255, 0.09);
+  --code-fg: #e4e6ed;
 
   /* Callouts */
-  --callout-info-bg: rgba(59, 130, 246, 0.1);
-  --callout-info-border: #3b82f6;
-  --callout-info-fg: #93c5fd;
-  --callout-warning-bg: rgba(245, 158, 11, 0.1);
-  --callout-warning-border: #f59e0b;
-  --callout-warning-fg: #fcd34d;
-  --callout-tip-bg: rgba(34, 197, 94, 0.1);
-  --callout-tip-border: #22c55e;
-  --callout-tip-fg: #86efac;
-  --callout-danger-bg: rgba(239, 68, 68, 0.1);
+  --callout-info-bg: #0f1014;
+  --callout-info-border: rgba(255, 255, 255, 0.24);
+  --callout-info-fg: #949ba8;
+  --callout-tip-bg: #0f1014;
+  --callout-tip-border: #eceef4;
+  --callout-tip-fg: #c8cdd8;
+  --callout-warning-bg: #0f1014;
+  --callout-warning-border: #d97706;
+  --callout-warning-fg: #c8cdd8;
+  --callout-danger-bg: #0f1014;
   --callout-danger-border: #ef4444;
-  --callout-danger-fg: #fca5a5;
+  --callout-danger-fg: #c8cdd8;
 
   /* Code blocks */
-  --code-block-bg: #0f1014;
-  --code-block-toolbar-bg: #141720;
-  --code-block-border: #1e2535;
-  --code-block-toolbar-border: #1e2535;
-  --code-block-lang: #7a879d;
-  --code-block-btn: #9aa7bd;
-  --code-block-btn-border: #252e42;
-  --code-block-btn-hover-bg: #1a2130;
-  --code-block-highlight-line: rgba(58, 130, 246, 0.12);
-  --code-block-highlight-bar: #3a82f6;
+  --code-block-bg: #0c0d10;
+  --code-block-toolbar-bg: #111217;
+  --code-block-border: rgba(255, 255, 255, 0.085);
+  --code-block-toolbar-border: rgba(255, 255, 255, 0.07);
+  --code-block-lang: #68707e;
+  --code-block-btn: #949ba8;
+  --code-block-btn-border: rgba(255, 255, 255, 0.12);
+  --code-block-btn-hover-bg: rgba(255, 255, 255, 0.07);
+  --code-block-highlight-line: rgba(255, 255, 255, 0.05);
+  --code-block-highlight-bar: #eceef4;
 }
 
 /* ─── Shiki dual-theme ───────────────────────────────────────────────── */
-/* rehype-pretty-code sets data-theme on <pre>, tokens get --shiki-* inline vars */
 html[data-theme="light"] pre[data-theme] span {
   color: var(--shiki-light) !important;
   background-color: var(--shiki-light-bg) !important;
@@ -122,7 +134,7 @@ html {
 
 body {
   font-family: var(--font-body), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  font-size: 0.9375rem;
+  font-size: 0.90625rem;
   line-height: 1.65;
   color: var(--fg);
   background: var(--bg);
@@ -131,18 +143,18 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: 4px;
 }
 
 @keyframes kbFadeRise {
-  from { opacity: 0; transform: translateY(4px); }
+  from { opacity: 0; transform: translateY(3px); }
   to   { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes kbPop {
-  0%   { transform: scale(0.84); }
+  0%   { transform: scale(0.86); }
   100% { transform: scale(1); }
 }
 
@@ -162,49 +174,49 @@ a {
   text-decoration: none;
 }
 
-/* ─── Prose ─────────────────────────────────────────────────────────── */
+/* ─── Prose (aligned with KB Labs Studio typographic scale) ─────────── */
 .prose {
   color: var(--fg);
 }
 
 .prose h1 {
   font-family: var(--font-heading), var(--font-body), sans-serif;
-  font-size: 2rem;
-  font-weight: 700;
-  letter-spacing: -0.028em;
-  line-height: 1.2;
-  margin-bottom: 0.75rem;
+  font-size: 1.625rem;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.24;
+  margin-bottom: 0.5rem;
   color: var(--fg);
 }
 
 .prose h2 {
   font-family: var(--font-heading), var(--font-body), sans-serif;
-  font-size: 1.3125rem;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  line-height: 1.3;
-  margin-top: 2.5rem;
-  margin-bottom: 0.75rem;
+  font-size: 1.1875rem;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  line-height: 1.32;
+  margin-top: 2.25rem;
+  margin-bottom: 0.65rem;
   padding-top: 1.25rem;
-  border-top: 1px solid color-mix(in oklab, var(--line) 65%, transparent);
+  border-top: 1px solid var(--line);
   color: var(--fg);
   scroll-margin-top: calc(var(--docs-header-height) + 1.5rem);
 }
 
 .prose > h2:first-of-type {
-  margin-top: 1.75rem;
+  margin-top: 1.5rem;
   padding-top: 0;
   border-top: none;
 }
 
 .prose h3 {
   font-family: var(--font-heading), var(--font-body), sans-serif;
-  font-size: 1.03125rem;
+  font-size: 0.96875rem;
   font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 1.35;
-  margin-top: 1.75rem;
-  margin-bottom: 0.5rem;
+  letter-spacing: -0.012em;
+  line-height: 1.38;
+  margin-top: 1.5rem;
+  margin-bottom: 0.45rem;
   color: var(--fg);
   scroll-margin-top: calc(var(--docs-header-height) + 1.5rem);
 }
@@ -212,19 +224,19 @@ a {
 .prose p {
   color: var(--fg);
   line-height: 1.65;
-  margin-bottom: 1rem;
+  margin-bottom: 0.9rem;
 }
 
 .prose ul,
 .prose ol {
   color: var(--fg);
   line-height: 1.65;
-  padding-left: 1.5rem;
-  margin-bottom: 1rem;
+  padding-left: 1.375rem;
+  margin-bottom: 0.95rem;
 }
 
 .prose li {
-  margin-bottom: 0.3rem;
+  margin-bottom: 0.28rem;
 }
 
 .prose li::marker {
@@ -236,24 +248,26 @@ a {
   font-weight: 600;
 }
 
+/* Editorial monochrome links: crisp ink + hairline underline */
 .prose a {
-  color: var(--accent);
+  color: var(--fg);
+  font-weight: 500;
   text-decoration: underline;
-  text-decoration-color: color-mix(in oklab, var(--accent) 35%, transparent);
+  text-decoration-color: var(--line-strong);
   text-underline-offset: 3px;
-  transition: text-decoration-color 0.12s, color 0.12s;
+  transition: text-decoration-color 0.12s ease, color 0.12s ease;
 }
 
 .prose a:hover {
-  color: var(--accent-hover);
-  text-decoration-color: var(--accent-hover);
+  color: var(--fg);
+  text-decoration-color: var(--fg);
 }
 
 .prose blockquote {
-  border-left: 3px solid var(--line-strong);
-  padding: 0.25rem 0 0.25rem 1rem;
+  border-left: 2px solid var(--line-strong);
+  padding: 0.2rem 0 0.2rem 0.95rem;
   color: var(--fg-muted);
-  margin: 1.25rem 0;
+  margin: 1.15rem 0;
 }
 
 .prose .callout p:last-child,
@@ -264,15 +278,38 @@ a {
 /* Inline code */
 .prose :not(pre) > code {
   font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
-  font-size: 0.84em;
+  font-size: 0.835em;
   background: var(--code-bg) !important;
   border: 1px solid var(--code-border);
   border-radius: 5px;
-  padding: 0.12em 0.38em;
+  padding: 0.11em 0.36em;
   color: var(--code-fg) !important;
 }
 
 /* Block code — handled entirely by CodeBlock component */
+.prose figure[data-rehype-pretty-code-figure] {
+  margin: 0;
+}
+
+.prose figcaption[data-rehype-pretty-code-title] {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--fg);
+  background: var(--code-block-toolbar-bg);
+  border: 1px solid var(--code-block-border);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  padding: 0.45rem 0.875rem;
+  margin-top: 1.15rem;
+}
+
+.prose figcaption[data-rehype-pretty-code-title] + div {
+  margin-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
 .prose pre {
   margin: 0;
   padding: 0;
@@ -292,31 +329,32 @@ a {
 .prose hr {
   border: none;
   border-top: 1px solid var(--line);
-  margin: 2rem 0;
+  margin: 1.75rem 0;
 }
 
 .prose table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.875rem;
-  margin: 1.5rem 0;
+  font-size: 0.84375rem;
+  font-variant-numeric: tabular-nums;
+  margin: 1.25rem 0;
 }
 
 .prose th {
   text-align: left;
   font-weight: 500;
-  color: var(--fg-muted);
+  color: var(--fg-subtle);
   background: transparent;
-  border-bottom: 1px solid var(--line);
-  padding: 0.65rem 0.75rem 0.65rem 0;
-  font-size: 0.8125rem;
+  border-bottom: 1px solid var(--line-strong);
+  padding: 0.55rem 0.75rem 0.55rem 0;
+  font-size: 0.78125rem;
 }
 
 .prose td {
   border-bottom: 1px solid var(--line);
-  padding: 0.7rem 0.75rem 0.7rem 0;
+  padding: 0.625rem 0.75rem 0.625rem 0;
   color: var(--fg-muted);
-  font-size: 0.875rem;
+  font-size: 0.84375rem;
   vertical-align: top;
 }
 
@@ -326,4 +364,12 @@ a {
 
 .prose tr:last-child td {
   border-bottom: 1px solid var(--line);
+}
+
+@media (max-width: 760px) {
+  .prose table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }

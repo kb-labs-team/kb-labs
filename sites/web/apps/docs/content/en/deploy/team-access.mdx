@@ -1,25 +1,32 @@
 ---
 title: "Team Mode & Access (secured)"
-description: "Turn on secured mode, invite teammates, lock down private repositories, connect OIDC SSO, and issue scoped agent tokens in Studio or CLI."
-updatedAt: "2026-12-26"
-order: 3
+description: "Configure secured Gateway authentication, built-in RBAC roles, browser-operator assurance, kbl_pat_* agent tokens, and kbl_app_* Platform Apps."
+updatedAt: "2027-01-02"
+order: 2
 caseRefs: ["S-103", "S-362", "S-400", "S-406", "S-413", "S-430", "S-431", "S-433"]
-keywords: ["secured mode", "team mode", "rbac", "oidc", "invites", "kbl_pat", "owner recovery"]
+keywords: ["secured mode", "rbac", "system:owner", "kbl_pat", "kbl_app", "owner-reauthenticated", "invites"]
 ---
 
-Team mode turns on **`secured`** authentication: logins, invites, project-level access controls, SSO/OIDC, and stricter defaults for MCP and plugins. You manage almost everything right inside Studio.
+<ContextPassport
+  appliesTo="Team · Enterprise"
+  role="system:owner / org-admin"
+  apiKey="Not required"
+  prerequisites="Running secured Gateway (/en/deploy/cloud-and-vps)"
+/>
 
-## 1. Enable `secured` mode
+`secured` mode enforces authenticated logins, organization and project RBAC, outbound MCP target restrictions, and strict separation between human operators, coding agents, and backend service credentials.
 
-If you installed with `kb-create install --preset team-gateway --no-open`, `secured` mode is already enabled. To turn it on manually in `kb.config.jsonc` (or `kb.config.override.json`):
+## Bootstrap `secured` Mode
 
-```jsonc
+`kb-create install --preset team-gateway --no-open` enables `secured` mode automatically. To configure `.kb/kb.config.jsonc` or `/app/.kb/kb.config.override.json` directly:
+
+```jsonc title=".kb/kb.config.jsonc"
 {
-  "platform": { "deployment": { "topology": "team" } },
+  "platform": { "deployment": { "topology": "cloud" } },
   "gateway": {
     "access": { "mode": "secured" },
     "auth": {
-      "enabled": true,
+      "cookieSecure": true,
       "bootstrap": { "tenantId": "acme", "adminEmail": "owner@acme.com" },
       "provisioning": { "mode": "invite-only" }
     }
@@ -27,99 +34,112 @@ If you installed with `kb-create install --preset team-gateway --no-open`, `secu
 }
 ```
 
-Set `GATEWAY_INTERNAL_SECRET`, `GATEWAY_JWT_SECRET`, and `GATEWAY_BOOTSTRAP_ADMIN_PASSWORD` in your environment before starting. (Plain-HTTP local dev only: set `AUTH_COOKIE_SECURE=false`.)
+Set `GATEWAY_JWT_SECRET`, `GATEWAY_INTERNAL_SECRET`, and `GATEWAY_BOOTSTRAP_ADMIN_PASSWORD` in your service environment before first boot, then verify:
 
-## 2. Invite teammates & assign roles
+```bash
+curl -fsS https://kb.acme.com/auth/providers
+```
+
+Expected output returns HTTP `200` listing `email-password` in `providers` with zero secret values.
+
+## Built-In RBAC Roles
+
+Every protected call is evaluated against an authoritative `policyRevision` across organization and project scopes:
+
+| Role | Scope | Permissions & Ceiling |
+| --- | --- | --- |
+| `system:owner` | Org | Immutable root authority (`*` on Caller RBAC); sole role managing `authProvider` packages, Owner recovery, and ownership transfer |
+| `org-admin` | Org | Full org, project, Marketplace, adapter, and quota administration except `auth:providers:manage` and Owner mutations (`409 KB_AUTH_OWNER_PROTECTED`) |
+| `org-member` | Org | View organization-visible projects (inherits `defaultProjectRoleId`, default `developer`), manage own account/PATs, read Activity Center |
+| `guest` | Org | Zero inherited project access; sees only explicitly assigned projects |
+| `project-admin` | Project | Manage project members, visibility (`organization` vs `private`), `AutomationGrant` triggers, shared plugin settings, workflows, approvals, and project quotas |
+| `developer` | Project | Default project role; read/write workflows, run permitted plugins and MCP tools, edit personal `userOverridable` settings, run storage cleanup |
+| `viewer` | Project | Read-only access to projects, workflows, logs, and status |
 
 <StudioScreen
   id="admin-users"
   route="/admin/users"
   title="Team Users, Invites & Roles"
   layout="table"
-  highlights="Member list with organization roles and active status|Invite links without pre-shared passwords (/admin/invites)|Editable role matrix and plugin capability catalog (/admin/roles)"
-  caption="Manage people and roles in Administration → Access."
+  highlights="Member directory with organization roles and status|Single-use invite links without shared passwords (/admin/invites)|Role permission matrix and plugin access toggles (/admin/roles)"
+  caption="Manage members, single-use invites, and role matrices in Administration → Access."
 />
 
-<Tabs syncKey="interface">
-  <Tab label="Studio">
-    - **Invite people:** open **Administration → Access → Invites** (`/admin/invites`), pick a starting role, and send the single-use activation link.
-    - **Manage roles:** open **Administration → Access → Roles** (`/admin/roles`) to customize role permissions, including granular plugin access.
-    - **Review members:** disable or update organization roles at **Administration → Access → Users** (`/admin/users`).
-  </Tab>
-  <Tab label="CLI">
-    Sign in with SSO or headless device flow, then mint scoped tokens for agents or CI:
+IAM mutations enforce a **Transactional Privilege Ceiling**: an admin may grant, remove, or edit only permissions that are a subset (`⊆`) of their own pre-mutation authority in that scope (`403 KB_AUTH_PRIVILEGE_ESCALATION` otherwise).
+
+## Credentials & Assurance Boundaries
+
+KB Labs separates human sessions from machine credentials so an agent token cannot escalate privileges or approve its own changes:
+
+| Principal | Mechanism / Prefix | Allowed Operations | Hard Denials (`403 KB_AUTH_FORBIDDEN`) |
+| --- | --- | --- | --- |
+| `browser-operator` | `SameSite=Strict` `HttpOnly` cookie + `Origin` + `X-CSRF-Token` | Studio UI, IAM mutations, adapter restarts, `operatorOnly` approvals, own PAT/session management | Owner & `authProvider` changes without `owner-reauthenticated` |
+| `cli-session` | `kb auth login` human JWT | CLI commands within RBAC, own PAT/session management (`kb auth tokens`) | IAM mutations and `operatorOnly` approvals |
+| Personal Access Token (`pat`) | `kbl_pat_*` | External MCP clients, headless CLI (`KB_API_TOKEN`), CI bounded by `ownerAuthority ∩ tokenScope` | IAM/token mutations, `operatorOnly` approvals, `/api/v1/llm/chat/completions` |
+| Platform App (`platform-app`) | `APP_ID` + `kbl_app_*` | Backend calls to `POST /api/v1/llm/chat/completions`, `/platform/v1/:adapter/:method`, `/telemetry/v1/*`, `GET /platform/v1/quotas/self` | Admin/Studio APIs, `/api/v1/projects/*`, `/auth/*`, `/api/v1/execute` |
+
+### Issue Invites, `kbl_pat_*` Tokens, and `kbl_app_*` Apps
+
+<Tabs syncKey="credential-flow">
+  <Tab label="Invites & kbl_pat_*">
+    Create a single-use invite at **Administration → Access → Invites** (`/admin/invites`). After activating their account, a developer mints a scoped `kbl_pat_*` token:
 
     ```bash
-    kb auth login --sso --provider corp-oidc --gateway-url https://kb.example.com
-    kb auth login --device --provider corp-oidc --gateway-url https://kb.example.com
-
-    kb auth tokens --name codex-backend --project prj_example --role developer --purpose mcp --expires-in-days 30
+    kb auth login --gateway-url https://kb.acme.com --email dev@acme.com
+    kb auth tokens --name "claude-payments" --project prj_payments --role developer --purpose mcp --expires-in-days 30 --json
     ```
+
+    Expected JSON output prints the raw `kbl_pat_*` token once alongside `tokenId`, `allowedProjectIds: ["prj_payments"]`, and `expiresAt`.
+  </Tab>
+  <Tab label="Platform Apps (kbl_app_*)">
+    Mint a `kbl_app_*` service credential in **Administration → Platform → Apps** (`/admin/platform/apps`) or via `POST /auth/apps` (`platform-settings:write` + CSRF):
+
+    ```bash
+    curl -fsS -X POST https://kb.acme.com/auth/apps \
+      -H "Cookie: kb_access=$KB_ACCESS; kb_csrf=$KB_CSRF" \
+      -H "Origin: https://kb.acme.com" \
+      -H "X-CSRF-Token: $KB_CSRF" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "Checkout Service",
+        "projectId": "prj_payments",
+        "permissions": { "platform": { "llm": { "models": ["gpt-4o-mini"] }, "cache": ["cache:checkout:*"] } }
+      }'
+    ```
+
+    Expected `201 Created` response returns `appId` and the one-time `kbl_app_*` secret (see [Call KB Labs from Your App](/en/build/call-from-your-app)).
   </Tab>
 </Tabs>
 
-### Built-in roles
+### `owner-reauthenticated` Step-Up
 
-| Role | Scope | What it grants |
-| --- | --- | --- |
-| `system:owner` | Org | Full immutable access; sole role that manages Auth Providers and Owner recovery. |
-| `org-admin` | Org | All platform permissions except `auth:providers:manage`. |
-| `org-member` | Org | View org projects, manage own account, read Activity Center. |
-| `guest` | Org | Only explicitly granted projects. |
-| `project-admin` | Project | Manage members, automations, plugins, workflows, and approvals. |
-| `developer` *(default)* | Project | Read/write projects and workflows, read plugins, use Activity Center. |
-| `viewer` | Project | Read-only access. |
+Installing or modifying an `authProvider`, updating Owner recovery settings, or transferring ownership requires **`owner-reauthenticated`** assurance: an Owner browser session reauthenticated within 10 minutes (or `kb auth login --step-up`). Secondary `org-admin` callers receive `409 KB_AUTH_OWNER_PROTECTED`.
 
-## 3. Lock down private repositories
-
-By default, projects are visible to your organization. To restrict a sensitive repository to specific people:
+## Private Project Visibility
 
 <StudioScreen
   id="project-access"
   route="/projects/:projectId/access"
   title="Project Access & Visibility"
   layout="split"
-  highlights="Switch between Organization and Private visibility|Explicit member roles and exclusions (overrides default developer role)|Immediate effect without restarting kb-host"
-  caption="Configure per-project access inside Project Settings → Access."
+  highlights="Switch visibility between Organization and Private|Explicit member overrides and exclusions (blockIdpSync)|Applies immediately via policyRevision without restarting kb-host"
+  caption="Restrict repository visibility and project roles in Project Settings → Access."
 />
 
-Open **Project Settings → Access** (`/projects/:projectId/access`), switch visibility to **Private** (or membership to **Explicit**), and assign only the teammates who should see it.
+Switching a repository to **Private** (`mode: "explicit"`) in `/projects/:projectId/access` increments `policyRevision` immediately and closes unauthorized active WebSocket or SSE streams within 1 second.
 
-## 4. Connect SSO / OIDC
+## What Changes Automatically in `secured` Mode
 
-Built-in `email-password` works out of the box. Add corporate OIDC right under `gateway.auth.providers`:
-
-```jsonc
-"corp-oidc": {
-  "type": "oidc",
-  "issuer": "https://idp.acme.com",
-  "clientId": "kb-labs-studio",
-  "clientSecretEnv": "OIDC_CLIENT_SECRET",
-  "scopes": ["openid", "email", "profile"],
-  "pkce": true
-}
-```
-
-External adapters (SAML 2.0, LDAP/AD, Trusted Proxy) plug into the same `providers` block and automatically go through integrity and 7-day release-age checks.
-
-## What changes automatically in `secured` mode
-
-| Area | `local` | `secured` |
+| Area | `local` Mode | `secured` Mode |
 | --- | --- | --- |
-| Login & bind | Auto-owner on `127.0.0.1` | Login required; default bind `0.0.0.0` |
-| Outbound MCP | `stdio` and local HTTP allowed | **`stdio` blocked**; HTTPS only; private/metadata IPs blocked |
-| Personal MCP servers | Enabled by default | Off by default (toggle in `/admin/platform/mcp`) |
-| Plugin UI bundles | Static public assets | Authenticated (`plugin:<id>:access`) |
-| Local-path plugin install | Allowed | Blocked outside `local` topology (`403` on `/api/v1/plugins/link`) |
-| Marketplace visibility & trust | Auto-owner | `marketplace:read` to view UI/API, `marketplace:trust` to grant/revoke trust, `platform-settings:write` for Registry sources |
-| Per-tenant rate limit | Off | On (`600 rpm`) |
+| Bind & login | `127.0.0.1`, auto `local-admin` | `0.0.0.0` behind TLS, login required |
+| Studio local CLI runners (`codex`, `claude`, `agy`) | Enabled using local developer login | Disabled (`403`); connect external CLI agents via MCP |
+| Outbound `useMcp()` | `stdio` and local HTTP allowed | `stdio` blocked; HTTPS only; private/metadata IPs blocked + DNS pinning |
+| Personal user MCP servers | Enabled by default | Off by default (toggle in `/admin/platform/mcp`) |
+| Local-path plugins (`--link` / `--dev-path`) | Allowed | Blocked (`403` on `/api/v1/plugins/link`) |
+| Plugin UI bundles | Public static assets | Authenticated (`plugin:<id>:access`) |
+| Per-tenant HTTP rate limit | Off | Enabled (`600 rpm` default) |
 
-## Owner recovery
+## Hand Teammates the Onboarding Link
 
-If all Owner sessions are lost, generate a single-use 15-minute recovery code on the server:
-
-```bash
-kb-create doctor --recover --email owner@acme.com --yes --platform-root /srv/kb-labs
-```
-
-Open `/recover` in Studio (or run `kb auth recover --code-stdin < .kb/recovery/owner-recovery.code`) to regain access.
+Once invites are sent, share **[Join a Team Server](/en/use/join-team-server)** with your team so each developer signs in, sets `KB_MCP_TOKEN`, and connects their coding agent in two minutes. For OIDC, Trusted Proxy, and `/admin/audit`, see [SSO, Private Perimeter & Audit](/en/deploy/sso-and-audit).

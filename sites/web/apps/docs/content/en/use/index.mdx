@@ -1,26 +1,50 @@
 ---
 title: "Use KB Labs"
-description: "Install KB Labs locally with kb-create presets and explore the core day-to-day workflows."
-updatedAt: "2026-12-25"
-order: 1
-caseRefs: ["S-348", "S-350", "S-016", "S-364", "S-351"]
-keywords: ["kb labs", "local setup", "mcp", "developer workflows"]
+description: "Choose your starting path for Solo local setup, joining a Team server, or deploying a self-hosted Gateway, and explore the Core 4 plugins and Marketplace add-ons."
+updatedAt: "2027-01-02"
+order: 0
+caseRefs: ["S-348", "S-413", "S-492", "S-364", "S-351"]
+keywords: ["kb labs", "local setup", "join team server", "mcp", "studio agents", "workflows"]
 ---
 
-KB Labs runs locally on macOS or Linux using SQLite and filesystem defaults, so you can start without Docker or a cloud account.
+KB Labs gives your coding agents and repositories one governed runtime, project-scoped MCP catalog, and Studio workspace. It starts locally on SQLite and filesystem defaults without Docker or a cloud account, and scales to a shared Team or Enterprise server when multiple engineers need RBAC, audit logs, and central LLM credentials.
 
-## Core guides
+## Why KB Labs
 
-| Guide | What it covers |
-| --- | --- |
-| [Quick Start](/en/use/quick-start) | Preset install with optional API keys and connecting an existing Git repository without adding `.kb/`. |
-| [Plugins & MCP](/en/use/plugins-and-mcp) | Five official plugins from Marketplace, one local MCP endpoint, change proposals, and personal connections. |
-| [Mind RAG Search](/en/use/mind-and-review) | Local vector search and grounded Q&A on SQLite. |
-| [Controlled Studio Agent](/en/use/studio-agent) | Isolated worktree chats with Ask approvals, Skills, MCP allowlists, and `AGENTS.md`. |
-| [Workflows, Commit & Releases](/en/use/workflows-and-releases) | Commit plans, release templates, parameterized workflows, and Activity Center approvals. |
+When multiple coding agents, repositories, or teammates share tools, KB Labs puts one governed layer in front of them: project-scoped MCP endpoints (`kbl_pat_*`), zero-footprint Git repo registration (no `.kb/` committed inside user repos), YAML workflows with human approvals, and budget guardrails. It runs locally on SQLite (`kb-create`), as **8 official GHCR containers (`Docker Compose` / `Kubernetes Helm`)**, or across outbound `kb-host-agent` worker nodes. See [Architecture: Why & When](/en/architecture) for the full comparison.
 
-## Operations and setup
+## Choose how you are starting
 
-- [Installation & Presets](/en/use/installation) covers the 5 `kb-create` presets, non-interactive installs, updates, rollback, and installer error codes.
-- [Projects & Context](/en/use/projects) explains multi-repo registration and isolation across CLI, Studio, and MCP.
-- [Settings & Diagnostics](/en/use/settings-and-diagnostics) covers plugin settings (`/marketplace/settings`), staged adapter configuration with async host restart (`/admin/platform/adapters`), `kb-create doctor`, and redacted logs.
+| Path | Time & credentials | When to pick it | Start here |
+| --- | --- | --- | --- |
+| **Solo on your laptop** | ~3–5 min, 0 API keys | Install locally on macOS or Linux, register a Git repo without adding `.kb/`, and connect Claude Code, Codex, Cursor, Gemini CLI, or Antigravity (AGY). | [Quick Start](/en/use/quick-start) |
+| **Join an existing Team server** | ~2 min, 0 personal provider keys | Your team admin already deployed a `secured` Gateway and sent you a Studio URL. Mint a `kbl_pat_*` token, sign in from CLI, and connect remote MCP. | [Join a Team Server](/en/use/join-team-server) |
+| **Deploy a Team or Enterprise server** | Operator setup | Provision a self-hosted **Linux VPS (`kb-create`), Docker Compose (`GHCR`), or Kubernetes (`Helm`)** stack with TLS, RBAC, and central secrets. | [Deploy & Scale](/en/deploy) |
+
+## Core 4 default bundle
+
+The `ai-control-plane` preset installs four core plugins so Studio, project MCP, workflows, and local telemetry work right after installation:
+
+| Package | API key required? | What it provides | Guide |
+| --- | --- | --- | --- |
+| `@kb-labs/agents` | Not required in `local` mode with verified CLI runners (`codex`, `claude`, `agy`); LLM key required for `Native` runner | Project-scoped Studio Agent chats, isolated Git worktrees, `Ask \| Auto \| Full` tool approval policies, and `kb agent run`. | [Studio Agent](/en/use/studio-agent) |
+| `@kb-labs/workflow-studio` | Not required | Declarative YAML workflow runs, Visual Workflow Studio DAG inspector, triggers, schedules, and Activity Center approvals. | [Workflows](/en/use/workflows) |
+| `@kb-labs/analytics` | Not required (`requires: []`) | Local SQLite execution telemetry, event browser, and optional model spend breakdowns across restarts. | [Settings & Diagnostics](/en/use/settings-and-diagnostics) |
+| `@kb-labs/mind` | **Required** (Embeddings provider, e.g. `OPENAI_API_KEY`) | Per-project hybrid vector and keyword search (`kb mind search`, `kb mind ask`, `kb mind map show`) on built-in SQLite. | [Semantic Code Search](/en/use/semantic-code-search) |
+
+## Official 3 Marketplace add-ons
+
+Install optional engineering workflows on demand from Studio Marketplace or `kb marketplace install`:
+
+| Package | API key required? | What it provides | Guide |
+| --- | --- | --- | --- |
+| `@kb-labs/quality` | Not required | Polyglot codebase anatomy, architectural zone boundaries, Tornhill file hotspots, and shrink-only debt ceilings (`ratchets`). | [Code Quality](/en/use/code-quality) |
+| `@kb-labs/release` | Not required for plans & checks (optional LLM for changelog narrative) | Monorepo version planning, pre-release checks, changelogs, release trains, and verified rollbacks. | [Release Automation](/en/use/release-automation) |
+| `@kb-labs/ops` | Not required | Container health, backup verification, and self-hosted VPS operations. | [Cloud & VPS Deployment](/en/deploy/cloud-and-vps) |
+
+## Platform foundations
+
+- [Installation & Presets](/en/use/installation): `kb-create` presets, declarative `--config` files, Day-2 updates, snapshots, rollback, and clean uninstall.
+- [Projects & Worktrees](/en/use/projects): zero-footprint repository registration, Git worktree resolution, and per-project runtime state isolation.
+- [Plugins & MCP](/en/use/plugins-and-mcp): 1-click external CLI MCP slots, Marketplace `PermissionDiffGate`, and governed outbound MCP proposals.
+- [Settings & Diagnostics](/en/use/settings-and-diagnostics): 8-layer configuration trace, personal spending guardrails (`kb quotas`), headless CI flags, `kb logs`, and `kb diag`.

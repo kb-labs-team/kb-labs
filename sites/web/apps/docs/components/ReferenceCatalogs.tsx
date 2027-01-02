@@ -77,7 +77,7 @@ function CopyTextButton({ text, label }: { text: string; label: string }) {
       title={label}
       aria-label={label}
     >
-      {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+      {copied ? <Check size={14} strokeWidth={1.75} aria-hidden="true" /> : <Copy size={14} strokeWidth={1.75} aria-hidden="true" />}
     </button>
   );
 }
@@ -128,7 +128,7 @@ export function CliReferenceCatalog({ groups }: { groups: CliGroup[] }) {
 
       <div className={s.toolbar}>
         <div className={s.searchBox}>
-          <Search size={15} className={s.searchIcon} aria-hidden="true" />
+          <Search size={14} strokeWidth={1.75} className={s.searchIcon} aria-hidden="true" />
           <input
             type="search"
             value={query}
@@ -139,7 +139,7 @@ export function CliReferenceCatalog({ groups }: { groups: CliGroup[] }) {
           />
           {query && (
             <button type="button" className={s.clearBtn} onClick={() => setQuery('')} aria-label={t('clearFilter')}>
-              <X size={14} aria-hidden="true" />
+              <X size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -277,7 +277,7 @@ export function PlatformErrorCatalog({ areas }: { areas: ErrorArea[] }) {
 
       <div className={s.toolbar}>
         <div className={s.searchBox}>
-          <Search size={15} className={s.searchIcon} aria-hidden="true" />
+          <Search size={14} strokeWidth={1.75} className={s.searchIcon} aria-hidden="true" />
           <input
             type="search"
             value={query}
@@ -288,7 +288,7 @@ export function PlatformErrorCatalog({ areas }: { areas: ErrorArea[] }) {
           />
           {query && (
             <button type="button" className={s.clearBtn} onClick={() => setQuery('')} aria-label={t('clearFilter')}>
-              <X size={14} aria-hidden="true" />
+              <X size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -417,7 +417,7 @@ export function SdkExportsCatalog({ packages }: { packages: SdkPackage[] }) {
 
       <div className={s.toolbar}>
         <div className={s.searchBox}>
-          <Search size={15} className={s.searchIcon} aria-hidden="true" />
+          <Search size={14} strokeWidth={1.75} className={s.searchIcon} aria-hidden="true" />
           <input
             type="search"
             value={query}
@@ -428,7 +428,7 @@ export function SdkExportsCatalog({ packages }: { packages: SdkPackage[] }) {
           />
           {query && (
             <button type="button" className={s.clearBtn} onClick={() => setQuery('')} aria-label={t('clearFilter')}>
-              <X size={14} aria-hidden="true" />
+              <X size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
         </div>

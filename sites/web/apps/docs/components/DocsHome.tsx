@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { ArrowRight, ArrowUpRight } from 'lucide-react';
 import { getFullDocsNavigation, type DocLocale } from '@/lib/resolved-docs';
-import { DocsBodyWrapper } from './DocsBodyWrapper';
+import { DocsBodyWrapper, DocsDrawerProvider } from './DocsBodyWrapper';
 import { DocsHeader } from './DocsHeader';
 import { DocsSidebar } from './DocsSidebar';
 import { InstallCommandBar } from './InstallCommandBar';
@@ -60,7 +60,7 @@ export async function DocsHome({ locale }: Props) {
     {
       cmd: 'kb mind index update',
       desc: t('workflows.mindIndex'),
-      href: `/${safeLocale}/use/mind-and-review`,
+      href: `/${safeLocale}/use/semantic-code-search`,
     },
     {
       cmd: 'kb scaffold run plugin',
@@ -68,7 +68,7 @@ export async function DocsHome({ locale }: Props) {
       href: `/${safeLocale}/build/first-plugin`,
     },
     {
-      cmd: 'kb-create install --preset team-gateway --no-open',
+      cmd: 'kb-create install --preset team-gateway',
       desc: t('workflows.deployTeam'),
       href: `/${safeLocale}/deploy/cloud-and-vps`,
     },
@@ -93,9 +93,10 @@ export async function DocsHome({ locale }: Props) {
   ];
 
   return (
-    <div className={layoutStyles.root}>
-      <DocsHeader locale={safeLocale} slug={[]} />
-      <DocsBodyWrapper sidebar={<DocsSidebar nav={allNav} />} toc={null} hasToc={false}>
+    <DocsDrawerProvider>
+      <div className={layoutStyles.root}>
+        <DocsHeader locale={safeLocale} slug={[]} />
+        <DocsBodyWrapper sidebar={<DocsSidebar nav={allNav} />} toc={null} hasToc={false}>
         <div className={s.home}>
           <header className={s.hero}>
             <h1 className={s.title}>{t('title')}</h1>
@@ -104,7 +105,7 @@ export async function DocsHome({ locale }: Props) {
             <div className={s.actionsRow}>
               <Link href={`/${safeLocale}/use/quick-start`} className={s.primaryBtn}>
                 <span>{t('primaryCta')}</span>
-                <ArrowRight size={15} aria-hidden="true" />
+                <ArrowRight size={14} strokeWidth={1.75} aria-hidden="true" />
               </Link>
               <OnboardAgentButton locale={safeLocale} />
             </div>
@@ -121,7 +122,7 @@ export async function DocsHome({ locale }: Props) {
                 <p className={s.roleDesc}>{role.desc}</p>
                 <span className={s.roleCta}>
                   <span>{role.cta}</span>
-                  <ArrowRight size={14} className={s.slideArrow} aria-hidden="true" />
+                  <ArrowRight size={14} strokeWidth={1.75} className={s.slideArrow} aria-hidden="true" />
                 </span>
               </Link>
             ))}
@@ -134,7 +135,7 @@ export async function DocsHome({ locale }: Props) {
                 <Link key={row.cmd} href={row.href} className={s.recipeRow}>
                   <code className={s.recipeCmd}>{row.cmd}</code>
                   <span className={s.recipeDesc}>{row.desc}</span>
-                  <ArrowRight size={14} className={s.recipeArrow} aria-hidden="true" />
+                  <ArrowRight size={14} strokeWidth={1.75} className={s.recipeArrow} aria-hidden="true" />
                 </Link>
               ))}
             </div>
@@ -151,7 +152,7 @@ export async function DocsHome({ locale }: Props) {
               >
                 <span className={s.endpointTop}>
                   <code className={s.endpointCode}>{ep.code}</code>
-                  <ArrowUpRight size={13} className={s.endpointIcon} aria-hidden="true" />
+                  <ArrowUpRight size={14} strokeWidth={1.75} className={s.endpointIcon} aria-hidden="true" />
                 </span>
                 <span className={s.endpointDesc}>{ep.desc}</span>
               </a>
@@ -160,5 +161,6 @@ export async function DocsHome({ locale }: Props) {
         </div>
       </DocsBodyWrapper>
     </div>
+    </DocsDrawerProvider>
   );
 }

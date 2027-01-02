@@ -1,48 +1,160 @@
 ---
 title: "First Workflow"
-description: "Create, lint, run, and inspect a local YAML workflow inside a registered KB Labs project."
-updatedAt: "2026-12-25"
+description: "Author a typed YAML workflow with parallel validation jobs, a human approval gate, and a plugin domain-event trigger, then verify runs from CLI or an agent."
+updatedAt: "2027-01-02"
 order: 2
 caseRefs: ["S-002", "S-006", "S-009", "S-351"]
-keywords: ["kb workflow create", "kb workflow lint", "kb workflow run", "yaml workflow"]
+keywords: ["kb workflow lint", "kb workflow run", "builtin:approval", "builtin:gate", "yaml workflow"]
 ---
 
-A workflow chains repeatable steps into one observable run with logs, inputs, and optional approval gates. This guide requires a registered project with the **Workflow** module installed.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Not required (unless calling LLM steps)"
+  prerequisites="Registered project (/en/use/projects)"
+/>
 
-## Create, lint, and run
+Workflows chain shell commands, plugin commands, and human sign-off gates into an auditable DAG with typed inputs and per-step logs. This tutorial creates a `release-verify` pipeline for `@acme/release-notes`, runs it with JSON inputs, and wires it to the `release-notes.published` domain event.
 
-<Steps>
-  <Step title="Create the starter workflow">
+## 1. Write `.kb/workflows/release-verify.yaml`
+
+You can scaffold a minimal starter at any time with `kb workflow create` (which writes `.kb/workflows/hello.yml`). For a multi-job pipeline with typed inputs, parallel checks, and an approval gate, create `.kb/workflows/release-verify.yaml`:
+
+```yaml title=".kb/workflows/release-verify.yaml"
+name: release-verify
+version: 1.0.0
+description: Validate release notes artifacts in parallel and gate publication on human approval
+on:
+  manual: true
+
+inputs:
+  tag:
+    type: string
+    description: Release tag to verify (for example v0.4.0)
+    required: true
+  environment:
+    type: string
+    description: Target release channel
+    default: staging
+  dryRun:
+    type: boolean
+    description: Skip final publication side effects
+    default: false
+
+jobs:
+  lint-notes:
+    runsOn: local
+    steps:
+      - id: check_tag
+        name: Validate release tag format
+        run: |
+          echo "Checking tag ${{ inputs.tag }} for ${{ inputs.environment }}"
+          test -n "${{ inputs.tag }}"
+
+  test-package:
+    runsOn: local
+    steps:
+      - id: unit_suite
+        name: Run package verification
+        run: |
+          echo "Verified @acme/release-notes test suite (dryRun=${{ inputs.dryRun }})"
+
+  approve-release:
+    needs: [lint-notes, test-package]
+    runsOn: local
+    steps:
+      - id: human_signoff
+        name: Request release sign-off
+        uses: builtin:approval
+        with:
+          message: "Approve @acme/release-notes ${{ inputs.tag }} for ${{ inputs.environment }}?"
+      - id: decision_gate
+        name: Route operator decision
+        uses: builtin:gate
+        with:
+          decision: ${{ steps.human_signoff.outputs.action }}
+          routes:
+            approve: continue
+            reject: fail
+          default: fail
+
+  finalize:
+    needs: [approve-release]
+    runsOn: local
+    steps:
+      - id: summary
+        name: Record verified release
+        run: |
+          echo "Release ${{ inputs.tag }} approved for ${{ inputs.environment }}"
+        summary: "Verified ${{ inputs.tag }} (${{ inputs.environment }})"
+```
+
+Key contract rules enforced by `kb workflow lint`:
+
+- **Parallel jobs:** `lint-notes` and `test-package` omit `needs`, so the engine schedules both concurrently. `approve-release` waits until both succeed (`needs: [lint-notes, test-package]`).
+- **Strict `on` block:** `WorkflowSpec` validates `on` with a strict schema (`manual: true` or `manual: false`). External schedules and domain-event subscriptions live in separate `.kb/crons/*.yml` and `.kb/triggers/*.yaml` specs so one workflow definition stays reusable across projects and branches.
+- **Expression namespaces:** Reference declared workflow inputs via `${{ inputs.<name> }}`, prior step outputs within the same job via `${{ steps.<id>.outputs.<key> }}`, and event trigger data via `${{ trigger.data.<field> }}`.
+
+## 2. Run with typed inputs
+
+Validate the DAG first, then start a run passing JSON `--input`:
+
+```bash
+kb workflow lint
+kb workflow run --workflow-id=release-verify --input='{"tag":"v0.4.0","environment":"staging","dryRun":true}'
+```
+
+Canonical `--input` invocation syntax from the workflow CLI contract:
+
+<CommandExamples command="workflow run" match="--input" />
+
+`kb workflow run` prints the created `runId`. While `approve-release` is waiting on `builtin:approval`, resolve the pending approval card in Studio **Activity** (or **Workflows -> Runs**) to let `finalize` complete.
+
+## 3. Subscribe to a plugin domain event
+
+When `@acme/release-notes` publishes `release-notes.published` via `ctx.api.events.publish()` (covered in [Plugin Capabilities](/en/build/plugin-capabilities)), bind that event to `release-verify` with a declarative trigger spec in `.kb/triggers/release-verify-on-publish.yaml`:
+
+```yaml title=".kb/triggers/release-verify-on-publish.yaml"
+subscriptionId: sub-release-notes-verify
+name: Verify published release notes
+enabled: true
+source: plugin:@acme/release-notes
+event: release-notes.published
+match:
+  draft: false
+workflowRef: release-verify
+grantId: grant-release-verify
+inputs:
+  tag: "${{ trigger.data.tag }}"
+  environment: staging
+  dryRun: "false"
+concurrencyPolicy: queue
+cooldownMs: 5000
+maxRunsPerWindow: 20
+windowMs: 3600000
+```
+
+Import `.kb/triggers/release-verify-on-publish.yaml` in Studio under **Workflows -> Triggers** (preview + operator confirmation). Setting `on: { manual: false }` inside `.kb/workflows/release-verify.yaml` restricts the workflow to automated triggers only, whereas `on: { manual: true }` allows both CLI/Studio manual runs and event-triggered admissions.
+
+## 4. Verify run status and step logs
+
+<Tabs syncKey="workflow-verify">
+  <Tab label="CLI verification">
+    Check the run status and inspect step output using the `<runId>` returned by `kb workflow run`:
+
+    <CommandExamples command="workflow runs status" />
+
+    <CommandExamples command="workflow runs logs" />
+
     ```bash
-    kb workflow create
+    kb workflow runs view <runId>
     ```
-    Writes `.kb/workflows/hello.yml` containing a manual `hello` workflow with one `builtin:shell` step (`echo hello-workflow`).
-  </Step>
-  <Step title="Validate the YAML definition">
-    ```bash
-    kb workflow lint
-    ```
-    Exits `0` when `.kb/workflows/hello.yml` is valid.
-  </Step>
-  <Step title="Run and inspect the result">
-    ```bash
-    kb workflow run --workflow-id=hello
-    kb workflow runs view <run-id>
-    ```
-    Replace `<run-id>` with the ID returned by `kb workflow run`. Status settles on `success` with output containing `hello-workflow`.
-  </Step>
-</Steps>
 
-## History, status, and logs
-
-<CommandExamples command="workflow runs list" />
-
-<CommandExamples command="workflow runs status" />
-
-<CommandExamples command="workflow runs logs" />
-
-An unknown run ID exits non-zero with `KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND` and prints `Run "kb workflow runs list" to inspect available runs.`
-
-<AgentTask title="Create and verify a starter workflow" verify="kb workflow lint">
-Confirm the current project is registered (`kb project show` or `kb project add .`). Run `kb workflow create`, validate with `kb workflow lint`, execute `kb workflow run --workflow-id=hello`, and verify `kb workflow runs view <run-id>` reports `success` with `hello-workflow`.
-</AgentTask>
+    A completed run reports `status: "success"`, lists the submitted `inputs` (`{"tag":"v0.4.0","environment":"staging","dryRun":true}`), and prints `Checking tag v0.4.0 for staging` in the `lint-notes` step log. Passing an unknown run ID exits non-zero with `KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND` and reminds you to run `kb workflow runs list`.
+  </Tab>
+  <Tab label="Agent prompt">
+    <AgentTask title="Validate and run release-verify workflow" verify="kb workflow lint">
+      Confirm the current repository is registered (`kb project list`). Create `.kb/workflows/release-verify.yaml` with `on: { manual: true }`, typed `tag` and `environment` inputs, parallel `lint-notes` and `test-package` jobs, review validation via `kb workflow lint`, then start a dry run with `kb workflow run --workflow-id=release-verify --input='{"tag":"v0.4.0","environment":"staging","dryRun":true}'` and inspect logs with `kb workflow runs logs <runId>`.
+    </AgentTask>
+  </Tab>
+</Tabs>

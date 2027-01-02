@@ -1,0 +1,155 @@
+---
+title: "Вызов из своего приложения"
+description: "Выпуск скоупнутого токена kbl_app_* и вызов LLM, кэша, VectorStore, Activity и пакетной телеметрии Gateway из Node.js или Next.js через @kb-labs/platform-client."
+updatedAt: "2027-01-02"
+sourceHash: "ab9295623bb2"
+order: 1
+caseRefs: ["S-383", "S-414", "S-501"]
+keywords: ["@kb-labs/platform-client", "KBPlatform", "kbl_app", "platform apps", "executionResidency"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="project-admin / developer"
+  apiKey="Токен kbl_app_* (Platform App)"
+  prerequisites="Запущенный Gateway (/ru/use/quick-start)"
+/>
+
+Пакет `@kb-labs/platform-client` подключает существующий API на Node.js, серверные маршруты Next.js или фоновые воркеры к LLM, общему кэшу, векторному поиску, ленте Activity и телеметрии вашего KB Labs Gateway без запуска кода внутри хоста плагинов.
+
+## 1. Выпустите скоупнутый токен `kbl_app_*`
+
+Внешние сервисы авторизуются токеном **Platform App** (`kbl_app_*`), а не браузерной сессией оператора и не персональным токеном разработчика (`kbl_pat_*`). Gateway сохраняет только SHA-256 от `kbl_app_*` и показывает секрет один раз при выпуске.
+
+В режиме `secured` войдите в Studio под учётной записью человека с правом `platform-settings:write` (и `quotas:write`, если сразу задаются `initialQuotas`) и откройте **Administration -> Platform -> Platform apps** (`/admin/platform/apps`). Выберите проект (или `_platform` для уровня всей организации), отметьте только нужные сервису возможности и скопируйте выпущенный токен `kbl_app_*`.
+
+Выпустить приложение вместе с атомарными лимитами `initialQuotas` можно и запросом `POST /auth/apps` из операторской сессии:
+
+```json title="POST /auth/apps"
+{
+  "name": "release-notes-worker",
+  "projectId": "acme-web",
+  "ttlMs": 7776000000,
+  "permissions": {
+    "platform": {
+      "llm": { "models": ["gpt-4o-mini"] },
+      "cache": true,
+      "vectorStore": true,
+      "analytics": true
+    }
+  },
+  "initialQuotas": [
+    {
+      "resource": "llm",
+      "metric": "ai.cost_nano_usd",
+      "window": "day",
+      "limitUsd": "5.00",
+      "mode": "hard"
+    }
+  ]
+}
+```
+
+Если хотя бы одно правило в `initialQuotas` не проходит валидацию или у оператора нет `quotas:write`, транзакция откатывается целиком и приложение не создаётся. Вызовы `/auth/apps` с токенами `kbl_pat_*` и `kbl_app_*` отклоняются с кодом `403 KB_AUTH_FORBIDDEN`.
+
+## 2. Установите `@kb-labs/platform-client` и вызовите Gateway
+
+У `@kb-labs/platform-client` нет внешних runtime-зависимостей: клиент использует встроенный `fetch` для запросов к `POST /platform/v1/{adapter}/{method}` и `POST /telemetry/v1/ingest`.
+
+```bash
+pnpm add @kb-labs/platform-client
+```
+
+Передайте `KB_GATEWAY_URL` и `KB_APP_TOKEN` в окружение сервиса и создайте экземпляр `KBPlatform`:
+
+<CodeSnippet src="platform-client/backend-service.ts" title="src/changelog-service.ts" />
+
+Что делает каждый вызов в `src/changelog-service.ts`:
+
+- `new KBPlatform({ endpoint, apiKey, defaultTags })` фиксирует базовый URL Gateway, Bearer-токен `kbl_app_*` и теги по умолчанию для всех батчей телеметрии.
+- `platform.cache.get<string>(cacheKey)` и `platform.cache.set(cacheKey, completion.content, 60_000)` читают и записывают JSON-значения с TTL 60 секунд (`60_000` мс) в изолированном пространстве приложения.
+- `platform.llm.complete(prompt, { temperature, maxTokens })` обращается к привязанному в Gateway адаптеру LLM и списывает токены и стоимость по цепочке `app:<appId> -> project -> tenant` (или `app:<appId> -> tenant` для `_platform`).
+- `platform.telemetry.event(...)` буферизует события в памяти (до 50 событий или 5 секунд), а `await platform.telemetry.flush()` отправляет пачку в `POST /telemetry/v1/ingest`. На стороне Gateway поля `_tenantId`, `_projectId` и `_principalId` перезаписываются по токену, поэтому подделать источник нельзя.
+
+## 3. Векторный поиск, Activity проекта и завершение процесса
+
+Через тот же экземпляр `KBPlatform` доступны поиск по векторам, лента событий проекта и корректный сброс буфера при остановке сервиса:
+
+```ts title="src/release-search.ts"
+import { KBPlatform } from '@kb-labs/platform-client';
+
+const platform = new KBPlatform({
+  endpoint: process.env.KB_GATEWAY_URL ?? 'http://127.0.0.1:4000',
+  apiKey: process.env.KB_APP_TOKEN ?? '',
+  projectId: 'acme-web',
+});
+
+export async function findRelatedNotes(embedding: number[]) {
+  const matches = await platform.vectorStore.search(embedding, 5);
+  const feed = await platform.activity('acme-web').list({ limit: 10 });
+  return { matches, recentEvents: feed.items.length };
+}
+
+process.on('SIGTERM', () => {
+  void platform.shutdown();
+});
+```
+
+Обращение к адаптеру или методу, не включённому в `permissions.platform` при выпуске токена, сразу возвращает `403 KB_AUTH_FORBIDDEN` без вызова внешнего провайдера.
+
+## 4. Проверьте маршрут и квоты через `curl`
+
+Проверьте выданный токен `kbl_app_*` прямым запросом к `POST /platform/v1/cache/get` и запросите собственные счётчики квот через `GET /platform/v1/quotas/self`:
+
+```bash
+export KB_GATEWAY_URL="http://127.0.0.1:4000"
+export KB_APP_TOKEN="<YOUR_APP_TOKEN>"
+
+curl -sS -X POST "$KB_GATEWAY_URL/platform/v1/cache/get" \
+  -H "Authorization: Bearer $KB_APP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"args":["changelog:120"]}'
+
+curl -sS "$KB_GATEWAY_URL/platform/v1/quotas/self" \
+  -H "Authorization: Bearer $KB_APP_TOKEN"
+```
+
+Ожидаемый ответ для рабочего токена с доступом к `cache` до записи ключа:
+
+```json
+{"ok":true,"data":null}
+```
+
+Маршрут `GET /platform/v1/quotas/self` возвращает только собственные балансы приложения (`settled`, `held`, `available`) и качественный статус родительского пула `parentHealth` (`"healthy"`, `"approaching"` или `"exhausted"`), а `/api/v1/admin/quotas` возвращает `403 KB_AUTH_FORBIDDEN`.
+
+<Details summary="Конверты ошибок 429 и политика резидентности executionResidency">
+
+### Разница между исчерпанием бюджета и лимитом RPM (`429`)
+
+Gateway разделяет жёсткие лимиты бюджета/ёмкости и минутные ограничения частоты запросов:
+
+- **Исчерпан бюджет или ёмкость (`429 KB_QUOTA_EXCEEDED`):** срабатывает при достижении потолка самого приложения, проекта или тенанта. Ответ не раскрывает конфиденциальные долларовые лимиты компании и содержит `retryable: false` вместе со временем сброса окна `resetsAt` в UTC.
+- **Превышен минутный RPM (`429 KB_RUNTIME_RATE_LIMITED`):** возвращается при всплеске параллельных вызовов. Повторите запрос с экспоненциальной паузой и jitter.
+- **Отзыв токена на лету:** отзыв приложения в Studio (`POST /auth/apps/:appId/revoke`) мгновенно блокирует новые запросы (`401`) и снимает ожидающие в очереди `ResourceBroker` заявки до отправки провайдеру.
+
+### Защита от внешней отправки через `executionResidency`
+
+Если сервис обрабатывает репозитории со строгим запретом на выход данных за пределы локального контура, задайте `executionResidency` в `new KBPlatform({ ... })`:
+
+```ts
+const localOnlyPlatform = new KBPlatform({
+  endpoint: 'http://127.0.0.1:4000',
+  apiKey: process.env.KB_APP_TOKEN ?? '',
+  executionResidency: 'local-only',
+});
+```
+
+В режиме `'local-only'` клиент блокирует сетевой выход ещё до открытия соединения:
+
+1. `platform.call(...)` отклоняет любой `endpoint`, кроме loopback (`Remote platform egress refused: project execution residency is locked to local-only.`).
+2. `platform.telemetry.flush()` запрещает отправку в `/telemetry/v1/ingest` (`Telemetry egress refused: project execution residency is locked to local-only.`).
+3. `platform.syncProjectMetadata(...)` сразу выбрасывает ошибку, не синхронизируя локальные пути с удалённым сервером.
+
+Подробнее об иерархии пулов читайте в разделе [Квоты и бюджеты](/ru/deploy/quotas-and-budgets), а о ролях и токенах в [Доступ команды](/ru/deploy/team-access).
+
+</Details>

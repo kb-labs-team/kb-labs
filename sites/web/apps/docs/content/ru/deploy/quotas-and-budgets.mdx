@@ -1,0 +1,133 @@
+---
+title: "Квоты и бюджеты"
+description: "Иерархические сужающие квоты для 10 ресурсов платформы, пресеты, настройка тарифов моделей и бесплатных лимитов, управление в Studio и CLI kb quotas."
+updatedAt: "2027-01-02"
+sourceHash: "df934e184504"
+order: 7
+maturity: "beta"
+caseRefs: ["S-499", "S-500", "S-501", "S-502", "S-503", "S-505"]
+keywords: ["квоты", "бюджеты", "femto_usd", "тарифы моделей", "бесплатные модели", "kb quotas", "finops"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner / org-admin / project-admin"
+  apiKey="Не требуется"
+  prerequisites="Запущенный хост KB Labs (/ru/deploy/cloud-and-vps)"
+/>
+
+KB Labs учитывает и ограничивает потребление ресурсов внутри самой платформы (`QuotaGovernanceEngine`) единообразно для HTTP Gateway, плагинов (`@kb-labs/agents`, `@kb-labs/mind`), Workflow, инструментов MCP и команд CLI:
+
+- **Режим `local`:** поставляется без ограничений и без накладных расходов ввода-вывода, пока политики не заданы; личные лимиты включаются по желанию.
+- **Режим `secured`:** применяет **сужающую иерархию общих пулов** с точным целочисленным учётом `bigint` `femto_usd` (`10^-15` USD), байтов и операций в транзакциях `IDocumentDatabase`.
+
+## Сужающая иерархия (`installation ∩ tenant ∩ project ∩ subject`)
+
+Каждая тарифицируемая или лимитируемая операция должна одновременно уложиться во **все** активные потолки своей цепочки атрибуции:
+
+```text
+effectiveAdmission = installation ∩ tenant ∩ (project_default | project) ∩ (user_default | subject)
+```
+
+- **Уровень `subject`:** участник проекта `user`, фоновый триггер `automation` (`AutomationGrant`) или приложение `app` (`kbl_app_*`; общеорганизационные приложения `_platform` проверяют `app ∩ tenant ∩ installation`).
+- **Дочерний лимит не расширяет родительский пул:** если на проект задан потолок `$50/день`, но в дневном пуле `tenant` осталось `$4`, доступный остаток равен `$4`. Администраторы проекта (`project-admin` с `quotas:write`) управляют лимитами проекта и участников, а денежные потолки компании скрыты за качественным индикатором `parentHealth` (`healthy | approaching | exhausted`).
+- **Режимы контроля:** `hard` блокирует вызов при `availableFemto < requestedHoldFemto` (`429 KB_QUOTA_EXCEEDED`, `retryable: false`, без записи лишних строк в журнал). `warn` пропускает вызов, считает `policyOverageNano` и отправляет уведомления на порогах `50/80/100%`.
+
+## 10 управляемых ресурсов платформы
+
+Системные контуры (`logger`, `audit`, `auth`, `config`, `policy`) навсегда освобождены от квот, а операции очистки (`delete` и перезапись объекта меньшим размером `<= 64 МиБ`) никогда не блокируются с `429`.
+
+| Ресурс | Канонические метрики | Окна учёта | Особенности контроля |
+| --- | --- | --- | --- |
+| `llm` | `ai.cost_nano_usd`, `llm.tokens`, `llm.rpm`, `llm.max_tokens_per_request` | `hour`, `day`, `calendar_month`, `minute`, `per_call` | 3-фазная фиксация `reserved → dispatched → settled` по 6 корзинам токенов |
+| `embeddings` | `ai.cost_nano_usd`, `embeddings.tokens`, `embeddings.rpm`, `embeddings.max_batch_items` | `hour`, `day`, `calendar_month`, `minute`, `per_call` | Учёт по чанкам (`512` элементов); общий бюджет `ai.cost_nano_usd` с `llm` |
+| `vectorStore` | `vectorStore.stored_vectors`, `vectorStore.write_ops`, `vectorStore.write_ops_per_min`, `vectorStore.max_upsert_batch` | `gauge`, `day`, `minute`, `per_call` | Счётчик векторов по префиксу пространства имён |
+| `storage` | `storage.stored_bytes`, `storage.write_bytes`, `storage.max_object_bytes` | `gauge`, `day`, `per_call` | Предкоммитный учёт байтов на FS и S3 (потолок объекта `64 МиБ`) |
+| `runtime.fs` | `fs.run_write_bytes`, `fs.max_single_write_bytes` | `per_execution`, `per_call` | Лимит записи плагина в рабочую директорию за запуск |
+| `documentDatabase` | `documentDatabase.stored_bytes`, `documentDatabase.write_ops`, `documentDatabase.write_ops_per_min`, `documentDatabase.max_doc_bytes` | `gauge`, `day`, `minute`, `per_call` | Строгий `hard`-счётчик в SQLite `BEGIN IMMEDIATE` (`monitored_reconciled` в MongoDB) |
+| `kvStore` | `kvStore.stored_bytes`, `kvStore.write_ops`, `kvStore.write_ops_per_min`, `kvStore.max_value_bytes` | `gauge`, `day`, `minute`, `per_call` | Общий дескриптор SQLite и вычитание байтов при очистке TTL |
+| `notifier` | `notifier.deliveries` | `hour`, `day` | Контроль отправок через `NotifierProxy` IPC |
+| `eventBus` | `eventBus.publishes_per_min`, `eventBus.max_payload_bytes` | `minute`, `per_call` | Лимит сообщения `256 КиБ` и минутный ограничитель частоты |
+| `cache` | `cache.max_value_bytes` | `per_call` | Потолок значения `1 МиБ` для `set` и `zadd` |
+
+## Применение встроенных пресетов
+
+Проверьте дифф политик флагом `--dry-run` перед применением (действие `Undo` возвращает предыдущий снимок с ревизией `policyRevision + 1`):
+
+| ID пресета | Название в Studio | Поведение |
+| --- | --- | --- |
+| `monitor-only` | **Monitor only** | Наблюдение в режиме `warn` и оповещения `50/80/100%` без блокировок `429` |
+| `balanced-team` | **Balanced Team** | Строгие (`hard`) бюджеты AI на тенант и проект, квоты диска и защита по RPM |
+| `strict-sandbox` | **Strict Sandbox** | Жёсткие потолки на проект, пользователя и `per_call` для песочниц и пилотов |
+
+```bash
+kb quotas preset apply balanced-team --dry-run
+kb quotas preset apply balanced-team --json
+```
+
+Ожидаемый JSON-ответ содержит `"presetId": "balanced-team"`, новую ревизию `"policyRevision"` и список политик.
+
+## Каталог тарифов моделей и бесплатные оверрайды (`--free`)
+
+В строгом режиме `mode: "hard"` для `ai.cost_nano_usd` модели без известной цены блокируются по умолчанию (`429 KB_QUOTA_UNPRICED_MODEL`). Приоритет выбора тарифа един для всех контуров исполнения:
+
+```text
+override > config (platform.core.pricing) > trusted provider costUsd > builtin > fallback_max > unknown
+```
+
+- **Собственные платные тарифы:** цена в USD за `1M` токенов (до 9 знаков после запятой, точный расчёт в `femto_usd/токен`) по 6 корзинам (`input`, `cachedInput`, `cacheWrite5m`, `cacheWrite1h`, `output`, `reasoningOutput`).
+- **Явно бесплатные модели (`--free` / `isFree: true`):** локальные модели Ollama/vLLM резервируют `0n` долларов и **продолжают работать при исчерпанном денежном бюджете `ai.cost_nano_usd`**, сохраняя контроль по `llm.tokens`, `llm.rpm` и `per_call`.
+
+Задайте базовые тарифы в `.kb/kb.config.jsonc` или примените живые оверрайды (с проверкой `expectedRevision` CAS) через CLI:
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "platform": {
+    "core": {
+      "pricing": {
+        "llm": {
+          "corp-gateway/qwen-coder-32b": { "free": true },
+          "openai/gpt-4.1-mini": { "input": "0.40", "cachedInput": "0.10", "output": "1.60" }
+        }
+      }
+    }
+  }
+}
+```
+
+```bash
+kb quotas pricing set --resource llm --provider openai --model gpt-4o-mini --input 0.15 --cached-input 0.075 --output 0.60
+kb quotas pricing set --resource llm --provider ollama --pattern "ollama/*" --free --yes
+kb quotas pricing explain --resource llm --provider ollama --model ollama/qwen2.5-coder --json
+```
+
+Ожидаемый ответ `explain` возвращает `"source": "override"`, `"isPriced": true`, `"isFree": true` и `"catalogRevision"`.
+
+## Экраны Studio и команды `kb quotas`
+
+<StudioScreen
+  id="admin-quotas"
+  route="/admin/platform/quotas"
+  title="Платформенные квоты, пресеты и каталог цен"
+  layout="cards"
+  highlights="Карточки общих пулов с разбивкой settled и held|Предпросмотр пресетов, временные бусты и монотонный откат Undo|Вкладка тарифов моделей с наблюдениями нетарифицированных вызовов и флагом Free"
+  caption="Управление пулами организации и ценами моделей: Администрирование → Платформа → Квоты."
+/>
+
+- **Центр администратора (`/admin/platform/quotas`):** потолки организации, пресеты, шаблоны `project_default` / `user_default` и каталог цен моделей.
+- **Проектный экран (`/projects/:projectId/access?tab=quotas`):** лимиты проекта и участников, временные бусты, сброс окна, панель очистки хранилища и сверка счётчиков.
+- **Личный кабинет (`/account/quotas`):** собственные остатки разработчика, время сброса и статус `parentHealth` (а в чате `@kb-labs/agents` при `KB_QUOTA_EXCEEDED` сохраняется чекпоинт для продолжения после буста или очистки).
+
+Управление политиками и балансами из терминала:
+
+```bash
+kb quotas set --metric ai.cost_nano_usd --limit "$25" --window day --mode hard
+kb quotas set --metric storage.stored_bytes --limit 10GiB --window gauge --project prj_payments
+kb quotas list --project prj_payments --json
+kb quotas boost pol_01j8... --percent 25 --reason "release burst" --project prj_payments
+kb quotas reset-window pol_01j8... --project prj_payments
+kb quotas reconcile --scope project --project prj_payments --resource storage --json
+kb quotas status --project prj_payments --json
+```
+
+Ожидаемый вывод `kb quotas status --json` содержит `effectiveLimit`, `settled`, `held`, `available`, UTC-время `resetsAt` и `parentHealth`.

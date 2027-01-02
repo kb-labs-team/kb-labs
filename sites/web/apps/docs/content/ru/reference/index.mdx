@@ -1,25 +1,55 @@
 ---
 title: "Справочник"
-description: "Каталоги кодов ошибок, команд CLI, экспортов SDK, Studio UI Kit, ошибок kb-create и Docs MCP."
-updatedAt: "2026-12-25"
-sourceHash: "c96c453f8165"
-order: 1
+description: "Спецификации и автогенерируемые каталоги kb.config.jsonc, переменных окружения, команд CLI, экспортов SDK, кодов ошибок, Studio UI Kit и Docs MCP."
+updatedAt: "2027-01-02"
+sourceHash: "d0d6d9a1117e"
+order: 0
 caseRefs: []
-keywords: ["справочник", "ошибки", "cli", "sdk", "ui kit", "docs mcp", "llms.txt"]
+keywords: ["справочник", "kb.config.json", "переменные окружения", "ошибки", "cli", "sdk", "ui kit", "docs mcp", "llms.txt"]
 ---
 
-Идентификаторы, флаги CLI и тексты ошибок в обоих языках остаются на английском, чтобы точно совпадать с выводом терминала и API.
+Раздел объединяет автогенерируемые из исходного кода каталоги (`cli-reference.json`, `sdk-exports.json`, `errors-catalog.json`) и спецификацию конфигурации рантайма. Технические идентификаторы, флаги CLI и коды ошибок `KB_*` сохраняются на английском языке в обеих локалях, чтобы точно совпадать с выводом терминала и HTTP API.
 
-## Каталоги
+## Конфигурация и каталоги
 
-- [Коды ошибок платформы](/ru/reference/errors) — 314 кодов ошибок с HTTP-статусом, флагом `retryable`, сообщением и подсказкой.
-- [Коды ошибок kb-create](/ru/errors) — 81 ошибка установщика с причинами и командами восстановления.
-- [Команды CLI](/ru/reference/cli) — системные команды CLI, команды Marketplace и сервиса Workflow с флагами.
-- [Экспорты SDK](/ru/reference/sdk-api) — публичный API `@kb-labs/sdk`, `@kb-labs/sdk/adapters` и `@kb-labs/platform-client`.
-- [Studio UI Kit](/ru/reference/ui-kit) — каталог компонентов с описанием пропсов и живыми превью.
+| Страница справочника | Содержание |
+| --- | --- |
+| [Конфигурация и окружение](/ru/reference/configuration) | Полная схема `.kb/kb.config.jsonc`, реестр `.kb/mcp-servers.json`, 8 слоёв приоритета (`kb config show --trace`), переменные окружения и структура каталогов `~/.kb` / `<platformRoot>` |
+| [Каталог ошибок](/ru/reference/errors) | Все платформенные коды `KB_*` с HTTP-статусом, флагом `retryable`, текстом сообщения и подсказкой по устранению |
+| [Справочник CLI](/ru/reference/cli) | Группы системных команд (`auth`, `config`, `logs`, `marketplace`, `mcp`, `project`, `quotas`, `scaffold`, `workflow`, `workspace`), флаги и примеры |
+| [Экспорты SDK](/ru/reference/sdk-api) | Публичные символы `@kb-labs/sdk`, подпутей `@kb-labs/sdk/*` и клиента `@kb-labs/platform-client` |
+| [Studio UI Kit](/ru/reference/ui-kit) | Каталог React-компонентов, манифесты пропсов и интерактивные превью из `@kb-labs/sdk/studio` |
+| [Коды ошибок kb-create](/ru/errors) | Ошибки установки, обновления, отката и `doctor` с причинами и командами восстановления |
 
-## Эндпоинты для AI-агентов
+## Машиночитаемые эндпоинты для агентов
 
-- `/mcp` — read-only Streamable HTTP сервер **Docs MCP** с инструментами `search_docs`, `get_doc` и `lookup_error`.
-- `/llms.txt` — индекс всех страниц и их `.md`-версий.
-- Допишите `.md` к адресу любой страницы (например, `/ru/use/quick-start.md`), чтобы получить чистый Markdown.
+AI-агенты и индексаторы могут запрашивать документацию напрямую без парсинга HTML:
+
+- **`/llms.txt`:** текстовый индекс всех канонических страниц с заголовками, описаниями и ссылками на Markdown.
+- **Маршруты `/*.md`:** добавьте `.md` к любому локализованному URL (например, `/ru/reference/configuration.md` или `/ru/deploy/quotas-and-budgets.md`), чтобы получить чистый Markdown с уже развёрнутыми `<CodeSnippet />`, `<CommandExamples />` и сгенерированными таблицами.
+- **`/mcp` (Read-Only Docs MCP Server):** Streamable HTTP JSON-RPC 2.0 сервер (`protocolVersion: "2025-03-26"`, без авторизации) с 3 read-only инструментами:
+  - `search_docs` (`{ query, locale?: "en" | "ru", limit?: 1..10 }`): ранжированный поиск по страницам документации и каталогу ошибок `kb-create`.
+  - `get_doc` (`{ slug, locale?: "en" | "ru", section?: string }`): возвращает развёрнутый Markdown страницы (до `32 000` символов) и оглавление H2/H3 `sections`; параметр `section` позволяет запросить только одну секцию по якорю или подстроке заголовка.
+  - `lookup_error` (`{ code }`): возвращает причину, шаги исправления, команды и путь к логу `<dataDir>/logs/kb-create.jsonl` по коду ошибки `KB_*`.
+
+Проверка Docs MCP через `curl`:
+
+```bash
+curl -fsS -X POST https://docs.kblabs.ru/mcp \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "get_doc",
+      "arguments": {
+        "slug": "reference/configuration",
+        "locale": "ru",
+        "section": "переменные-окружения"
+      }
+    }
+  }'
+```
+
+Ожидаемый ответ возвращает JSON-RPC `result.content[0].text` с полем `"found": true`, метаданными найденной секции и готовым Markdown-текстом.

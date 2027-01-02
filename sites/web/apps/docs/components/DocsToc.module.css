@@ -31,7 +31,7 @@
   margin-left: -1px;
   border-left: 1.5px solid transparent;
   line-height: 1.4;
-  transition: color 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+  transition: color 0.14s ease, border-color 0.14s ease;
 }
 
 .link:hover {
@@ -39,10 +39,9 @@
 }
 
 .linkActive {
-  color: var(--accent);
+  color: var(--fg);
   font-weight: 500;
-  border-left-color: var(--accent);
-  transform: translateX(2px);
+  border-left-color: var(--fg);
 }
 
 .utilities {

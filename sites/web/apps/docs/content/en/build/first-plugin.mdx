@@ -1,74 +1,118 @@
 ---
 title: "First Plugin"
-description: "Scaffold a standalone kb.plugin/3 plugin, read execution-scoped settings with useConfig, call external MCP with useMcp, and link locally."
-updatedAt: "2026-12-28"
+description: "Scaffold a standalone kb.plugin/3 package, add a CLI command and REST route, write a zero-network unit test, link by relative path, and grant dev trust."
+updatedAt: "2027-01-02"
 order: 3
-caseRefs: ["S-003", "S-049", "S-417", "S-428", "S-461"]
-keywords: ["kb.plugin/3", "kb scaffold run plugin", "useConfig", "useMcp", "local plugin"]
+caseRefs: ["S-003"]
+keywords: ["kb.plugin/3", "kb scaffold run plugin", "defineManifest", "defineCommand", "defineHandler", "kb marketplace trust grant"]
 ---
 
-Scaffold, build, link, edit, and run a standalone `kb.plugin/3` plugin locally without publishing or editing `.kb/marketplace.lock` by hand.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Not required"
+  prerequisites="Registered project (/en/use/projects)"
+/>
 
-## Local author loop
+A `kb.plugin/3` package extends a KB Labs project with typed CLI commands, REST endpoints, Studio pages, and workflow steps from one compiled manifest. This tutorial walks through the complete local author loop without publishing to a registry or editing `.kb/marketplace.lock` by hand.
 
-<Steps>
-  <Step title="Scaffold a standalone plugin">
-    ```bash
-    kb scaffold run plugin demo --mode standalone --yes
-    ```
-    Creates `.kb/plugins/demo` named `@kb-labs/demo`, importing contracts from `@kb-labs/sdk`.
-  </Step>
-  <Step title="Build the plugin">
-    ```bash
-    cd .kb/plugins/demo
-    pnpm build
-    cd -
-    ```
-    Emits the manifest with CLI handler paths under `dist/cli/commands`.
-  </Step>
-  <Step title="Link and trust the local path">
-    ```bash
-    kb marketplace link .kb/plugins/demo
-    kb marketplace trust grant @kb-labs/demo --dev-path
-    kb marketplace list --kind plugin --json
-    ```
-    Always pass a relative path to `kb marketplace link`. Absolute paths are rejected before calling Marketplace. Linked local packages start as **Untrusted** — grant trust via CLI (`kb marketplace trust grant @kb-labs/demo --dev-path`) or click **Trust live dev path** on the package page in Studio Marketplace.
-  </Step>
-  <Step title="Run and iterate">
-    ```bash
-    kb --help
-    kb demo hello
-    ```
-    Edit `src/core`, rebuild with `pnpm build`, and run `kb demo hello` again.
-  </Step>
-</Steps>
+## 1. Scaffold a standalone plugin
 
-## Reading scoped settings with `useConfig<T>()`
+From a registered project root, run the built-in plugin generator in `standalone` mode:
 
-Declare settings in `manifest.settings` (with optional scalar dotted paths in `userOverridable`) and read them inside handlers with `await useConfig<T>()`. The platform handles scope resolution (`manifest` → `generated` → `platform` → `local` → `container` → `project` → `overlay` → `user`), validation, provenance, and RBAC without leaking tenant or user storage paths to plugin code.
+```bash
+kb scaffold run plugin demo --mode standalone --yes
+```
 
-## Calling external MCP with `useMcp()`
+This creates a self-contained package at `.kb/plugins/demo` (`@kb-labs/demo`) that declares `@kb-labs/sdk` as a peer and development dependency with zero internal platform runtime dependencies. When authoring an external package for Marketplace distribution outside a project `.kb` folder, pass `--author acme --out packages/release-notes` to generate `@acme/release-notes` directly.
 
-Instead of bundling `@modelcontextprotocol/sdk` or reading cookies/secrets directly, declare `permissions.platform.mcp` in your manifest (`discover`, `call`, `propose`) and call `useMcp()` from `@kb-labs/sdk`.
+## 2. Declare a CLI command and `kb.plugin/3` manifest
 
-Effective authorization is always the intersection:
+Every plugin exports a `kb.plugin/3` manifest built with `defineManifest` and points each CLI entry to a compiled handler built with `defineCommand` from `@kb-labs/sdk`:
 
-`manifest grant ∩ caller RBAC / execution scope ∩ platform & project policy ∩ server tool allowlist`
+<CodeSnippet src="plugin-settings/generate-command.ts" title="src/cli/commands/generate.ts" />
 
-## Declaring and publishing domain events
+How the command and manifest pair together:
 
-Plugins can expose cataloged domain events for workflow triggers through `ManifestV3.exports.events` and publish them durably with `ctx.api.events.publish()`.
+- `defineCommand({ id, description, handler })` wraps `execute(ctx)` with typed access to `ctx.ui` (`info`, `warn`, `success`) and returns `{ exitCode: 0 }`.
+- `useConfig<ReleaseNotesSettings>()` reads the effective settings validated against `manifest.settings.schema` (`tagPrefix` and `draftByDefault`).
+- `manifest.cli.commands` maps `kb release-notes generate` (`path: 'release-notes generate'`) to `./dist/cli/commands/generate.js#generateCommand`, resolved relative to the built `dist/` manifest.
 
-- Declare each event with a versioned JSON Schema, `granularity` (`"primary"` or `"detail"`), localization keys (`titleKey`, optional `descriptionKey`), optional `sample` / `sampleVariants` dry-run fixtures, and `correlationKey` / `idempotencyFields` pointers.
-- Grant explicit publish rights in `permissions.platform.events.publish` using namespaces owned by your plugin (reserved system prefixes such as `platform.*`, `marketplace.*`, and foreign plugin prefixes are rejected by shared policy validation).
-- Call `await ctx.api.events.publish({ type, version, data })` over trusted host IPC. If the durable publisher is unavailable, it fails closed with `EventPublisherUnavailableError` (`KB_EVENT_PUBLISHER_UNAVAILABLE`). Legacy best-effort `emit()` stays available for backward compatibility.
+## 3. Add a typed REST route handler
 
-## Sync and cleanup
+Expose data to HTTP callers and Studio pages by writing a handler with `defineHandler` and forwarding platform errors through `rethrowForRest`:
 
-- After adding a command or changing manifest exports, rebuild and run `kb marketplace sync --scope project`.
-- Remove a linked plugin with `kb marketplace unlink <plugin-id>`.
-- Export CLI reference inside a plugin workspace with `kb docs generate-cli-reference --output docs/CLI-REFERENCE.md`.
+<CodeSnippet src="first-plugin/rest-status-handler.ts" title="src/rest/handlers/status-handler.ts" />
 
-<AgentTask title="Scaffold, link, and test a demo plugin" verify="kb demo hello">
-Run `kb scaffold run plugin demo --mode standalone --yes`, build with `pnpm build`, link via relative path (`kb marketplace link .kb/plugins/demo`), grant dev trust (`kb marketplace trust grant @kb-labs/demo --dev-path`), and verify `kb demo hello` prints `Hello, World from demo!`.
+Register the route under `rest` in `defineManifest`:
+
+```ts title="src/manifest.ts (rest section)"
+rest: {
+  basePath: '/v1/plugins/@acme/release-notes',
+  routes: [
+    {
+      method: 'GET',
+      path: '/status',
+      description: 'Return effective release-notes settings for the active project',
+      handler: './dist/rest/handlers/status-handler.js#default',
+    },
+  ],
+},
+```
+
+`rethrowForRest(error)` preserves structured `ErrorEnvelopeError` HTTP status codes (such as `403` or `429`) across host IPC instead of collapsing them into generic `500` responses.
+
+## 4. Write a zero-network unit test
+
+Test command and REST handlers deterministically without starting a Gateway or making live LLM calls by importing `createTestContext` and `mockLLM` from `@kb-labs/sdk/testing`:
+
+<CodeSnippet src="first-plugin/command-unit-test.ts" title="src/__tests__/generate.test.ts" />
+
+`createTestContext({ platform: { llm } })` wires the mock into both `ctx.platform.llm` and SDK hooks for the duration of the test; `cleanup()` resets the runtime context in `finally`. Run typecheck, single-worker unit tests, and manifest verification in one command:
+
+```bash
+cd .kb/plugins/demo
+pnpm run verify
+cd -
+```
+
+## 5. Build, link by relative path, and grant dev trust
+
+Compile the package, link it into the active project with a **relative** path, and pass the **Developer Trust Gate**:
+
+```bash
+cd .kb/plugins/demo && pnpm build && cd -
+kb marketplace link .kb/plugins/demo
+kb marketplace trust grant @kb-labs/demo --dev-path
+kb marketplace list --kind plugin --json
+```
+
+Keep three Marketplace rules in mind during local iteration:
+
+1. **Relative path required:** `kb marketplace link /abs/path/to/demo` fails validation before calling Marketplace because `.kb/marketplace.lock` records portable scope-relative paths (`{ link: ".kb/plugins/demo", enabled: true, source: "local" }`).
+2. **Developer Trust Gate:** Newly linked local paths start as `Untrusted` (preventing unapproved code or Studio remotes from loading automatically). Run `kb marketplace trust grant @kb-labs/demo --dev-path` or click **Trust live dev path** on the package detail view in Studio Marketplace.
+3. **Sync after manifest edits:** When you edit handler logic inside `src/`, `pnpm build` takes effect on the next invocation. When you add a new CLI command or change `manifest` exports, run `kb marketplace sync --scope project` to refresh `.kb/marketplace.manifests.json` idempotently.
+
+Verify the linked command in your terminal:
+
+```bash
+kb --help
+kb demo hello
+```
+
+Expected output:
+
+```text
+Hello, World from demo!
+```
+
+To detach the local link later without deleting your source directory, run `kb marketplace unlink @kb-labs/demo`. You can also export markdown documentation for all CLI commands inside a registered plugin workspace with `kb docs generate-cli-reference --output docs/CLI-REFERENCE.md`.
+
+<AgentTask title="Scaffold, link, and verify a local plugin" verify="kb demo hello">
+Run `kb scaffold run plugin demo --mode standalone --yes`, build `.kb/plugins/demo` with `pnpm build`, link via relative path (`kb marketplace link .kb/plugins/demo`), grant dev trust (`kb marketplace trust grant @kb-labs/demo --dev-path`), and confirm `kb demo hello` prints `Hello, World from demo!`.
 </AgentTask>
+
+## 6. Next steps
+
+- Add scoped settings, governed outbound MCP calls, durable domain events, and quota checks in [Plugin Capabilities](/en/build/plugin-capabilities).
+- Add a federated React 19 page for your plugin in [Studio UI Kit](/en/build/studio-ui-kit).

@@ -1,54 +1,108 @@
 ---
 title: "Настройки и диагностика"
-description: "Цепочка настроек плагинов, поэтапная правка адаптеров с безопасным перезапуском хоста, kb-create doctor и поиск по логам."
-updatedAt: "2026-12-25"
-sourceHash: "486a9c4e319b"
-order: 9
-caseRefs: ["S-349", "S-270", "S-347", "S-417", "S-418", "S-419", "S-426", "S-427"]
-keywords: ["настройки плагинов", "перезапуск адаптеров", "kb-create doctor", "kb logs query", "аналитика"]
+description: "Просматривайте локальную аналитику без ключей API, проверяйте 8 слоёв конфигурации, задавайте личные лимиты расходов через kb quotas, запускайте CLI в CI и анализируйте логи."
+updatedAt: "2027-01-02"
+sourceHash: "8428dd6932a1"
+order: 11
+caseRefs: ["S-349", "S-270", "S-347", "S-417", "S-418", "S-419", "S-499"]
+keywords: ["analytics", "kb config show --trace", "kb quotas", "headless CI", "kb logs", "kb diag", "перезапуск адаптеров"]
 ---
 
-Этот раздел пригодится для настройки установленных плагинов и адаптеров, а также при разборе сбоев установки или команд.
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Не требуется"
+  prerequisites="Запущенный хост KB Labs (/ru/use/quick-start)"
+/>
 
-## Многоуровневые настройки плагинов (`/marketplace/settings`)
+Встроенные средства наблюдаемости, трассировки конфигурации и контроля лимитов помогают проверить, откуда пришло конкретное значение настройки, ограничить расходы на платные модели, встроить CLI в пайплайны CI и быстро локализовать сбой.
 
-Плагины с `manifest.settings` отображаются на `/marketplace/settings` или на собственной странице настроек в Studio. Итоговое значение вычисляется по предсказуемой цепочке:
+## 1. Локальная телеметрия без ключей API (`@kb-labs/analytics`)
+
+Плагин `@kb-labs/analytics` входит в базовый набор Core 4 с `requires: []` (без ключей API и отправки данных наружу) и сохраняет события выполнения и расход токенов LLM/эмбеддингов в локальном SQLite между перезапусками (`S-347`):
+
+```bash
+kb analytics overview show --json
+kb analytics report show --days 7 --json
+kb analytics events list --json
+```
+
+В интерфейсе Studio сводка событий и детализация по моделям доступны в разделе **Analytics** (`/p/analytics/overview`, `/p/analytics/events`, `/p/analytics/llm`, `/p/analytics/embeddings`).
+
+## 2. Трассировка 8 слоёв конфигурации и безопасный перезапуск адаптеров
+
+Итоговые настройки платформы и плагинов (`manifest.settings`) вычисляются по единой детерминированной цепочке из 8 слоёв (`S-417`, `S-418`):
 
 `manifest` → `generated` → `platform` → `local` → `container` → `project` → `overlay` → `user`
 
-На уровне пользователя можно переопределять только скалярные пути из `userOverridable`. Тема, язык и навигация по-прежнему живут в глобальных `UserSettings`.
-
-## Адаптеры и безопасный перезапуск (`/admin/platform/adapters`)
-
-На странице `/admin/platform/adapters` администратор привязывает адаптеры и меняет их параметры:
-
-- Сохранение пишет **черновую ревизию (staged)** и не меняет работающий `kb.config.jsonc` до успешного перезапуска.
-- Секретные поля принимают только ссылки `${ENV_VAR}`; сырые значения не сохраняются и не возвращаются в API.
-- Под управлением лаунчера перезапуск идёт в две фазы (`prepare` → `202` → `commit` → проверка `bootId`, `activeConfigRevision` и `/ready` → `finalize`). Активная работа блокирует рестарт кодом `409 KB_RESTART_WORK_IN_FLIGHT`, а сбой откатывает конфиг на `last-known-good`.
-- Поля `authProvider` и `gateway.auth.*` закрыты от общего редактора адаптеров, чтобы нельзя было потерять доступ владельца.
-
-## Проверка состояния установки
+Посмотреть объединённую конфигурацию и источник каждого поля из терминала:
 
 ```bash
+kb config show --trace --json
+kb config get plugins.agents.backends.defaultBackend --trace --json
+```
+
+- **Настройки плагинов и личные предпочтения (`/marketplace/settings`):** администраторы проекта задают проектные политики плагинов, а разработчики могут переопределять только скалярные поля из списка `userOverridable` (`S-418`).
+- **Двухфазное применение адаптеров (`/admin/platform/adapters`, `S-419`):** сохранение настроек адаптера создаёт отложенную ревизию-кандидата, не меняя рабочий `kb.config.jsonc`, пока супервизор не подтвердит готовность `/ready` после перезапуска (при активных задачах возвращается `409 KB_RESTART_WORK_IN_FLIGHT`; при ошибке старта происходит автоматический откат к `last-known-good`). Секретные поля принимают только ссылки `${ENV_VAR}`. Полная схема описана в разделе [Справочник конфигурации](/ru/reference/configuration).
+
+## 3. Добровольные личные лимиты расходов (`kb quotas`)
+
+Локальные установки Solo по умолчанию работают **без искусственных ограничений** (`activePolicies: 0`, `effectiveMode: "unlimited"`, без баннеров квот и обращений к таблицам баланса на быстром пути, `S-499`).
+
+Когда вы подключаете платный ключ LLM или эмбеддингов и хотите задать жёсткий дневной потолок в долларах, включите защитный лимит в Studio (`/admin/platform/quotas` или `/account/quotas`) либо через `kb quotas`:
+
+```bash
+kb quotas status --json
+kb quotas set --metric ai.cost_nano_usd --limit "$15" --window day --mode hard --thresholds 80,100 --json
+```
+
+- **Мгновенное включение (`<= 250 мс`):** запущенный хост подхватывает политику без перезапуска.
+- **Точный учёт без перерасхода (`0` overdraft):** при достижении `>= 80%` в поле ввода Studio появляется спокойный индикатор (`Settled · Reserved · Available`) и отправляется ровно одно уведомление за суточное окно. На отметке `100%` новые вызовы отклоняются менее чем за `50 мс` с HTTP `429` (`KB_QUOTA_EXCEEDED`, `retryable: false`) до обращения к внешнему провайдеру, сохраняя историю чата и правки в worktree.
+- **Сбросить текущее окно или вернуться в безлимитный режим:**
+  ```bash
+  kb quotas reset-window <policy-id> --json
+  kb quotas unset <policy-id> --json
+  ```
+
+Иерархические бюджеты для командных и корпоративных серверов описаны в руководстве [Квоты и бюджеты](/ru/deploy/quotas-and-budgets).
+
+## 4. Неинтерактивный запуск в CI с токеном `kbl_pat_*`
+
+Все команды `kb` и `kb-create` рассчитаны на запуск в неинтерактивных пайплайнах CI (`S-270`). Авторизуйтесь через `--token-stdin` с ограниченным токеном `kbl_pat_*`, задайте `NO_COLOR=1` и добавляйте `--json` для получения структурированных ответов с очищенными секретами:
+
+```bash
+export NO_COLOR=1
+printf '%s\n' "$KB_CI_PAT" | kb auth login --gateway-url https://kb.acme.example --token-stdin --json
+kb quality diff --json
+kb workflow run --workflow-id=ci-verify --input='{"branch":"main"}' --json
+```
+
+## 5. Поиск по структурированным логам и `kb diag`
+
+Для разбора ошибок команд, плагинов и сервисов используйте очищенные от секретов структурированные логи (`S-349`):
+
+```bash
+kb diag --json
 kb-create doctor --json
+kb logs diagnose --json
+kb logs query --level error --limit 20 --json
+kb logs context --execution-id <execution-id> --json
 ```
 
-Если платформа стоит в нестандартной папке, добавьте `--platform-root ~/kb-platform`. При отсутствии или повреждении `.kb/v2/receipt.json` команда вернёт `KB_INSTALL_RECEIPT_UNAVAILABLE`, подсказку по восстановлению и `correlationId`, не затрагивая файлы проектов.
+Ожидаемые поля проверки в `kb diag --json`:
 
-Операции установщика записываются в `<dataDir>/logs/kb-create.jsonl` (права `0600`, секреты скрыты). Подробности по каждому коду есть в разделе [Коды ошибок kb-create](/ru/errors).
-
-## Логи и аналитика
-
-```bash
-kb logs query --json
-kb logs query --plugin-id <plugin-id> --execution-id <execution-id> --level error --json
-kb logs query --plugin-id <plugin-id> --run-id <workflow-run-id> --level error --json
+```json
+{
+  "ok": true,
+  "data": {
+    "nodeVersion": "v24.x",
+    "platform": "darwin"
+  }
+}
 ```
 
-Ищите сбой по `correlationId` из конверта ошибки в CLI или в разделе Logs в Studio. Секреты вырезаются до записи и вывода.
+Любой код ошибки `KB_*` и `correlationId` из конверта ответа можно сверить со справочниками [Каталог ошибок платформы](/ru/reference/errors) и [Коды ошибок kb-create](/ru/errors).
 
-На странице `/p/analytics/overview` в Studio показываются продуктовые события и расход моделей (сохраняются после перезапуска, служебная телеметрия кэша, хранилища и векторной БД туда не попадает). Все 314 кодов платформы собраны в разделе [Коды ошибок платформы](/ru/reference/errors).
-
-<AgentTask title="Разобрать сбой установки или команды" verify="kb logs query --level error --json">
-Выполни `kb-create doctor --json` и `kb logs query --level error --json`. Сверь найденный код со страницами `/ru/errors` или `/en/reference/errors.md`, не меняй файлы проекта и предложи минимальный план исправления.
+<AgentTask title="Выполнить системную диагностику и проверить последние ошибки в логах" verify="kb diag --json">
+Запусти `kb diag --json`, `kb-create doctor --json`, `kb quotas status --json` и `kb logs query --level error --limit 10 --json`. Составь краткую сводку о состоянии конфигурации, активном режиме квот и последних кодах ошибок с рекомендациями по исправлению.
 </AgentTask>

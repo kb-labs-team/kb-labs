@@ -8,6 +8,7 @@ status: active
 release: true
 modes: [local, secured]
 surfaces: [studio]
+doc_targets: [use/index, use/studio-agent, plugins/agents/README.md]
 ---
 
 ## User value

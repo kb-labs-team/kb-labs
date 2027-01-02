@@ -3,6 +3,8 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { ArrowUpRight, ChevronDown } from 'lucide-react';
 import type { NavGroup } from '@/nav.config';
 import s from './DocsSidebar.module.css';
 
@@ -12,18 +14,12 @@ type DocsSidebarProps = {
 
 function ChevronIcon({ open }: { open: boolean }) {
   return (
-    <svg
+    <ChevronDown
+      size={14}
+      strokeWidth={1.75}
       className={`${s.chevron}${open ? ` ${s.chevronOpen}` : ''}`}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
       aria-hidden="true"
-    >
-      <path d="M5.5 6.5L8 9l2.5-2.5" />
-    </svg>
+    />
   );
 }
 
@@ -34,7 +30,17 @@ function itemContainsPath(item: NavGroup['items'][number], pathname: string): bo
     || item.children?.some((child) => itemContainsPath(child, pathname)) === true;
 }
 
-function NavTreeItem({ item, pathname }: { item: NavGroup['items'][number]; pathname: string }) {
+function NavTreeItem({
+  item,
+  pathname,
+  expandLabel,
+  collapseLabel,
+}: {
+  item: NavGroup['items'][number];
+  pathname: string;
+  expandLabel: (label: string) => string;
+  collapseLabel: (label: string) => string;
+}) {
   const active = pathname === item.href;
   const hasChildren = (item.children?.length ?? 0) > 0;
   const containsActive = itemContainsPath(item, pathname);
@@ -60,7 +66,7 @@ function NavTreeItem({ item, pathname }: { item: NavGroup['items'][number]; path
             type="button"
             className={s.itemToggle}
             onClick={() => setOpen((value) => !value)}
-            aria-label={`${open ? 'Collapse' : 'Expand'} ${item.label}`}
+            aria-label={open ? collapseLabel(item.label) : expandLabel(item.label)}
             aria-expanded={open}
           >
             <ChevronIcon open={open} />
@@ -70,7 +76,13 @@ function NavTreeItem({ item, pathname }: { item: NavGroup['items'][number]; path
       {hasChildren && open && (
         <ul className={s.subItems}>
           {item.children?.map((child) => (
-            <NavTreeItem key={child.href} item={child} pathname={pathname} />
+            <NavTreeItem
+              key={child.href}
+              item={child}
+              pathname={pathname}
+              expandLabel={expandLabel}
+              collapseLabel={collapseLabel}
+            />
           ))}
         </ul>
       )}
@@ -80,19 +92,48 @@ function NavTreeItem({ item, pathname }: { item: NavGroup['items'][number]; path
 
 export function DocsSidebar({ nav }: DocsSidebarProps) {
   const pathname = usePathname();
+  const t = useTranslations('header');
+  const expandLabel = (label: string) => t('expandSection', { label });
+  const collapseLabel = (label: string) => t('collapseSection', { label });
 
   return (
-    <nav className={s.sidebar} aria-label="Documentation navigation">
+    <nav className={s.sidebar} aria-label={t('navAria')}>
       {nav.map((group) => (
         <div key={group.title} className={s.group}>
           <div className={s.groupTitle}>{group.title}</div>
           <ul className={s.groupItems}>
             {group.items.map((item) => (
-              <NavTreeItem key={item.href} item={item} pathname={pathname} />
+              <NavTreeItem
+                key={item.href}
+                item={item}
+                pathname={pathname}
+                expandLabel={expandLabel}
+                collapseLabel={collapseLabel}
+              />
             ))}
           </ul>
         </div>
       ))}
+      <div className={s.mobileFooter}>
+        <a
+          className={s.mobileFooterLink}
+          href="https://kblabs.ru"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span>kblabs.ru</span>
+          <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" />
+        </a>
+        <a
+          className={s.mobileFooterLink}
+          href="https://github.com/kb-labs-team/kb-labs"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span>GitHub</span>
+          <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" />
+        </a>
+      </div>
     </nav>
   );
 }

@@ -8,6 +8,7 @@ status: planned
 release: false
 modes: [local, secured]
 surfaces: [cli, api, studio, agent]
+doc_targets: [use/release-automation, plugins/release/README.md]
 ---
 
 ## User value

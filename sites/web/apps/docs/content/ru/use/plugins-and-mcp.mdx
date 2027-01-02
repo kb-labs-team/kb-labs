@@ -1,93 +1,127 @@
 ---
 title: "Плагины и MCP"
-description: "Установка официальных плагинов из маркетплейса, подключение Claude Code, Cursor, Codex и Gemini CLI к единому MCP и управление тремя уровнями серверов."
-updatedAt: "2026-12-26"
-sourceHash: "507abd201fdf"
-order: 5
+description: "Подключайте внешних AI-агентов в один клик через проектные слоты MCP, ставьте пакеты Marketplace с проверкой PermissionDiffGate и контролируйте внешние MCP-серверы."
+updatedAt: "2027-01-02"
+sourceHash: "9a0378255161"
+order: 8
 caseRefs: ["S-350", "S-045", "S-199", "S-374", "S-413", "S-429", "S-430", "S-431", "S-432", "S-433", "S-434", "S-435"]
-keywords: ["маркетплейс", "реестр mcp", "streamable http", "activity center", "личные mcp"]
+keywords: ["marketplace", "подключение mcp", "PermissionDiffGate", "KB_MCP_TOKEN", "kb_mcp_propose_server", "activity center"]
 ---
 
-Официальные плагины — `@kb-labs/agents`, `@kb-labs/mind`, `@kb-labs/ops`, `@kb-labs/commit` и `@kb-labs/release` — ставятся из KB Labs Marketplace Registry и работают поверх единого MCP:
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Не требуется"
+  prerequisites="Зарегистрированный проект (/ru/use/projects)"
+/>
 
-- **Входящий MCP:** агенты (Claude Code, Codex CLI, Cursor, Gemini CLI, AGY) подключаются к одному адресу проекта и видят инструменты всех установленных плагинов.
-- **Исходящий MCP:** Studio и плагины ходят во внешние MCP-серверы через платформенный реестр, независимый от конкретного плагина.
-
-## 1. Установите официальные плагины
-
-<Tabs syncKey="interface">
-  <Tab label="Studio">
-    Откройте **Маркетплейс** в боковом меню (раздел виден при наличии права `marketplace:read`). Внутри четыре вкладки: **Установленные**, **Каталог**, **Обновления** и **Источники и доверие**.
-
-    - Нажмите **Установить** на любом плагине из реестра (например **Commit** или **Mind**). Установка из реестра и обновления с расширением прав сначала строят план по авторитетным метаданным сервера и запрашивают явное подтверждение (`PermissionDiffGate` / `409 KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED`).
-    - Кнопка **Установить…** позволяет поставить пакет по спецификации или импортировать локальную папку (только в `local`-топологии).
-    - После включения и одобрения доверия плагин появляется в разделе **Apps** в боковом меню.
-    - Удаление работает там же и не трогает файлы вашего репозитория.
-  </Tab>
-  <Tab label="CLI">
-    Запускайте команды из корня зарегистрированного проекта через единый плоский CLI `kb marketplace <action>`:
-
-    ```bash
-    kb marketplace list --kind plugin --scope project --json
-    kb marketplace info @kb-labs/commit
-    kb marketplace install @kb-labs/commit --scope project --approve-permissions --json
-    kb marketplace trust grant @kb-labs/commit --dev-path
-    kb marketplace sources add https://registry.acme.example --name acme --key ed25519:<public-key> --tier corporate
-    ```
-
-    Удалить пакет:
-
-    ```bash
-    kb marketplace remove @kb-labs/commit
-    ```
-  </Tab>
-</Tabs>
-
-## 2. Подключите внешнего AI-агента по MCP
+KB Labs разделяет **входящий MCP** (когда внешние AI-агенты вызывают инструменты установленных плагинов KB Labs) и **исходящий MCP** (когда агенты Studio и плагины обращаются к сторонним MCP-серверам вроде GitHub, Linear или Figma через управляемый реестр).
 
 <StudioScreen
   id="platform-mcp"
   route="/admin/platform/mcp"
   title="Реестр MCP платформы и проекта"
   layout="split"
-  highlights="Вкладка серверов с переключателем Platform / Project|Вкладка Connect external agent: готовые сниппеты для Claude Code, Codex, Cursor, Gemini CLI, AGY|Выбор прав, выпуск токена и подтверждение заявок"
-  caption="Управление общими MCP-серверами и подключение агентов: Администрирование → Платформа → MCP."
+  highlights="Регистрация в 1 клик и готовые конфиги для Claude Code, Codex, Gemini CLI, AGY и Cursor|Переключатель общего KB_MCP_TOKEN и проектного KB_MCP_TOKEN_<HASH8>|Реестры исходящих MCP-серверов Platform, Project и User с заявками в Activity Center"
+  caption="Подключайте внешних AI-агентов и управляйте реестром исходящих MCP-серверов в Studio."
 />
 
-<Tabs syncKey="interface">
-  <Tab label="Studio">
-    Откройте **Администрирование → Платформа → MCP → Connect external agent** (`/admin/platform/mcp`). Выберите клиент (**Claude Code**, **Codex CLI**, **Cursor**, **Gemini CLI** или **AGY**), отметьте нужные права для проектного токена и скопируйте готовый конфиг.
+## 1. Подключение внешних AI-агентов по входящему MCP
+
+Каждый зарегистрированный проект публикует единый эндпоинт Streamable HTTP по адресу `POST /api/v1/projects/<projectId>/mcp` (`S-045`, `S-199`, `S-413`).
+
+<Tabs syncKey="mcp-connect">
+  <Tab label="Studio в 1 клик (local)">
+    Откройте **Account → My connections → Connect external agent** (`/account/connections?tab=connect`) или **Administration → Platform → MCP → Connect external agent** (`/admin/platform/mcp?tab=connect`).
+
+    1. **Обнаруженные CLI-клиенты (`claude`, `codex`, `gemini`, `agy`):** Studio пассивно проверяет `PATH` и конфиги клиентов (`~/.gemini/config/mcp_config.json` для `agy`) без порождения дочерних процессов (`S-413.8`). Нажмите **Connect**, проверьте точный массив `argv`, путь к файлу конфигурации и гарантию записи только имени переменной окружения, после чего Host зарегистрирует детерминированный слот `kb-labs-<slug>-<hash8>` (`shell: false`).
+    2. **Cursor (`cursor`):** скопируйте готовый JSON-фрагмент в `.cursor/mcp.json`.
+    3. **Несколько проектов и переименования:** `<hash8>` строится как неизменяемый 8-символьный префикс SHA-256 от `projectId`, поэтому подключение второго репозитория не затирает первый слот, а переименование проекта не ломает обнаружение и удаление слота.
   </Tab>
-  <Tab label="CLI">
-    Сгенерируйте готовый конфиг прямо из папки проекта или любого worktree:
+  <Tab label="CLI и конфиги для сервера команды">
+    Выведите нативный конфиг или безопасную команду регистрации для любого клиента из папки проекта или Git worktree:
 
     ```bash
+    kb mcp config claude
     kb mcp config codex --json
+    kb mcp config gemini --json
+    kb mcp config agy --json
+    kb mcp config cursor --json
     ```
 
-    Каждый зарегистрированный проект получает эндпоинт `POST /api/v1/projects/<projectId>/mcp`.
+    На командном сервере в режиме `secured` маршруты прямой записи конфигов `/api/v1/platform/mcp/clients*` на Host отклоняются с кодом `403 KB_AUTH_FORBIDDEN`: выполните выведенную однострочную команду локально на своём ноутбуке.
   </Tab>
 </Tabs>
 
-- Имена инструментов строятся как `<sanitized-plugin-id>__<command_path>` (например `kb-labs-commit__commit_plan_show`).
-- Если инструментов больше **32**, MCP-клиент агента автоматически переключается на компактную пару `*_search` и `*_call`, чтобы не раздувать контекст.
+При выпуске токена MCP доступны 2 режима переменных окружения (`S-413.2`, `S-413.8`):
 
-<Callout type="warning">
-В изолированных git worktree-чатах инструменты проектного MCP намеренно отключены. Для работы с ними используйте **project-checkout чат** или внешний MCP-клиент.
-</Callout>
+- **Общий (`KB_MCP_TOKEN`, по умолчанию):** `allowedProjectIds: null`, одна экспортированная переменная подходит ко всем проектам, доступным вашей роли.
+- **На один проект (`KB_MCP_TOKEN_<HASH8>`):** `allowedProjectIds: [projectId]`, токен `kbl_pat_*` действует строго в рамках одного проекта.
 
-## Три уровня MCP
+Команды плагинов публикуются под именами `<sanitized-plugin-id>__<command_path>` (например `kb-labs-quality__quality_overview_show`). Когда каталог проекта превышает **32 инструмента**, клиент автоматически получает компактную пару `*_search` и `*_call`, чтобы не перегружать контекст модели.
 
-| Уровень | Где хранится | Для чего |
+## 2. Установка пакетов Marketplace и `PermissionDiffGate`
+
+Устанавливайте официальные дополнения и проверенные плагины через плоский CLI `kb marketplace` (`S-350`, `S-435`) или раздел **Marketplace** в Studio (**Installed**, **Discover**, **Updates**, **Sources & Trust**):
+
+```bash
+kb marketplace search quality --json
+kb marketplace info @kb-labs/quality
+kb marketplace install @kb-labs/quality --scope project --json
+```
+
+Перед активацией пакета из Registry или обновлением с расширением прав KB Labs сверяет манифест `kb.plugin/3` (пути ФС, список shell-команд, префиксы переменных окружения, сеть, слоты платформы и квоты) с авторитетными метаданными сервера (`S-433`). Если пакет запрашивает новые права, запрос без подтверждения останавливается с HTTP `409` (`KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED`).
+
+Проверьте список прав в диалоге Studio либо подтвердите установку явно из авторизованного терминала:
+
+```bash
+kb marketplace install @kb-labs/quality --scope project --approve-permissions --json
+kb marketplace list --kind plugin --scope project --json
+```
+
+<Details summary="Доверие локальным пакетам в разработке и корпоративные реестры">
+- Выдать явное доверие локальному плагину во время разработки (режим `local`):
+  ```bash
+  kb marketplace link ./my-plugin
+  kb marketplace trust grant @acme/my-plugin --dev-path
+  ```
+- Подключить подписанный корпоративный реестр Marketplace (`S-434`):
+  ```bash
+  kb marketplace sources add https://registry.acme.example --name acme --key ed25519:<public-key> --tier corporate
+  ```
+</Details>
+
+## 3. Управляемые реестры исходящих MCP и заявки
+
+Исходящие MCP-серверы разделены на 3 уровня (`S-374`, `S-429`–`S-432`):
+
+| Уровень | Где хранится | Правила и наследование |
 | --- | --- | --- |
-| **Platform** | `<platformRoot>/.kb/mcp-servers.json` | Общие серверы для всех проектов |
-| **Project** | `<projectStateDir>/agents/mcp-servers.json` | Переопределения конкретного проекта по `id` |
-| **User** | `/account/connections` | Ваши личные серверы (например Figma или Linear) без правок общих конфигов |
+| **Platform** | `<platformRoot>/.kb/mcp-servers.json` | Общий базовый список для всех проектов на хосте. |
+| **Project** | `<projectStateDir>/agents/mcp-servers.json` | Серверы и переопределения конкретного проекта по ключу `serverId`. |
+| **User** | Studio `/account/connections` | Личные подключения OAuth и токенов (например Figma или Linear). Не могут перекрывать ID уровней `platform` и `project` (`409 KB_CONFIG_CONFLICT`) и не наследуются делегированными токенами, воркфлоу и cron-задачами. |
 
-- Храните секреты только как ссылки `${KB_MCP_<NAME>}` — не вставляйте токены в открытом виде.
-- Личные серверы не могут перекрывать общие ID (`409 KB_CONFIG_CONFLICT`) и не наследуются делегированными токенами, воркфлоу и cron-задачами.
-- Агенты не меняют конфиг MCP напрямую: предложения (например `kb_mcp_propose_server`) открывают карточку подтверждения для человека в **Activity Center**.
+Секреты в конфигах исходящих серверов задаются только ссылками `${KB_MCP_<NAME>}`: открытые токены отклоняются схемой валидации.
 
-<AgentTask title="Поставить Commit и проверить MCP проекта" verify="kb marketplace list --kind plugin --scope project --json">
-Из корня зарегистрированного проекта установи `@kb-labs/commit` командой `kb marketplace install @kb-labs/commit --scope project --approve-permissions --json`, убедись, что он появился в `kb marketplace list --kind plugin --scope project --json`, и выведи `kb mcp config codex --json`, проверив URL `/api/v1/projects/<projectId>/mcp`.
+Агенты не могут менять реестр MCP напрямую. Вместо этого агент вызывает встроенный инструмент `kb_mcp_propose_server` (`S-429`):
+
+```json
+{
+  "operation": "add",
+  "serverId": "github-issues",
+  "reason": "Чтение задач майлстоуна при планировании релиза",
+  "config": {
+    "transport": "streamable-http",
+    "url": "https://mcp.github.example/mcp",
+    "headers": {
+      "Authorization": "Bearer ${KB_MCP_GITHUB_TOKEN}"
+    }
+  }
+}
+```
+
+Host проверяет адрес по политике защиты от SSRF, фиксирует `expectedServerHash` (SHA-256) и открывает карточку подтверждения `operatorOnly: true` в **Activity Center** (`/activity`). Запись попадает в реестр только после нажатия **Approve** человеком.
+
+<AgentTask title="Установить @kb-labs/quality и проверить конфиг проектного MCP" verify="kb marketplace list --kind plugin --scope project --json">
+Установи `@kb-labs/quality` командой `kb marketplace install @kb-labs/quality --scope project --approve-permissions --json`, проверь его наличие в `kb marketplace list --kind plugin --scope project --json` и выведи `kb mcp config codex --json`, сверив URL проектного MCP и имя слота.
 </AgentTask>

@@ -8,6 +8,7 @@ status: planned
 release: true
 modes: [local]
 surfaces: [studio]
+doc_targets: [use/settings-and-diagnostics, plugins/analytics/README.md]
 ---
 
 ## Goal

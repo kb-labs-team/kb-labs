@@ -16,6 +16,7 @@ export interface QACaseStep {
   expected: string;
   line: number;
   executionModels?: QACaseExecutionModel[];
+  planned?: boolean;
 }
 
 export interface QACase {
@@ -28,6 +29,8 @@ export interface QACase {
   release: boolean;
   scope?: QACaseScope;
   covers?: string[];
+  docTargets?: string[];
+  plannedSteps?: string[];
   modes: QACaseMode[];
   surfaces: QACaseSurface[];
   supersededBy?: string;

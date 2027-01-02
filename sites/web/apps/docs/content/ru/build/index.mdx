@@ -1,20 +1,67 @@
 ---
 title: "Разработка на KB Labs"
-description: "Четыре точки входа для расширений: воркфлоу на YAML, плагины kb.plugin/3, типизированные адаптеры и экраны Studio."
-updatedAt: "2026-12-25"
-sourceHash: "b643e0ec7eff"
-order: 1
+description: "Выбор точки интеграции и расширения: клиентский SDK для Gateway, YAML-пайплайны Workflow, плагины kb.plugin/3, экраны Studio, адаптеры и публикация в Marketplace."
+updatedAt: "2027-01-02"
+sourceHash: "cf684d53dbf2"
+order: 0
 caseRefs: ["S-002", "S-003", "S-346", "S-428"]
-keywords: ["kb labs sdk", "kb.plugin/3", "useConfig", "useMcp", "свой адаптер"]
+keywords: ["kb labs sdk", "platform-client", "kb.plugin/3", "useConfig", "useMcp", "kb.adapter/1"]
 ---
 
-Точки расширения разделены, поэтому для своей задачи достаточно одного контракта:
+Контракты интеграции и расширения в KB Labs разделены, чтобы для конкретной задачи хватало одного минимального интерфейса. Выберите подходящий уровень по таблице ниже.
 
-| Задача | Гайд | Основной контракт |
-| --- | --- | --- |
-| Автоматизировать шаги репозитория через YAML | [Первый воркфлоу](/ru/build/first-workflow) | YAML-спецификация воркфлоу |
-| Добавить команды CLI, REST-роуты, инструменты MCP или вызвать внешний MCP | [Первый плагин](/ru/build/first-plugin) | `@kb-labs/sdk` + `kb.plugin/3` |
-| Подменить провайдер LLM, кэша, БД или хранилища | [Первый адаптер](/ru/build/first-adapter) | `@kb-labs/sdk/adapters` |
-| Сделать страницу плагина внутри Studio | [Studio UI Kit](/ru/build/studio-ui-kit) | `@kb-labs/sdk/studio` |
+## Выбор точки интеграции
 
-Импортируйте `@kb-labs/sdk`, `@kb-labs/sdk/adapters` и `@kb-labs/sdk/studio`, не обращайтесь напрямую к внутренним пакетам `core/*`. Все экспорты перечислены в [SDK Exports](/ru/reference/sdk-api).
+| Задача | Руководство | Основной контракт | Доступ и среда исполнения |
+| --- | --- | --- | --- |
+| Вызывать LLM, кэш, векторный поиск, Activity и телеметрию Gateway из своего сервиса на Node.js или Next.js | [Вызов из своего приложения](/ru/build/call-from-your-app) | `@kb-labs/platform-client` | Скоупнутый токен `kbl_app_*` (Platform App) по HTTPS/HTTP |
+| Автоматизировать проверки репозитория, релизы и ручные подтверждения на YAML | [Первый Workflow](/ru/build/first-workflow) | `.kb/workflows/*.yaml` | Локально или на выделенных нодах; без ключей API, если шаги не вызывают LLM |
+| Добавить команды CLI, маршруты REST и покрытые тестами обработчики в проект | [Первый плагин](/ru/build/first-plugin) | `@kb-labs/sdk` (`kb.plugin/3`) | Локальная привязка с явным подтверждением Developer Trust Gate |
+| Подключить настройки со скоупами, внешний MCP, доменные события и проверку квот | [Возможности плагина](/ru/build/plugin-capabilities) | `useConfig`, `useMcp`, `ctx.api.events`, `useQuotas` | Проверки Gateway и IPC хоста в режимах `in-process`, `worker-pool` и `container` |
+| Собрать экран плагина на React 19 для Studio V2 | [Studio UI Kit](/ru/build/studio-ui-kit) | `@kb-labs/sdk/studio` и `@kb-labs/sdk/studio-build` | Module Federation remote загружается после подтверждения доверия к версии |
+| Заменить провайдер LLM, кэша, KV, документной БД, векторов или файлового хранилища | [Первый адаптер](/ru/build/first-adapter) | `@kb-labs/sdk/adapters` (`kb.adapter/1`) | Двухфазное применение конфига с автооткатом при сбое healthcheck |
+| Опубликовать публичный или приватный пакет в Marketplace Registry | [Публикация в Marketplace](/ru/build/publish-to-marketplace) | `kb hub publish` | Отдельный аккаунт издателя Hub (`~/.kb/tokens.json`) |
+
+## Граница публичного SDK
+
+Внешние сервисы, плагины, страницы Studio и адаптеры импортируют контракты только из `@kb-labs/platform-client` и подпутей `@kb-labs/sdk`. Не импортируйте в пользовательских пакетах внутренние модули `@kb-labs/core-*`, `@kb-labs/shared-*` или внутренности оболочки Studio.
+
+```json title="package.json"
+{
+  "name": "@acme/release-notes",
+  "version": "0.1.0",
+  "type": "module",
+  "kb": {
+    "manifest": "./dist/manifest.js"
+  },
+  "peerDependencies": {
+    "@kb-labs/sdk": "^1.0.0"
+  },
+  "devDependencies": {
+    "@kb-labs/sdk": "^1.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}
+```
+
+| Путь импорта | Назначение |
+| --- | --- |
+| `@kb-labs/platform-client` | Внешние сервисы на Node.js, Next.js и фоновые воркеры, обращающиеся к Gateway по HTTP (`KBPlatform`). |
+| `@kb-labs/sdk` | Манифесты плагинов, команды CLI, обработчики REST и runtime-хуки (`defineManifest`, `defineCommand`, `defineHandler`, `useConfig`, `useMcp`, `useQuotas`, `isQuotaExceededError`). |
+| `@kb-labs/sdk/testing` | Изолированные unit-тесты плагинов без сети и контрактные наборы тестов для адаптеров БД/KV (`createTestContext`, `mockLLM`, `runKVStoreContract`, `runDocumentDatabaseContract`). |
+| `@kb-labs/sdk/studio` | React-компоненты Studio V2, хуки загрузки данных и локализация плагинов (`UIPage`, `UICard`, `useData`, `usePluginI18n`). |
+| `@kb-labs/sdk/studio-build` | Сборочный помощник Rspack Module Federation (`createStudioRemoteConfig`). Используется только на этапе сборки, не в runtime-компонентах. |
+| `@kb-labs/sdk/adapters` | Контракты инфраструктурных и AI-адаптеров (`defineAdapterManifest`, `ILLM`, `ICache`, `IDocumentDatabase`, `IKVStore`, `IStorage`). |
+| `@kb-labs/sdk/errors` | Типизированные конверты ошибок платформы и каталог кодов (`ErrorEnvelope`, `createErrorEnvelope`, `isErrorCode`). |
+
+## Проверка локального окружения
+
+Перед началом любого руководства убедитесь, что в зарегистрированном проекте доступны `kb` и генератор шаблонов `scaffold`:
+
+```bash
+kb --help
+kb scaffold --help
+```
+
+В выводе появятся группы `scaffold`, `workflow`, `marketplace` и команды установленных плагинов. Полный перечень публичных символов собран в разделе [SDK Exports](/ru/reference/sdk-api), а список системных команд в [CLI Reference](/ru/reference/cli).

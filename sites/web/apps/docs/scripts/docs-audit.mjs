@@ -11,6 +11,94 @@ import matter from 'gray-matter';
 import { extractC4DiagramPaths, extractC4DiagramUsagesFromMdx } from '../lib/c4-diagram-paths.mjs';
 import { computeSourceHash, extractSourceDirectives, syncDocSources } from '../lib/expand-doc-sources.mjs';
 import { createHeadingSlugger } from '../lib/slugify.mjs';
+import { runDocsCaseSync } from './docs-case-sync.mjs';
+
+function resolveSourceHashSeverity() {
+  if (process.env.KB_DOCS_ALLOW_WIP_I18N === '1') return 'warning';
+  if (process.env.KB_DOCS_STRICT_I18N === '1') return 'error';
+  if (process.env.GITHUB_EVENT_NAME === 'merge_group') return 'error';
+  if (process.env.GITHUB_EVENT_PATH && existsSync(process.env.GITHUB_EVENT_PATH)) {
+    try {
+      const ev = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+      if (ev?.pull_request?.draft === true) return 'warning';
+      return 'error';
+    } catch {
+      return 'error';
+    }
+  }
+  if (process.env.CI === 'true') return 'error';
+  return 'warning';
+}
+
+const BANNED_DOC_SNIPPET_PATTERNS = [
+  { regex: /\bkb-create\s+(?:swap|install-service)\b/, reason: 'retired V1 kb-create command (use V2 kb-create install/update/apply)' },
+  { regex: /\bkb\s+marketplace\s+plugins\s+refresh\b/, reason: 'non-existent command (use "kb marketplace sync")' },
+  { regex: /\bkb\s+mind\s+rag-(?:query|index)\b/, reason: 'retired Mind command (use "kb mind ask", "kb mind search", or "kb mind index update")' },
+  { regex: /\bkb\s+plugin:validate\b/, reason: 'non-existent CLI command' },
+  { regex: /\bdefinePluginManifest\b/, reason: 'non-existent @kb-labs/sdk symbol (use "defineManifest")' },
+];
+
+function auditCodeSnippetsInMarkdown(markdown, sourcePath, items) {
+  const lines = markdown.split('\n');
+  let fenceChar = '';
+  let fenceLen = 0;
+  let fenceLang = '';
+  let fenceMeta = '';
+  const isUserGuide = sourcePath.includes('/use/') || sourcePath.includes('/build/') || sourcePath.includes('/deploy/');
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    if (!fenceChar) {
+      const openMatch = line.match(/^\s*(`{3,}|~{3,})([A-Za-z0-9_-]*)(.*)$/);
+      if (openMatch) {
+        fenceChar = openMatch[1][0];
+        fenceLen = openMatch[1].length;
+        fenceLang = (openMatch[2] ?? '').toLowerCase();
+        fenceMeta = openMatch[3] ?? '';
+      }
+      continue;
+    }
+
+    const closeMatch = line.match(/^\s*(`{3,}|~{3,})\s*$/);
+    if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+      fenceChar = '';
+      fenceLen = 0;
+      fenceLang = '';
+      fenceMeta = '';
+      continue;
+    }
+
+    if (fenceMeta.includes('doc-lint-ignore') || line.includes('doc-lint-ignore')) continue;
+
+    for (const rule of BANNED_DOC_SNIPPET_PATTERNS) {
+      if (rule.regex.test(line)) {
+        items.push({
+          target: sourcePath,
+          severity: 'error',
+          message: `Line ${idx + 1}: snippet uses ${rule.reason}`,
+        });
+      }
+    }
+
+    if (isUserGuide && /\bkb-devkit\b/.test(line)) {
+      items.push({
+        target: sourcePath,
+        severity: 'error',
+        message: `Line ${idx + 1}: user guide snippet invokes internal monorepo "kb-devkit" binary (not shipped by kb-create)`,
+      });
+    }
+
+    if (isUserGuide && ['ts', 'tsx', 'js', 'jsx', 'typescript', 'javascript'].includes(fenceLang)) {
+      if (/from\s+['"]@kb-labs\/(?:core|shared|studio)-[^'"]+['"]/.test(line)) {
+        items.push({
+          target: sourcePath,
+          severity: 'error',
+          message: `Line ${idx + 1}: authoring snippet imports internal "@kb-labs/core-*", "@kb-labs/shared-*", or "@kb-labs/studio-*" package (use "@kb-labs/sdk", "@kb-labs/sdk/studio", or "@kb-labs/platform-client")`,
+        });
+      }
+    }
+  }
+}
 
 const DEVKIT_MODE = Boolean(process.env.KB_DEVKIT_MODE);
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -119,7 +207,7 @@ function extractMarkdownLinks(markdown) {
   const links = [];
   let inCode = false;
   for (const line of markdown.split('\n')) {
-    if (/^\s*```/.test(line)) {
+    if (/^\s*(`{3,}|~{3,})/.test(line)) {
       inCode = !inCode;
       continue;
     }
@@ -127,6 +215,21 @@ function extractMarkdownLinks(markdown) {
     const withoutInlineCode = line.replace(/`[^`]*`/g, '');
     for (const match of withoutInlineCode.matchAll(/\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
       links.push(match[1]);
+    }
+  }
+  for (const passportMatch of markdown.matchAll(/<ContextPassport\s+([\s\S]*?)\/>/g)) {
+    const prereqRaw = passportMatch[1]?.match(/prerequisites="([^"]*)"/)?.[1];
+    if (!prereqRaw) continue;
+    for (const entry of prereqRaw.split(',').map((s) => s.trim()).filter(Boolean)) {
+      const paren = entry.match(/^.+?\s*\(([^)]+)\)\s*$/);
+      if (paren?.[1]?.trim().startsWith('/')) {
+        links.push(paren[1].trim());
+        continue;
+      }
+      const pipeParts = entry.split('|').map((p) => p.trim());
+      if (pipeParts.length === 2 && pipeParts[1]?.startsWith('/')) {
+        links.push(pipeParts[1]);
+      }
     }
   }
   return links;
@@ -197,12 +300,24 @@ function main() {
     if (!data.updatedAt || !/^\d{4}-\d{2}-\d{2}$/.test(String(data.updatedAt))) {
       items.push({ target: `content/en/${file.rel}`, severity: 'error', message: 'Missing or invalid frontmatter field: updatedAt (expected YYYY-MM-DD)' });
     }
+    if (data.maturity !== undefined && !['stable', 'beta'].includes(String(data.maturity))) {
+      items.push({ target: `content/en/${file.rel}`, severity: 'error', message: `Invalid frontmatter maturity "${data.maturity}" (expected "stable" or "beta")` });
+    }
     for (const ref of data.caseRefs ?? []) {
       const baseId = String(ref).split('.')[0];
       if (knownScenarios.size > 0 && !knownScenarios.has(baseId)) {
         items.push({ target: `content/en/${file.rel}`, severity: 'error', message: `Unknown caseRef "${ref}"` });
       }
     }
+    let expandedEn = content;
+    try {
+      if (generatedSources) {
+        expandedEn = syncDocSources(content, `content/en/${file.rel}`, generatedSources, snapshots);
+      }
+    } catch {
+      expandedEn = content;
+    }
+    auditCodeSnippetsInMarkdown(expandedEn, `content/en/${file.rel}`, items);
   }
 
   // 4. Naming
@@ -238,8 +353,14 @@ function main() {
     if (depth > 2) items.push({ target: `content/en/${file.rel}`, severity: 'error', message: `Exceeds max depth of 2: "${file.rel}"` });
   }
 
-  // 7. Owners existence & caseRefs validation
+  // 7. Owners existence, maturity & caseRefs validation (no legacy aliases)
   for (const [slug, page] of slugMap) {
+    if (page.maturity !== undefined && !['stable', 'beta'].includes(String(page.maturity))) {
+      items.push({ target: `sitemap.config.json#${slug}`, severity: 'error', message: `Invalid maturity "${page.maturity}" on "${slug}" (expected "stable" or "beta")` });
+    }
+    if (page.legacySlugs !== undefined) {
+      items.push({ target: `sitemap.config.json#${slug}`, severity: 'error', message: `legacySlugs is forbidden on "${slug}" — update callers directly instead of adding legacy redirects` });
+    }
     if (page.type !== 'auto' && !page.static && (!page.owners || page.owners.length === 0)) {
       items.push({ target: `sitemap.config.json#${slug}`, severity: 'error', message: `Slug "${slug}" has no owners defined` });
     }
@@ -261,12 +382,22 @@ function main() {
   const ruDir = join(contentRoot, 'ru');
   const { files: ruFiles, dirs: ruDirs } = walkContent(ruDir);
   const parsedRuBySlug = new Map();
+  const sourceHashSeverity = resolveSourceHashSeverity();
 
   for (const ruFile of ruFiles) {
     const raw = readFileSync(ruFile.path, 'utf-8');
     const { data, content } = matter(raw);
     const slug = ruFile.rel.replace(/\.mdx$/, '');
     parsedRuBySlug.set(slug, { file: ruFile, raw, data, content });
+    let expandedRu = content;
+    try {
+      if (generatedSources) {
+        expandedRu = syncDocSources(content, `content/ru/${ruFile.rel}`, generatedSources, snapshots);
+      }
+    } catch {
+      expandedRu = content;
+    }
+    auditCodeSnippetsInMarkdown(expandedRu, `content/ru/${ruFile.rel}`, items);
     if (!fileSet.has(ruFile.rel)) {
       items.push({ target: `content/ru/${ruFile.rel}`, severity: 'error', message: `Orphan RU translation content/ru/${ruFile.rel}` });
     }
@@ -294,8 +425,8 @@ function main() {
       if (ruEntry.data.sourceHash !== expectedHash) {
         items.push({
           target: `content/ru/${rel}`,
-          severity: 'warning',
-          message: `Outdated RU translation: sourceHash is "${ruEntry.data.sourceHash ?? 'missing'}", expected "${expectedHash}"`,
+          severity: sourceHashSeverity,
+          message: `Outdated RU translation: sourceHash is "${ruEntry.data.sourceHash ?? 'missing'}", expected "${expectedHash}" (update RU transcreation or run "pnpm --filter @kb-labs/docs-site docs:ack-ru ${slug}" for typo-only EN edits)`,
         });
       }
       const enDirectives = extractSourceDirectives(enEntry.content);
@@ -433,6 +564,16 @@ function main() {
         }
       }
     }
+  }
+
+  // 11. Case-First ledger & caseRefs cross-sync verification
+  const caseSyncResult = runDocsCaseSync({ repoRoot, docsDir: cwd, write: false });
+  for (const issue of caseSyncResult.issues) {
+    items.push({
+      target: issue.file,
+      severity: 'error',
+      message: issue.message,
+    });
   }
 
   finish(items);

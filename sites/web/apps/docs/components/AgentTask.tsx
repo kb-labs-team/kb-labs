@@ -41,12 +41,16 @@ export function AgentTask({ title, verify, children }: AgentTaskProps) {
     <section className={s.card} aria-label={t('agentLabel')}>
       <div className={s.header}>
         <div className={s.titleGroup}>
-          <Bot size={16} className={s.icon} aria-hidden="true" />
+          <Bot size={14} strokeWidth={1.75} className={s.icon} aria-hidden="true" />
           <span className={s.badge}>{t('agentLabel')}</span>
           <strong className={s.title}>{title}</strong>
         </div>
         <button type="button" className={s.copyBtn} onClick={onCopy}>
-          {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+          {copied ? (
+            <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+          )}
           <span>{copied ? t('copiedPrompt') : t('copyPrompt')}</span>
         </button>
       </div>

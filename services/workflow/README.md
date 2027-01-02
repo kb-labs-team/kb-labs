@@ -1,218 +1,166 @@
-# @kb-labs/workflow
+# KB Labs Workflow Engine
 
-> Workflow orchestration — run, schedule, and monitor multi-step jobs.
+Project-scoped workflow orchestration daemon and CLI (`workflow`) for declarative multi-step YAML pipelines, background job queues, cron schedules, event triggers, and approval gates.
 
-![license](https://img.shields.io/badge/license-MIT-green)
-![platform](https://img.shields.io/badge/kb--labs-%3E%3D0.1.0-orange)
-![tags](https://img.shields.io/badge/tags-workflow%20%7C%20jobs%20%7C%20cron%20%7C%20orchestration-lightgrey)
+## 1. What it solves
 
----
+Workflow Engine executes multi-step DAG pipelines, retries, human sign-off gates, recurring `.kb/crons/*.yml` schedules, and domain-event triggers inside a managed project runtime with durable run history in `documentDatabase`. It operates identically in `local` (Solo) and `secured` (Team/Enterprise) deployments through the Gateway project API (`/api/v1/projects/{projectId}/workflow/...`).
 
-## Overview
+## 2. Install & trust
 
-Workflow executes multi-step jobs, manages a job queue, and runs cron
-schedules in a project runtime managed by the KB Labs host. The CLI and Studio
-use the project-aware host API, so local and secured projects share the same
-workflow routes.
+Workflow Engine ships pre-installed in the **Core 4 Default Bundle** alongside `@kb-labs/workflow-studio` (`kb-create install --preset ai-control-plane` and `team-gateway`). No separate Marketplace installation is required for core workflow execution.
 
----
-
-## Features
-
-- Job queue with priority and retry support
-- Cron scheduling — define recurring workflows with cron expressions
-- Approval gates — pause a run and wait for human or programmatic sign-off
-- Live run and log updates over server-sent events (SSE)
-- Re-run failed runs from the point of failure
-- Cancellation at job or run level
-- Studio UI — dashboard, run history, definition browser, job queue, cron list
-
----
-
-## Requirements
-
-**KB Labs platform** `>= 0.1.0`
-
-**Services**
-
-The workflow CLI resolves the registered project from the current directory
-and sends requests through the host. Local mode uses the loopback gateway
-without login; secured mode uses the signed-in gateway session.
-
----
-
-## Availability
-
-Workflow commands, the workflow daemon, and Studio pages are built into the
-KB Labs platform. No workflow plugin installation is needed. Run
-`kb workflow --help` to see the commands available in the installed platform.
-
-The host starts project runtimes on demand. A project with any enabled file in
-`.kb/crons/` stays warm while that schedule is enabled.
-
----
-
-## Commands
-
-### Daemon
+Verify that the workflow daemon is reachable for your registered project:
 
 ```bash
-kb workflow health                     # check daemon is up
-kb workflow metrics                    # queue stats: running, queued, completed, failed
+kb workflow health --json
+kb workflow metrics --json
 ```
 
-### Runs
+Expected health output:
 
-```bash
-kb workflow runs list                  # list all workflow runs
-kb workflow runs list --status=failed
-kb workflow runs view <runId>          # full run details: jobs, steps, inputs, errors
-kb workflow runs view <runId> --log-failed   # only failed step logs (fastest root cause)
-kb workflow runs watch <runId>         # stream run events live
-kb workflow runs rerun <runId>         # resubmit with same inputs
+```json
+{
+  "ok": true,
+  "data": {
+    "status": "ok"
+  }
+}
 ```
 
-The daemon stores new run records in the platform document database. The
-record includes status, trigger, jobs, steps, artifact references, and step
-outputs. A pending retry is stored in the same record as the failure and its
-original deadline. Restarting with the same database and an empty cache
-preserves that retry. If execution had already been recorded as started and
-its outcome is unknown, inspect the run and use `kb workflow runs rerun <runId>`
-to start a separate run. Completed shell output remains available through
-`kb workflow runs logs <runId>`.
+When you install third-party or official Marketplace plugins that contribute workflow templates or step handlers (for example `@kb-labs/release`), `kb marketplace install` enforces signature/integrity pins and `PermissionDiffGate` before those templates become runnable.
 
-The ownership lease protects updates to the stored run and is checked before
-execution. External backends do not enforce that lease. A process suspended
-after the check can still resume an external operation after its lease expires.
-Inspect the external system before explicitly rerunning an interrupted attempt.
+## 3. Configuration
 
-Project-scoped JSON records from earlier versions remain available as history.
-The daemon leaves their bytes untouched, and previous queued or failed jobs
-can be submitted as new runs with `kb workflow runs rerun <runId>`. The existing
-importer still reads unscoped `workflows/<runId>.json` only when it can verify
-the default project-private filesystem origin. It validates each record and
-leaves custom storage, symlinks, invalid records, and conflicts untouched.
-Keep the document database and the previous JSON files when backing up a project
-that has been upgraded. Earlier versions read only JSON history, so a rollback
-to one of those versions cannot read runs written to the document database.
+**No API keys required.** Declarative YAML workflows, shell/builtin steps, cron schedules, and approval gates run with zero LLM or embeddings API keys on default SQLite and filesystem storage. An external credential is needed only if a specific workflow step invokes a plugin or adapter that requires one.
 
-### Running workflows
+### Project workflow and cron files
 
-```bash
-kb workflow run --workflow-id=release-manager/create-release
-kb workflow run --workflow-id=my-workflow --isolation=strict
-```
-
-### Jobs
-
-```bash
-kb workflow job status abc123          # job state + timing
-kb workflow log show abc123            # execution logs
-kb workflow job list                   # active raw jobs
-kb workflow runs list                  # active workflow runs
-kb workflow job run --handler=mind:rag-query --input='{"text":"test"}' --wait
-```
-
-### Crons
-
-Each `.kb/crons/<id>.yml` file schedules one existing workflow or registered
-job handler. For example, `nightly.yml` can contain:
+Place workflow definitions in `.kb/workflows/<id>.yaml` (or scaffold a starter with `kb workflow create`) and recurring schedules in `.kb/crons/<id>.yml`:
 
 ```yaml
+# .kb/workflows/verify-repo.yaml
+name: verify-repo
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  verify:
+    runsOn: local
+    steps:
+      - name: Run unit tests
+        uses: builtin:shell
+        with:
+          command: pnpm test
+      - name: Release sign-off
+        uses: builtin:approval
+        with:
+          message: Approve deployment after green tests
+```
+
+```yaml
+# .kb/crons/nightly-verify.yml
 schedule: "0 2 * * *"
 timezone: "UTC"
-workflow: nightly-release
+workflow: verify-repo
 input:
-  channel: stable
+  environment: staging
 enabled: true
 ```
 
+### Daemon runtime environment (operator-managed)
+
+The KB Labs host manages the daemon automatically; operators overriding standalone service settings use:
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `PORT` | `7778` | Internal HTTP bind port behind the Gateway |
+| `WORKFLOW_HOST` | `127.0.0.1` | Loopback bind address (external traffic enters via Gateway) |
+
+## 4. Commands, MCP tools & Studio pages
+
+### CLI commands
+
+Scaffold, validate, execute, and inspect workflows from any registered project directory:
+
 ```bash
+# Scaffold an example workflow and validate schema syntax locally
+kb workflow create
+kb workflow lint
+
+# Discover registered project and plugin workflow definitions
+kb workflow defs list --json
+kb workflow defs view verify-repo --json
+
+# Trigger a workflow run and inspect status or failed step logs
+kb workflow run --workflow-id=verify-repo --input='{"environment":"staging"}' --json
+kb workflow runs list --status=failed --limit=5 --json
+kb workflow runs view <runId>
+kb workflow runs logs <runId> --log-failed
+kb workflow runs watch <runId>
+
+# Resolve a pending builtin:approval gate or manage run lifecycle
+kb workflow runs approve <runId> --job-id=verify --step-id=release-sign-off --action=approve
+kb workflow runs rerun <runId>
+kb workflow runs restart <runId>
+kb workflow runs cancel <runId>
+
+# Manage cron schedules, event triggers, deliveries, and raw jobs
 kb workflow crons list --json
-kb workflow crons disable nightly
-kb workflow crons enable nightly
+kb workflow crons enable nightly-verify
+kb workflow crons disable nightly-verify
+kb workflow triggers list --json
+kb workflow deliveries list --json
+kb workflow job list --json
+kb workflow job status <jobId>
+kb workflow log show <jobId>
 ```
 
-Plugin manifest crons appear in the same list as read-only entries. User crons
-may target a workflow (each workflow may have multiple cron files with different
-inputs) or a registered job handler:
+Expected verification output from `kb workflow lint --json`:
 
-```yaml
-schedule: "0 2 * * *"
-handler: steward:daily-review
-input:
-  channel: team
+```json
+{
+  "ok": true
+}
 ```
 
-Plugin-contributed workflow step handlers are declared in
-`ManifestV3.workflows.handlers` as `WorkflowHandlerDecl` entries. See the
-[canonical ManifestV3 declaration](../../core/plugin-contracts/src/manifest.ts#L729)
-and its [WorkflowHandlerDecl type](../../core/plugin-contracts/src/manifest.ts#L340).
+### Exposed MCP tools
 
-**Full command reference**
+The Gateway MCP server derives project-scoped service tools directly from `workflowServiceCommands`:
 
-| Command | Description |
-|---------|-------------|
-| `kb workflow health` | Daemon health check |
-| `kb workflow metrics` | Queue statistics |
-| `kb workflow job status <jobId>` | Raw job state + timing |
-| `kb workflow log show <jobId>` | Raw job execution logs |
-| `kb workflow job list` | List active raw jobs |
-| `kb workflow runs list` | List workflow runs |
-| `kb workflow job run` | Submit a raw job |
-| `kb workflow run` | Run a workflow by ID |
-| `kb workflow runs list` | List all runs |
-| `kb workflow runs view` | Full run details |
-| `kb workflow runs watch` | Stream run events live |
-| `kb workflow runs rerun` | Re-run a workflow |
+- Run & definition tools: `workflow__workflow_run`, `workflow__workflow_runs_list`, `workflow__workflow_runs_view`, `workflow__workflow_runs_logs`, `workflow__workflow_runs_status`, `workflow__workflow_runs_approve`, `workflow__workflow_runs_rerun`, `workflow__workflow_runs_restart`, `workflow__workflow_runs_cancel`, `workflow__workflow_defs_list`, `workflow__workflow_defs_view`
+- Schedule & trigger tools: `workflow__workflow_crons_list`, `workflow__workflow_crons_enable`, `workflow__workflow_crons_disable`, `workflow__workflow_triggers_list`, `workflow__workflow_triggers_enable`, `workflow__workflow_triggers_disable`, `workflow__workflow_triggers_test`, `workflow__workflow_triggers_import`, `workflow__workflow_deliveries_list`, `workflow__workflow_deliveries_replay`, plus `kb_trigger_propose` (submits a non-mutating operator proposal for human review)
+- Queue & health tools: `workflow__workflow_job_list`, `workflow__workflow_job_status`, `workflow__workflow_job_run`, `workflow__workflow_log_show`, `workflow__workflow_health`, `workflow__workflow_metrics`
 
----
+### Studio pages (`@kb-labs/workflow-studio`)
 
-## REST API
+| Page | Route | Purpose |
+| :--- | :--- | :--- |
+| Overview | `/p/workflows` | Queue health, active runs, and recent activity |
+| Runs & Run Detail | `/p/workflows/runs`, `/p/workflows/runs/:runId` | Status filters, step timelines, live SSE logs, and approval gates |
+| Definitions & Detail | `/p/workflows/definitions`, `/p/workflows/definitions/:workflowId` | Project and plugin workflow catalog with input schemas |
+| Jobs | `/p/workflows/jobs` | Active and historical raw job queue browser |
+| Triggers & Schedules | `/p/workflows/triggers`, `/p/workflows/crons` | Domain-event triggers, delivery replay, and cron toggles |
+| Visual Workflow Studio | `/p/workflows/studio`, `/p/workflows/studio/:workflowId` | Interactive DAG canvas and round-trip YAML editor |
 
-Workflow requests use the selected project's host route:
-`/api/v1/projects/{projectId}/workflow/...`. The host applies the project's
-authentication policy and forwards the request to its runtime. Use the CLI
-commands above or the SDK's project workflow API instead of calling a daemon
-port directly.
+## 5. Permissions & security
 
----
+- **Gateway perimeter:** Clients never connect to daemon port `7778` or `/tmp/kb-${KB_SOCKET_HASH}/workflow.sock` directly. All CLI, Studio, and MCP calls traverse `/api/v1/projects/{projectId}/workflow/...` under the project's authentication and RBAC policy.
+- **RBAC roles in `secured` mode:**
+  - `viewer`: read-only access (`workflows:read`) to definitions, runs, logs, crons, and Activity references.
+  - `developer`: run workflows, inspect logs, and manage development runs within caller permission bounds.
+  - `project-admin` / `org-admin`: manage project triggers, `AutomationGrant` bindings, YAML trigger imports, dead-letter delivery replays, and approvals.
+- **Authority continuity & `operatorOnly` gates:** Interactive workflow runs persist an immutable `InitiatingPrincipalRef` and re-verify the originating session or `kbl_pat_*` token before every protected step, retry, or child run (revoked credentials fail closed with `403 KB_AUTH_FORBIDDEN`). Persistent cron and event-trigger runs execute under explicit project-bound `AutomationGrant` ceilings. `operatorOnly` approval prompts and trigger proposals require a verified human `browser-operator` session.
 
-## Studio
+## 6. Troubleshooting
 
-Adds a **Workflows** section to KB Labs Studio (sidebar order 10).
+| Error code | Cause | Fix |
+| :--- | :--- | :--- |
+| `404 KB_RUNTIME_WORKFLOW_NOT_FOUND` | Requested `--workflow-id` is not registered in the active project | List valid IDs with `kb workflow defs list --json` and check `.kb/workflows/*.yaml` using `kb workflow lint` |
+| `400 KB_RUNTIME_WORKFLOW_INPUT_INVALID` | Required workflow inputs are missing or fail schema validation | Inspect the input schema via `kb workflow defs view <id> --json` and pass `--input='{"key":"value"}'` |
+| `409 KB_RUNTIME_APPROVAL_NOT_PENDING` | Approval resolution targeted a step that is not waiting for sign-off | Check the live step status with `kb workflow runs view <runId>` |
+| `409 KB_RUNTIME_CRON_PLUGIN_READ_ONLY` | Attempted to toggle a plugin-contributed cron via the project cron API | Plugin manifest crons are read-only; create a project cron in `.kb/crons/<id>.yml` or update the owning plugin configuration |
+| `403 KB_AUTH_FORBIDDEN` | Caller lacks project workflow permission, initiating PAT was revoked, or non-browser token attempted an `operatorOnly` action | Sign in via Studio to resolve `operatorOnly` approvals or mint an appropriately scoped token with `kb auth tokens` |
+| `503 KB_RUNTIME_CRON_SCHEDULER_UNAVAILABLE` | Project workflow runtime is starting or unhealthy | Check daemon readiness with `kb workflow health` and inspect logs via `kb logs query --level error` |
 
-| Page | Route | Description |
-|------|-------|-------------|
-| Dashboard | `/p/workflows` | Queue metrics and recent activity |
-| Runs | `/p/workflows/runs` | Run history with status filter |
-| Run Detail | `/p/workflows/runs/:runId` | Steps, logs, approval gates |
-| Definitions | `/p/workflows/definitions` | Registered workflow definitions |
-| Definition Detail | `/p/workflows/definitions/:workflowId` | Definition + run history |
-| Jobs | `/p/workflows/jobs` | Job queue browser |
-| Crons | `/p/workflows/crons` | Scheduled cron jobs |
-
----
-
-## Permissions
-
-| Category | Scope | Reason |
-|----------|-------|--------|
-| Network | Host gateway origin | Project-scoped workflow API calls |
-| Quotas | 30 sec timeout, 128 MB RAM | Lightweight HTTP client |
-
----
-
-## Changelog
-
-### 1.0.0
-
-- Initial release: health, metrics, raw job status/logs/run, workflow run/history commands
-- Project-scoped REST API with SSE run updates
-- Studio: Dashboard, Runs, Definitions, Jobs, Crons
-
----
-
-## License
-
-MIT
+Full guide and authoring reference: [Run Workflows](https://docs.kblabs.ru/en/use/workflows) · [Build Your First Workflow](https://docs.kblabs.ru/en/build/first-workflow) · [KB Labs Docs](https://docs.kblabs.ru)

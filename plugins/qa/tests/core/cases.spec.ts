@@ -127,6 +127,71 @@ describe('QA case catalog diagnostics', () => {
     expect(parsed.diagnostics).toEqual([]);
     expect(parsed.cases[0]).toMatchObject({ id: 'S-269', status: 'draft', release: false });
   });
+
+  // case: S-477.7
+  it('parses doc_targets and planned_steps, handles inline YAML comments, and skips planned steps in release claim validation', () => {
+    const directory = fixture();
+    writeFileSync(
+      join(directory, 'S-410.md'),
+      caseDocument(
+        'S-410',
+        'doc_targets: [use/connect-ide-and-mcp, plugins/agents/README.md] # user docs\nplanned_steps: [S-410.2]\n',
+        'active',
+      ),
+    );
+    writeFileSync(
+      join(directory, 'PC-004.md'),
+      caseDocument('PC-004', 'scope: internal\ndoc_targets: [] # internal invariant\n', 'active').replace('release: true', 'release: false'),
+    );
+
+    const parsed = parseQACatalog(directory);
+    expect(parsed.diagnostics).toEqual([]);
+
+    const s410 = parsed.cases.find(item => item.id === 'S-410')!;
+    expect(s410.docTargets).toEqual(['use/connect-ide-and-mcp', 'plugins/agents/README.md']);
+    expect(s410.steps.map(step => ({ id: step.id, planned: Boolean(step.planned) }))).toEqual([
+      { id: 'S-410.1', planned: false },
+      { id: 'S-410.2', planned: true },
+    ]);
+    expect(parsed.cases.find(item => item.id === 'PC-004')?.docTargets).toEqual([]);
+
+    const claims: QACaseClaim[] = [
+      { id: 'S-410.1', stepId: 'S-410.1', kind: 'journey', source: 'tools/kb-journey/suites/core.journey.yaml', line: 10 },
+    ];
+    expect(validateReleaseCaseClaims([s410], claims, [])).toEqual([]);
+  });
+
+  // case: S-477.7
+  it('rejects malformed doc_targets, doc_targets on historical cases, and invalid planned_steps', () => {
+    const directory = fixture();
+    writeFileSync(
+      join(directory, 'S-411.md'),
+      caseDocument('S-411', 'doc_targets: [../secret.md, use/quick-start.mdx]\nplanned_steps: [S-411.99]\n', 'active'),
+    );
+    writeFileSync(
+      join(directory, 'S-412.md'),
+      caseDocument('S-412', 'superseded_by: S-411\ndoc_targets: [use/quick-start]\n', 'historical').replace(/\n## Steps[\s\S]*$/, '\n'),
+    );
+    writeFileSync(
+      join(directory, 'S-413.md'),
+      caseDocument('S-413', 'planned_steps: [S-413.1, S-413.2]\n', 'active'),
+    );
+    writeFileSync(
+      join(directory, 'S-414.md'),
+      caseDocument('S-414', '# comment line\ndoc_targets: use/quick-start\nplanned_steps: [S-414.1]\n', 'planned'),
+    );
+
+    const parsed = parseQACatalog(directory);
+    const messages = parsed.diagnostics.map(item => item.message);
+    expect(messages).toEqual(expect.arrayContaining([
+      expect.stringContaining('invalid doc_targets entry'),
+      expect.stringContaining('planned_steps references unknown step S-411.99'),
+      expect.stringContaining('doc_targets is not valid for historical cases'),
+      expect.stringContaining('active case cannot mark all steps in planned_steps'),
+      expect.stringContaining('invalid YAML list for doc_targets'),
+      expect.stringContaining('planned_steps is only valid on active cases'),
+    ]));
+  });
 });
 
 describe('QA case claim scanning', () => {

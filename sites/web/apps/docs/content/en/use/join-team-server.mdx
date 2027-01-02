@@ -1,0 +1,117 @@
+---
+title: "Join a Team Server"
+description: "Sign in to a secured Team Gateway in 2 minutes, mint a scoped kbl_pat_* token, authenticate the CLI and remote MCP, and check your personal quota status."
+updatedAt: "2027-01-02"
+order: 2
+caseRefs: ["S-103", "S-362", "S-413"]
+keywords: ["join team server", "kbl_pat", "personal access token", "remote mcp", "KB_MCP_TOKEN", "secured mode"]
+---
+
+<ContextPassport
+  appliesTo="Team · Enterprise"
+  role="developer"
+  apiKey="Not required (managed by Gateway)"
+  prerequisites="Gateway URL and invite from team admin (/en/deploy/team-access)"
+/>
+
+When your team runs a `secured` KB Labs server, the Gateway manages LLM, embeddings, storage, and plugin credentials centrally. As a developer joining the server, you sign in once, mint a Personal Access Token (`kbl_pat_*`) for your laptop CLI and external coding agents, and start working in under two minutes without handling raw provider API keys.
+
+## Connect to your team Gateway
+
+<Steps>
+  <Step title="Sign in to Studio in your browser">
+    Open the Studio URL provided by your team admin (for example `https://kb.acme.example`) and sign in with your team credentials or SSO.
+
+    Confirm that the top-rail project switcher lists the repositories granted to your role. Studio navigation automatically scopes visible sections to your effective RBAC permissions (`S-362`), hiding platform administration views that your role cannot use.
+  </Step>
+
+  <Step title="Mint a Personal Access Token (shared vs project-isolated)">
+    Open **Account → My connections → Connect external agent** (`/account/connections?tab=connect`) or **Account → API tokens** (`/account/tokens`) to create a `kbl_pat_*` token.
+
+    Choose the token scope that matches how you work across repositories:
+
+    | Token mode | Environment variable | `allowedProjectIds` | When to choose it |
+    | --- | --- | --- | --- |
+    | **Shared** *(default)* | `KB_MCP_TOKEN` | `null` (all projects your user role can access) | Best daily default: export one variable and connect across multiple team projects. |
+    | **Project-isolated** | `KB_MCP_TOKEN_<HASH8>` | `[projectId]` (pinned to a single project) | Strict isolation: `<HASH8>` is an immutable 8-character SHA-256 prefix of `projectId` (`S-413.8`). |
+
+    Pick a permission profile (**By role**, **Custom**, or **Full access** within your own RBAC ceiling), click **Create token**, and export the one-time secret in your shell profile:
+
+    ```bash
+    export KB_MCP_TOKEN="kbl_pat_..."
+    ```
+
+    Studio reveals the raw `kbl_pat_*` secret once and never stores it in browser storage or project files.
+  </Step>
+
+  <Step title="Authenticate the local kb CLI and connect remote MCP">
+    If you have the `kb` CLI installed locally, sign in against your team's Gateway using your PAT via `stdin` (or `--sso` when Enterprise SSO is enabled):
+
+    ```bash
+    printf '%s\n' "$KB_MCP_TOKEN" | kb auth login --gateway-url https://kb.acme.example --token-stdin
+    kb auth status --gateway-url https://kb.acme.example --json
+    ```
+
+    Next, copy the remote MCP snippet for **Claude Code**, **Codex**, **Gemini CLI**, **AGY**, or **Cursor** from `/account/connections?tab=connect` (or run `kb mcp config <client>`). Every client authenticates to the project Streamable HTTP endpoint using your environment variable reference rather than hardcoding secrets into config files:
+
+    ```json title=".cursor/mcp.json"
+    {
+      "mcpServers": {
+        "kb-labs-payments-a1b2c3d4": {
+          "url": "https://kb.acme.example/api/v1/projects/prj_payments/mcp",
+          "headers": {
+            "Authorization": "Bearer ${env:KB_MCP_TOKEN}"
+          }
+        }
+      }
+    }
+    ```
+  </Step>
+
+  <Step title="Verify project access and personal quota headroom">
+    Confirm your authenticated identity, accessible projects, and active quota allowances:
+
+    ```bash
+    kb project list --json
+    kb quotas status --json
+    ```
+
+    Expected verification fields from `kb auth status --json`:
+
+    ```json
+    {
+      "ok": true,
+      "data": {
+        "sessions": [
+          {
+            "gatewayUrl": "https://kb.acme.example",
+            "authenticated": true
+          }
+        ]
+      }
+    }
+    ```
+
+    In Studio, open **Account → Quotas** (`/account/quotas`) at any time to inspect your settled usage, active reservations, and UTC reset window.
+  </Step>
+</Steps>
+
+<Callout type="info">
+**Server-governed runners in `secured` mode:** On a shared `secured` server, Studio Agents execute exclusively through Gateway-governed `Native` runners and configured worker nodes. Local laptop CLI runner endpoints (`codex`, `claude`, `agy`) and Host-side `/api/v1/platform/mcp/clients/install` mutations fail closed with `403 KB_AUTH_FORBIDDEN` so a remote server never spawns unsandboxed binaries on the host machine. You still use your favourite laptop coding agent by connecting it over remote MCP in Step 3.
+</Callout>
+
+<Details summary="Managing and revoking tokens from the CLI">
+When signed in with a human CLI session (`--email` or `--sso`), you can list, create, and revoke PATs from the terminal:
+
+```bash
+kb auth tokens --json
+kb auth tokens --name "laptop-mcp" --expires-in-days 90 --json
+kb auth tokens --revoke <token-id> --json
+```
+
+For security, a delegated `kbl_pat_*` token (`source: "api-token"`) cannot mint new tokens, list account sessions, or change passwords (`403 KB_AUTH_FORBIDDEN`).
+</Details>
+
+<AgentTask title="Verify team Gateway authentication and project catalog" verify="kb project list --json">
+Check `kb auth status --json` to confirm an active authenticated session against the team Gateway, run `kb project list --json` to list accessible team projects, and run `kb quotas status --json` to report current quota headroom without printing any `kbl_pat_*` token values.
+</AgentTask>

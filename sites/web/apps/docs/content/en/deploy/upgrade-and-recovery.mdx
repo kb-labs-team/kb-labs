@@ -1,0 +1,170 @@
+---
+title: "Upgrade & Recovery"
+description: "Day-2 production runbook for KB Labs: kb-create updates and snapshot rollbacks, two-phase staged adapter restarts, online SQLite backups, secret rotation, and Owner recovery."
+updatedAt: "2027-01-02"
+order: 3
+caseRefs: ["S-023", "S-400", "S-426", "S-427"]
+keywords: ["kb-create update", "kb-create rollback", "staged config", "sqlite backup", "secret rotation", "owner recovery"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner"
+  apiKey="Not required"
+  prerequisites="Installed KB Labs host (/en/deploy/cloud-and-vps)"
+/>
+
+Day-2 maintenance in KB Labs separates immutable release artifacts (`versions/<id>`) from durable runtime state (`state/`). Updates, adapter edits, and recovery operations validate readiness before committing and preserve a deterministic rollback path.
+
+## Platform Updates & Snapshot Rollback
+
+<Tabs syncKey="deploy-method">
+  <Tab label="kb-create (Single VPS)">
+    Before modifying any files, `kb-create update` checks every installed plugin and adapter against the target release's compatibility matrix (`KB_UPDATE_INCOMPATIBLE` blocks breaking upgrades before download) and saves an immutable snapshot under `installer/snapshots/` (retaining the latest 2 snapshots).
+
+    Stage and apply a platform update on the `stable` channel:
+
+    ```bash
+    kb-create update \
+      --platform-root /srv/kb-labs \
+      --platform-channel stable \
+      --json
+    ```
+
+    Restart the supervised host during your maintenance window and verify the active version and `bootId`:
+
+    ```bash
+    kb-create restart --platform-root /srv/kb-labs
+    curl -fsS http://127.0.0.1:4000/health
+    ```
+
+    To revert to the previous verified snapshot (downgrades via `update` are intentionally refused with `KB_UPDATE_DOWNGRADE_REFUSED`):
+
+    ```bash
+    kb-create rollback --platform-root /srv/kb-labs --yes --json
+    ```
+
+    Expected JSON output reports `"ok": true`, the restored platform version, and a healthy `/ready` check while keeping `state/` application databases untouched.
+  </Tab>
+  <Tab label="Docker Compose">
+    Container deployments disable in-app self-updates (`canSelfUpdate: false`, `409 KB_UPDATE_SELF_UPDATE_UNSUPPORTED`) and show copyable operator commands instead.
+
+    1. Back up SQLite/state volumes (see [Back Up SQLite & State Volumes](#back-up-sqlite-state-volumes)).
+    2. Pull pinned image tags or `@sha256` digests and recreate containers while keeping `kb-workflow` at a single replica:
+
+    ```bash
+    docker compose -f infra/docker-compose.backend.yml --env-file /etc/kb-labs/compose.env pull
+    docker compose -f infra/docker-compose.backend.yml --env-file /etc/kb-labs/compose.env up -d --remove-orphans
+    curl -fsS http://127.0.0.1:4000/ready
+    ```
+
+    To roll back, restore the previous image tag in `docker-compose.backend.yml` and rerun `docker compose up -d`.
+  </Tab>
+</Tabs>
+
+## Staged Two-Phase Adapter Apply & Auto-Rollback
+
+On `kb-create`-supervised hosts, editing adapters in Studio (**Administration → Platform → Adapters**, `/admin/platform/adapters`) never overwrites the live `.kb/kb.config.jsonc` in place:
+
+1. **Stage:** Saving writes a validated candidate revision under `state/installer/host/` while keeping the confirmed `last-known-good` config active.
+2. **Active-work check & prepare:** Clicking **Restart** checks in-flight executions (`409 KB_RESTART_WORK_IN_FLIGHT` unless explicit interruption is confirmed) and flushes `202 Accepted { operationId, priorBootId, targetConfigRevision }` before stopping `kb-host`.
+3. **Commit & verify:** The launcher activates the candidate config, starts the new host, and verifies `bootId !== priorBootId`, `activeConfigRevision === targetConfigRevision`, and `GET /ready`.
+4. **Automatic rollback:** If startup or `/ready` fails, `kb-create` restores `last-known-good` `.kb/kb.config.jsonc`, boots `kb-host` back to healthy, and records `status: "rolled-back"` with a redacted failure summary in Studio.
+
+Verify the applied config revision and boot identity at any time:
+
+```bash
+curl -fsS http://127.0.0.1:4000/health
+```
+
+```json
+{
+  "ok": true,
+  "status": "healthy",
+  "bootId": "boot_01j8z4...",
+  "activeConfigRevision": "rev_4"
+}
+```
+
+If an interrupted package operation leaves a stale lock or manifest gap, run manifest-aware diagnosis and repair:
+
+```bash
+kb-create doctor --platform-root /srv/kb-labs --json
+kb-create doctor --fix --platform-root /srv/kb-labs --yes
+```
+
+## Back Up SQLite & State Volumes
+
+Never use raw `cp` or `rsync` directly on live SQLite WAL files (`kb.sqlite`, `vectors.sqlite`, `analytics.sqlite`) while `kb-host` or `kb-state-daemon` is writing. Use SQLite's online `.backup` command, which takes a consistent transactional snapshot without stopping the server:
+
+```bash
+BACKUP_DIR="/var/backups/kblabs/$(date -u +%Y%m%dT%H%M%SZ)"
+sudo install -d -m 0700 "$BACKUP_DIR"
+
+for db in kb.sqlite vectors.sqlite analytics.sqlite; do
+  if [ -f "/srv/kb-labs/state/data/$db" ]; then
+    sqlite3 "/srv/kb-labs/state/data/$db" ".backup '$BACKUP_DIR/$db'"
+  fi
+done
+
+sudo cp -a /srv/kb-labs/state/kb.config.jsonc "$BACKUP_DIR/"
+sudo cp -a /srv/kb-labs/state/secret-state.json "$BACKUP_DIR/"
+sudo cp -a /srv/kb-labs/current/.kb/marketplace.lock "$BACKUP_DIR/"
+sudo ls -la "$BACKUP_DIR"
+```
+
+Verify archive integrity before shipping backups off-host with `restic` or object storage:
+
+```bash
+sqlite3 "$BACKUP_DIR/kb.sqlite" "PRAGMA integrity_check;"
+```
+
+Expected output: `ok`.
+
+<Callout type="info">
+Also back up `/srv/kb-labs/state/data/storage/` (local artifact/workflow snapshots when not using S3), `/srv/kb-labs/home/state/` (project and user plugin settings), your nginx TLS config, and `/etc/kb-labs/*.env`.
+</Callout>
+
+## Rotate Secrets & Revoke Credentials
+
+- **Compromised user PAT (`kbl_pat_*`) or Platform App (`kbl_app_*`):** Revoke immediately without restarting the host. Active WebSocket, SSE, and MCP streams terminate within 1 second as `policyRevision` advances:
+
+  ```bash
+  kb auth tokens --revoke tok_01j8... --gateway-url https://kb.acme.com
+  ```
+
+  Revoke or rotate `kbl_app_*` credentials in **Administration → Platform → Apps** (`/admin/platform/apps`).
+
+- **Upstream provider keys (`OPENAI_API_KEY`, `KB_REDIS_URL`, `OIDC_CLIENT_SECRET`):** Update `/etc/kb-labs/platform.env` (or `compose.env`) and restart the service (`sudo systemctl restart kb-labs.service` or `docker compose up -d`). Because config files store only `${ENV_VAR}` references, no JSONC edits are required.
+- **`GATEWAY_JWT_SECRET` & `GATEWAY_INTERNAL_SECRET`:** Rotating `GATEWAY_JWT_SECRET` invalidates all active browser access tokens and CLI JWTs immediately (users sign in again; durable `kbl_pat_*` and `kbl_app_*` hashes in `kb.sqlite` remain valid). Rotate `GATEWAY_INTERNAL_SECRET` across all Compose services simultaneously during a brief restart.
+
+## Break-Glass Owner Credential Recovery
+
+If the root `Owner` loses access (for example, forgotten password or unavailable external IdP on an SSO-only server), recover ownership offline on the server host.
+
+For database safety, `kb-create doctor --recover` requires exclusive offline access and refuses to run while `kb-host` or `kb-state-daemon` holds the database lock:
+
+```bash
+sudo systemctl stop kb-labs.service
+
+kb-create doctor --recover \
+  --platform-root /srv/kb-labs \
+  --email owner@acme.com \
+  --yes
+
+sudo ls -l /srv/kb-labs/.kb/recovery/owner-recovery.code
+sudo systemctl start kb-labs.service
+```
+
+Within one atomic database transaction, recovery re-activates `Owner`, restores `system:owner`, revokes all existing Owner sessions and `kbl_pat_*` tokens, and writes a 256-bit single-use recovery code (15-minute TTL) **exclusively** to `/srv/kb-labs/.kb/recovery/owner-recovery.code` (`0600` permissions; never printed to stdout or logs).
+
+Exchange the code over `--code-stdin` (or at `https://kb.acme.com/recover` in Studio) to establish an elevated `owner-reauthenticated` repair session:
+
+```bash
+kb auth recover \
+  --gateway-url https://kb.acme.com \
+  --code-stdin < /srv/kb-labs/.kb/recovery/owner-recovery.code \
+  --json
+```
+
+Expected output returns `"ok": true` with an elevated repair session, and the one-time `owner-recovery.code` file is unlinked automatically upon consumption.

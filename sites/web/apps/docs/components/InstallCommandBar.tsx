@@ -34,7 +34,11 @@ export function InstallCommandBar() {
         aria-label={copied ? t('copiedCode') : t('copyCode')}
         title={copied ? t('copiedCode') : t('copyCode')}
       >
-        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        {copied ? (
+          <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+        ) : (
+          <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+        )}
         <span>{copied ? t('copiedCode') : t('copyCode')}</span>
       </button>
     </div>

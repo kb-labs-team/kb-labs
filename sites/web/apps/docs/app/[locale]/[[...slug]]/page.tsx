@@ -24,7 +24,14 @@ import {
   SITE_URL,
   type DocLocale,
 } from '@/lib/resolved-docs';
-import { findUiKitComponent } from '@/lib/ui-kit-docs';
+import {
+  findUiKitComponent,
+  getUiKitCategories,
+  getUiKitPrevNext,
+  hasUiKitVariantsShowcase,
+  sanitizeUiKitDescription,
+  UI_KIT_CATEGORY_LABELS,
+} from '@/lib/ui-kit-docs';
 
 type Props = {
   params: Promise<{ locale: string; slug?: string[] }>;
@@ -95,7 +102,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   if (!doc && component) {
     const title = component.name;
-    const description = component.description ?? `${component.name} Studio UI Kit component reference.`;
+    const description = sanitizeUiKitDescription(component.description, component.name)
+      || `${component.name} Studio UI Kit component reference.`;
     const url = `${SITE_URL}/${safeLocale}/${slugPath}`;
     const ogUrl = ogImageUrl(title, description, 'UI Kit');
     return {
@@ -175,18 +183,40 @@ export default async function DocPage({ params }: Props) {
 
   if (!doc && component) {
     const slugPath = slug.join('/');
+    const tUiKit = await getTranslations({ locale: safeLocale, namespace: 'uiKit' });
+    const cleanDescription = sanitizeUiKitDescription(component.description, component.name)
+      || tUiKit('fallbackDesc', {
+        category: UI_KIT_CATEGORY_LABELS[component.category]?.[safeLocale] ?? component.category,
+        count: component.props.length,
+      });
+    const componentToc = [
+      { id: 'playground', text: tUiKit('sectionPlayground'), level: 2 as const },
+      ...(hasUiKitVariantsShowcase(component)
+        ? [{ id: 'variants', text: tUiKit('sectionVariants'), level: 2 as const }]
+        : []),
+      ...(component.examples.length > 0
+        ? [{ id: 'examples', text: tUiKit('sectionExamples'), level: 2 as const }]
+        : []),
+      ...(component.props.length > 0
+        ? [{ id: 'props-api', text: tUiKit('sectionPropsApi'), level: 2 as const }]
+        : []),
+    ];
+    const { prevPage, nextPage } = getUiKitPrevNext(component.name, safeLocale);
     return (
       <DocsLayout
         locale={safeLocale}
         activeTab="reference"
-        toc={[]}
+        toc={componentToc}
         slug={slug}
         urlSlug={slugPath}
         isFallback={false}
         translationPolicy="shared"
         isIndex={false}
+        wide={true}
         pageTitle={component.name}
-        pageDescription={component.description}
+        pageDescription={cleanDescription}
+        prevPage={prevPage}
+        nextPage={nextPage}
         breadcrumbs={[
           { label: 'KB Labs', href: `/${safeLocale}` },
           { label: getTabDefinition('reference').label[safeLocale], href: `/${safeLocale}/reference` },
@@ -231,7 +261,8 @@ export default async function DocPage({ params }: Props) {
   const isCliCatalog = doc.urlSlug === 'reference/cli';
   const isErrorsCatalog = doc.urlSlug === 'reference/errors';
   const isSdkCatalog = doc.urlSlug === 'reference/sdk-api';
-  const isWideCatalog = isCliCatalog || isErrorsCatalog || isSdkCatalog || doc.tab === 'architecture';
+  const isUiKitCatalog = doc.urlSlug === 'reference/ui-kit';
+  const isWideCatalog = isCliCatalog || isErrorsCatalog || isSdkCatalog || isUiKitCatalog || doc.tab === 'architecture';
 
   const cliGroups = generatedCliReference.groups as CliGroup[];
   const errorAreas = generatedErrorsCatalog.areas as ErrorArea[];
@@ -249,7 +280,13 @@ export default async function DocPage({ params }: Props) {
               level: 2 as const,
             })),
           )
-        : doc.headings;
+        : isUiKitCatalog
+          ? getUiKitCategories().map((cat) => ({
+              id: cat,
+              text: UI_KIT_CATEGORY_LABELS[cat]?.[safeLocale] ?? cat,
+              level: 2 as const,
+            }))
+          : doc.headings;
 
   const effectiveBody = isCliCatalog
     ? <CliReferenceCatalog groups={cliGroups} />
@@ -277,6 +314,7 @@ export default async function DocPage({ params }: Props) {
         pageTitle={doc.frontmatter.title}
         pageDescription={doc.frontmatter.description}
         pageUpdatedAt={doc.frontmatter.updatedAt}
+        maturity={doc.maturity}
         editUrl={doc.editUrl}
         breadcrumbs={doc.breadcrumbs}
         prevPage={doc.prevPage}

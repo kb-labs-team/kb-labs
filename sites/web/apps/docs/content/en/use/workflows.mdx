@@ -1,0 +1,102 @@
+---
+title: "Workflows"
+description: "Run declarative YAML workflows from the CLI or Visual Workflow Studio, inspect step logs, and approve human gates in Activity Center."
+updatedAt: "2027-01-02"
+order: 6
+caseRefs: ["S-322", "S-351", "S-354", "S-361"]
+keywords: ["workflows", "workflow studio", "kb workflow run", "activity center", "human approval gates"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Not required"
+  prerequisites="Registered project (/en/use/projects)"
+/>
+
+`@kb-labs/workflow-studio` ships in the Core 4 default bundle and pairs the `kb workflow` CLI with **Visual Workflow Studio** (`/p/workflows`). Workflows execute deterministic multi-step YAML pipelines, plugin-provided templates (`S-322`), cron schedules, and event triggers with full step logs and human approval gates.
+
+<StudioScreen
+  id="workflows-runs"
+  route="/p/workflows/runs"
+  title="Workflows, Visual Studio & Approvals"
+  layout="table"
+  highlights="Visual Workflow Studio DAG canvas and parameterized launch drawer|Live run timeline, per-step stdout/stderr logs, and status filters|Human approval gates synced between Activity Center and CLI"
+  caption="Launch parameterized workflows, inspect step timelines, and resolve approvals inside Studio."
+/>
+
+## Discover and run workflows from the CLI
+
+List available project and plugin workflow definitions, then inspect a specific definition:
+
+```bash
+kb workflow defs list --json
+kb workflow defs view --id <workflow-id> --json
+```
+
+Start a parameterized run by passing JSON inputs (`S-351`):
+
+<CommandExamples command="workflow run" match="--input" />
+
+Check run status and inspect per-step execution logs:
+
+<CommandExamples command="workflow runs status" />
+
+<CommandExamples command="workflow runs logs" />
+
+Expected verification fields from `kb workflow runs status <runId> --json`:
+
+```json
+{
+  "ok": true,
+  "data": {
+    "id": "run_01J...",
+    "status": "completed"
+  }
+}
+```
+
+## Launch and edit in Visual Workflow Studio
+
+Open **Workflows** (`/p/workflows`) in Studio to work across five views:
+
+1. **Runs (`/p/workflows/runs`):** filter active, waiting, completed, and failed runs; click any run to inspect its live step timeline and logs (`S-361`).
+2. **Definitions (`/p/workflows/definitions`):** launch user YAML workflows or templates contributed by installed plugins (`S-322`) using typed input forms generated from the workflow's input schema (`S-351`).
+3. **Studio (`/p/workflows/studio`):** inspect and edit workflow DAGs visually side-by-side with raw YAML, or validate locally with `kb workflow lint --json`.
+4. **Triggers (`/p/workflows/triggers`):** bind durable domain events (such as `release.promoted`) to workflows and dry-run sample payloads with `kb workflow triggers test`.
+5. **Schedules (`/p/workflows/crons`):** enable or pause recurring cron schedules (`kb workflow crons list --json`).
+
+## Approve human gates in Activity Center
+
+When a workflow reaches a `builtin:approval` step, execution pauses cleanly (`status: "waiting"`) and posts an operator-only interaction card to **Activity Center** (`/activity`, `S-354`, `S-361`):
+
+<Tabs syncKey="approval-surface">
+  <Tab label="Studio Activity Center">
+    Click the notification bell or open **Activity** (`/activity`) in the sidebar. Review the waiting workflow run reference, add an optional comment, and click **Approve** or **Reject** to resume or stop the run.
+  </Tab>
+  <Tab label="CLI">
+    Approve or reject a waiting step from an authenticated human CLI session:
+
+    ```bash
+    kb workflow runs list --status=waiting --json
+    kb workflow runs approve --run-id <runId> --step-id <stepId> --action approve --comment "Verified staging checks" --json
+    ```
+  </Tab>
+</Tabs>
+
+<Details summary="Rerunning failed steps and replaying trigger deliveries">
+- Retry only failed steps or restart from a specific step:
+  ```bash
+  kb workflow runs rerun --run-id <runId> --failed-only --json
+  kb workflow runs restart --run-id <runId> --from-step <stepId> --json
+  ```
+- Inspect event trigger deliveries:
+  ```bash
+  kb workflow deliveries list --limit 10 --json
+  ```
+- Ready to write your own YAML workflow? Continue to [First Workflow](/en/build/first-workflow).
+</Details>
+
+<AgentTask title="List project workflows and check for waiting approvals" verify="kb workflow runs list --limit=5 --json">
+Run `kb workflow defs list --json` to inventory available workflows in this project, then inspect `kb workflow runs list --limit=5 --json` and report any failed runs or runs waiting for human approval in Activity Center.
+</AgentTask>

@@ -1,36 +1,54 @@
 ---
 title: "Deploy & Scale"
-description: "Scale KB Labs across three orthogonal axes—Access, Execution, and Storage—from a solo laptop to a VPS with kb-host-agent nodes and Team secured mode."
-updatedAt: "2026-12-26"
+description: "Operator topology matrix for KB Labs: host-managed VPS (kb-create), 8-image GHCR container stack (Docker Compose & Kubernetes Helm Beta), and independent Enterprise scale-out axes."
+updatedAt: "2027-01-02"
 order: 0
-caseRefs: ["S-362", "S-380", "S-420"]
-keywords: ["deploy kb labs", "self-hosted", "solo cloud", "team mode", "kb-host-agent", "secured mode"]
+caseRefs: ["S-362", "S-380", "S-420", "S-501", "S-267"]
+keywords: ["deploy kb labs", "self-hosted", "ghcr containers", "docker compose", "kubernetes helm", "team server", "secured mode", "kb-host-agent", "quotas"]
 ---
 
-KB Labs does not split solo, cloud, and team setups into separate products. Plugins, workflows, MCP tools, and agents stay identical everywhere—you scale along **three independent axes** as your needs grow.
+KB Labs runs the same `kb.plugin/3` runtime, workflows, Studio UI, and MCP catalog on a laptop, a single Linux VPS (`kb-create`), an **8-image GHCR container stack (`Docker Compose`)**, a **Kubernetes cluster (`Helm Beta`)**, or a multi-node `kb-host-agent` fleet. Operators deploy a deterministic **Foundation (`Stable`)** first and scale along **three orthogonal axes** only when workload, compliance, or cost ceilings require it.
 
-## Three Orthogonal Axes
+## Three Orthogonal Scaling Axes
 
-| Axis | Default (Local Solo) | Scaled (Cloud / Team) |
-|---|---|---|
-| **Access (Identity)** | `local` — loopback auto-owner (`local-admin`), scoped `kbl_pat_*` tokens for agents | `secured` — logins, sessions, invites, RBAC roles, OIDC/SAML/Proxy IdP, project memberships |
-| **Execution (Compute)** | Local `kb-project-runtime` (`in-process` / `worker-pool` / `container`) | Fleet of outbound-only `kb-host-agent` nodes (`kb-node`) running hardened Docker cells |
-| **Storage (Data)** | Zero-dependency SQLite (`kb.sqlite`, `vectors.sqlite`, `analytics.sqlite`), FS, `StateBroker` | MongoDB (replica set), Redis, Qdrant, S3/MinIO, DuckDB |
+| Axis | Solo Local (`Stable`) | Team Foundation (`Stable`) | Enterprise Scale-Out (`Beta`) |
+| --- | --- | --- | --- |
+| **Access (Identity)** | `local` mode on `127.0.0.1` (`local-admin`), scoped `kbl_pat_*` tokens for MCP | `secured` mode, built-in `email-password`, 7 RBAC roles, invites, `kbl_pat_*`, `kbl_app_*` | OIDC & external `IAuthAdapter` SSO, socket-verified Trusted Proxy, JIT & IdP group sync, unified Audit (`/admin/audit`) |
+| **Compute (Execution)** | Local `kb-project-runtime` (`in-process`, `worker-pool`, `container`) | Host-managed Linux VPS (`kb-create`) **or** 8-service `ghcr.io/kb-labs-team/*` Docker Compose stack | Kubernetes Helm chart (`deploy/helm/kb-labs-platform`), outbound-only `kb-host-agent` Node Fleet, pull-lease queue, hardened `kb-sandbox-runner` cells, residency locks |
+| **Storage & Cost** | Local SQLite (`kb.sqlite`, `vectors.sqlite`, `analytics.sqlite`), FS, `StateBroker`, unlimited local quotas | Persistent VPS disk/volumes (SQLite backups or Compose `kb-redis` + `kb-minio`) | External MongoDB, Redis, Qdrant, S3/MinIO, corporate LLM endpoints, and hierarchical `femto_usd` Quotas & Budgets |
 
-Because these axes are independent, **Solo Cloud + Node Fleet** is a first-class topology: one owner behind `secured` HTTPS on a small VPS, paired with one or more `kb-host-agent` worker boxes for parallel agents and builds, while keeping lightweight SQLite defaults until you actually need external databases.
+Because these axes do not depend on each other, you never follow a rigid multi-step migration. Pair **any** `secured` Gateway (`kb-create`, Docker Compose, or Kubernetes) with outbound `kb-host-agent` GPU workers, or add hierarchical LLM spend caps without deploying external databases.
 
-## Common Topologies
+## Deployment Topologies
 
-| Topology | Access | Execution | Storage | Guide |
-|---|---|---|---|---|
-| **Solo Local** | `local` | Local runtime | SQLite / FS | [Quick Start](/en/use/quick-start) |
-| **Solo Cloud + Nodes** | `secured` (1 owner) | VPS + `kb-host-agent` fleet | SQLite / FS (or S3/MinIO) | [Cloud & VPS](/en/deploy/cloud-and-vps) + [Node Fleet](/en/deploy/node-fleet) |
-| **Team Mode** | `secured` (RBAC + IdP) | VPS + shared project nodes | MongoDB / Redis / Qdrant / S3 | [Team Mode & Access](/en/deploy/team-access) + [External Storage](/en/deploy/storage-and-adapters) |
-| **Enterprise Path** | `secured` + SSO/SAML/Proxy | Multi-node isolated pools | External HA stores + private Registry | See [License & Roadmap](/en/architecture/licensing-and-roadmap) |
+| Topology | Access | Compute | Storage & Cost | Entry Runbooks |
+| --- | --- | --- | --- | --- |
+| **Solo Local** | `local` | Laptop runtime (`kb-create`) | SQLite + FS (unlimited) | [Quick Start](/en/use/quick-start) |
+| **Team — Host-Managed VPS** | `secured` + built-in RBAC | Single Linux VPS (`systemd`) | SQLite + FS + online backups | [Cloud & VPS](/en/deploy/cloud-and-vps) · [Team Access](/en/deploy/team-access) · [Upgrade & Recovery](/en/deploy/upgrade-and-recovery) |
+| **Team — Docker Compose (`GHCR`)** | `secured` + built-in RBAC | 8 `ghcr.io/kb-labs-team/*` images (`infra/docker-compose.backend.yml`) | Named volumes + `kb-redis` + `kb-minio` | [Cloud & VPS](/en/deploy/cloud-and-vps) · [Runtime & Containers](/en/architecture/runtime-and-gateway) |
+| **Kubernetes (`Helm Beta`)** | `secured` (enforced) | `deploy/helm/kb-labs-platform` (`GHCR`) | ConfigMap/Secrets + optional external stores | [Cloud & VPS](/en/deploy/cloud-and-vps) · [External Storage](/en/deploy/storage-and-adapters) |
+| **Gateway + Remote Workers** | `secured` (1 owner or team) | Any Gateway above + `kb-host-agent` fleet | SQLite or external stores | [Cloud & VPS](/en/deploy/cloud-and-vps) · [Node Fleet](/en/deploy/node-fleet) |
+| **Enterprise Regulated Stack** | `secured` + OIDC / Proxy + Audit | Containers/K8s + isolated worker nodes + residency locks | MongoDB + Redis + Qdrant + S3 + Quotas | [SSO & Audit](/en/deploy/sso-and-audit) · [External Storage](/en/deploy/storage-and-adapters) · [Quotas & Budgets](/en/deploy/quotas-and-budgets) |
 
-## Guides in This Section
+## Developer Handoff After Foundation Setup
 
-- [Cloud & VPS (Self-Host)](/en/deploy/cloud-and-vps) — deploy via `kb-create --preset team-gateway` or Docker Compose behind nginx with SSE/WebSocket proxying, health probes, backups, and upgrades.
-- [Node Fleet (kb-host-agent)](/en/deploy/node-fleet) — attach remote VPS or GPU workers with zero inbound ports, assign nodes to projects, drain safely, and configure execution residency.
-- [Team Mode & Access (secured)](/en/deploy/team-access) — enable `secured` authentication, plug in OIDC or external `IAuthAdapter` providers, manage built-in roles, and enforce MCP/plugin policies.
-- [External Storage & Adapters](/en/deploy/storage-and-adapters) — swap SQLite/FS for MongoDB, Redis, Qdrant, S3/MinIO, and DuckDB using allowlisted `${ENV_VAR}` references.
+Operator runbooks in this tab are deliberately **Manual-First**: you control TLS termination, environment secrets, network binds, RBAC ceilings, and backup schedules explicitly before opening access.
+
+Once your `secured` Gateway passes `/ready` and you have issued single-use invites or enabled SSO, share **[Join a Team Server](/en/use/join-team-server)** with your developers. Each teammate signs into Studio, mints a project-scoped `kbl_pat_*` Personal Access Token, and connects Claude Code, Codex, Cursor, or Gemini CLI over Streamable HTTP MCP in under two minutes.
+
+## Operator Runbooks by Maturity
+
+### Foundation (`Stable`)
+
+- [Cloud & VPS (Self-Host)](/en/deploy/cloud-and-vps): Install `kb-create install --preset team-gateway` under `systemd` or run `infra/docker-compose.backend.yml` behind single-origin nginx TLS with WebSocket and SSE streaming, health probes, and the optional `@kb-labs/ops` add-on.
+- [Team Mode & Access (secured)](/en/deploy/team-access): Configure `gateway.access.mode: "secured"`, assign the 7 built-in RBAC roles, separate `browser-operator` sessions from `kbl_pat_*` agent tokens and `kbl_app_*` Platform Apps, and enforce `owner-reauthenticated` step-up.
+- [Upgrade & Recovery](/en/deploy/upgrade-and-recovery): Run `kb-create update` and snapshot `rollback`, verify staged two-phase adapter restarts, perform online SQLite `.backup` snapshots, rotate secrets, and execute offline break-glass Owner recovery.
+
+### Scale-Out Axes (`Beta`)
+
+Adopt any combination independently as operational requirements appear:
+
+- [SSO, Private Perimeter & Audit (`Beta`)](/en/deploy/sso-and-audit): Connect OIDC or socket-verified Trusted Proxy providers, map IdP groups with JIT provisioning, lock down private projects and `plugin:<id>:access` perimeters, and query actor-attributed audit trails in `/admin/audit` or CLI.
+- [Node Fleet (`Beta`)](/en/deploy/node-fleet): Enroll outbound-only `kb-host-agent` workers using one-time `kbl_enroll_*` pairing tokens exchanged for `kbl_host_*` machine credentials, isolate jobs in hardened Docker cells, and enforce `local-only` or `prefer-cloud` residency.
+- [External Storage & Adapters (`Beta`)](/en/deploy/storage-and-adapters): Swap SQLite, `StateBroker`, and local disk for MongoDB, Redis, Qdrant, S3/MinIO, and corporate LLM/Embeddings gateways using `${ENV_VAR}` secret references.
+- [Quotas & Budgets (`Beta`)](/en/deploy/quotas-and-budgets): Enforce tightening-only limits (`installation ∩ tenant ∩ project ∩ subject`) across all 10 governed resources, apply presets, override model pricing or explicit free tiers, and monitor spend in Studio or `kb quotas`.

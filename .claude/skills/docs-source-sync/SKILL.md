@@ -1,5 +1,5 @@
 ---
-description: Keep KB Labs documentation aligned with code by updating source-backed examples, precise page ownership zones, and the MR review queue. Use when changing docs, their source map, sitemap ownership, or docs staleness checks.
+description: Keep KB Labs documentation mechanically synchronized with product cases (S-### doc_targets & doc-case-ledger.json), compiled TypeScript snippets, generated source snapshots, and noise-free ownership zones. Use when changing product cases, CLI/SDK/error contracts, docs pages, sitemap.config.json, or staleness checks.
 name: docs-source-sync
 ---
 

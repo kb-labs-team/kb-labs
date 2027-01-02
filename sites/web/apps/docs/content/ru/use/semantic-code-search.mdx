@@ -1,0 +1,103 @@
+---
+title: "Семантический поиск по коду"
+description: "Настройте ключ провайдера эмбеддингов, соберите изолированный проектный гибридный индекс SQLite в @kb-labs/mind и ищите по коду через CLI и MCP."
+updatedAt: "2027-01-02"
+sourceHash: "06d60d8de210"
+order: 7
+caseRefs: ["S-016", "S-199"]
+keywords: ["mind rag", "семантический поиск", "kb mind search", "kb mind ask", "kb mind map show", "OPENAI_API_KEY", "AdapterCredentialsMissingError"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="developer"
+  apiKey="Требуется (провайдер эмбеддингов, например OPENAI_API_KEY)"
+  prerequisites="Зарегистрированный проект (/ru/use/projects)"
+/>
+
+Плагин `@kb-labs/mind` входит в базовый набор Core 4 и строит изолированный гибридный (векторный + ключевые слова) индекс для каждого проекта на встроенном SQLite без Docker и Qdrant (`S-016`, `S-199`). В отличие от детерминированных команд CLI и воркфлоу, для построения индекса нужен активный **провайдер эмбеддингов** (`OPENAI_API_KEY` в локальном режиме или централизованный адаптер на командном Gateway).
+
+## Индексация и поиск по репозиторию
+
+<Steps>
+  <Step title="Настройте учётные данные эмбеддингов">
+    Проверьте текущие привязки слотов `embeddings` и `llm`:
+
+    ```bash
+    kb marketplace slots --json
+    ```
+
+    <Tabs syncKey="mind-mode">
+      <Tab label="Solo (режим local)">
+        Экспортируйте ключ провайдера в окружении, где запущен хост KB Labs (либо настройте нужный адаптер эмбеддингов на странице `/admin/platform/adapters`), и перезапустите локальный хост, если переменная добавлена после старта:
+
+        ```bash
+        export OPENAI_API_KEY="sk-..."
+        kb-create restart
+        ```
+
+        При вызове `kb mind index update` без настроенных учётных данных адаптер останавливается до отправки сетевых запросов с ошибкой `AdapterCredentialsMissingError` (`KB_ADAPTER_CREDENTIALS_MISSING`) и выводит точную команду настройки `kb config set --scope platform`.
+      </Tab>
+      <Tab label="Team (режим secured)">
+        Личный ключ API на ноутбуке не нужен. Администратор команды один раз подключает общие адаптеры `embeddings` и `llm` на Gateway (`/admin/platform/adapters`), после чего поиск доступен всем авторизованным участникам проекта.
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Соберите или обновите локальный гибридный индекс SQLite">
+    Из каталога зарегистрированного репозитория запустите первичную сборку или инкрементальное обновление индекса:
+
+    ```bash
+    kb mind index update
+    kb mind status
+    ```
+
+    Для полной пересборки индекса с нуля используйте:
+
+    ```bash
+    kb mind index create --index code --full
+    ```
+
+    Команда `kb mind status` показывает число проиндексированных файлов, количество чанков и время последнего обновления. Векторы каждого проекта хранятся в собственном изолированном пространстве (`S-199`): запросы в Проекте А никогда не возвращают файлы и фрагменты из Проекта Б.
+  </Step>
+
+  <Step title="Выполняйте запросы из CLI или по проектному MCP">
+    В зависимости от задачи доступны 3 режима запросов:
+
+    ```bash
+    # 1. Гибридный семантический и текстовый поиск фрагментов (нужны только embeddings)
+    kb mind search --text "how does token revocation work" --format json
+
+    # 2. Ответ с цитатами файлов и строк кода (нужны адаптеры embeddings и llm)
+    kb mind ask --text "explain the plugin permission model" --agent
+
+    # 3. Карта релевантных файлов перед началом доработки или рефакторинга
+    kb mind map show --task "add rate limiting to webhook deliveries" --index code --format json
+    ```
+
+    Ожидаемая структура ответа `kb mind ask --text "..." --agent`:
+
+    ```json
+    {
+      "answer": "Плагины объявляют доступ к файловой системе, shell, сети и сервисам платформы в manifest.permissions...",
+      "sources": [
+        {
+          "path": "sdk/sdk/src/manifest.ts",
+          "span": { "startLine": 12, "endLine": 48 }
+        }
+      ]
+    }
+    ```
+
+    Внешние AI-агенты (Claude Code, Codex, Cursor, Gemini CLI, AGY), подключённые к проектному эндпоинту MCP, автоматически получают инструменты `kb-labs-mind__mind_search`, `kb-labs-mind__mind_ask` и `kb-labs-mind__mind_map_show` (находятся по запросам `mind_search` и `mind_ask` при переходе больших каталогов в компактный режим `*_search` / `*_call`).
+  </Step>
+</Steps>
+
+<Details summary="Что делать при отсутствии адаптера LLM и точечная синхронизация файлов">
+- **Вызов `kb mind ask` без привязанного адаптера LLM (`S-016.6`):** для `kb mind search` достаточно слота `embeddings`, тогда как `kb mind ask` собирает связный ответ через слот `llm`. Если адаптер LLM не привязан, команда завершится типизированной подсказкой `kb marketplace bind llm <installed-adapter-package>`.
+- **Точечное обновление отдельных файлов:** обновить или удалить конкретные пути между полными сканами можно командами `kb mind sync update src/auth.ts --index code` и `kb mind sync delete src/old.ts --index code`.
+</Details>
+
+<AgentTask title="Обновить индекс Mind и проверить поиск с цитатами" verify="kb mind status">
+Проверь по `kb marketplace slots --json`, что для слота `embeddings` настроены учётные данные (`credentialsStatus` не равен `"missing"`). Запусти `kb mind index update`, сверь количество файлов через `kb mind status` и выполни `kb mind search --text "entry point" --format json`, чтобы получить релевантные фрагменты с путями и номерами строк.
+</AgentTask>

@@ -1,37 +1,55 @@
 ---
 title: "Развёртывание и масштаб"
-description: "Масштабирование KB Labs по трём независимым осям — доступ, исполнение и хранилище — от ноутбука до VPS с флотом нод kb-host-agent и командного режима secured."
-updatedAt: "2026-12-26"
-sourceHash: "5c7a9f71d3d7"
+description: "Матрица топологий KB Labs для операторов: VPS (kb-create), 8-образный контейнерный стек GHCR (Docker Compose и Kubernetes Helm Beta) и независимые оси масштабирования."
+updatedAt: "2027-01-02"
+sourceHash: "0fd1a7e99b5e"
 order: 0
-caseRefs: ["S-362", "S-380", "S-420"]
-keywords: ["развёртывание kb labs", "self-hosted", "vps", "командный режим", "kb-host-agent", "secured"]
+caseRefs: ["S-362", "S-380", "S-420", "S-501", "S-267"]
+keywords: ["развёртывание kb labs", "self-hosted", "контейнеры ghcr", "docker compose", "kubernetes helm", "командный сервер", "режим secured", "kb-host-agent", "квоты"]
 ---
 
-KB Labs не делится на разные продукты для solo, облака и команды. Плагины, воркфлоу, MCP-инструменты и агенты везде одни и те же — вы просто включаете нужные уровни по **трём независимым осям**.
+KB Labs запускает один и тот же рантайм `kb.plugin/3`, Workflow, интерфейс Studio и каталог MCP на ноутбуке, одиночном Linux VPS (`kb-create`), в **контейнерном стеке из 8 образов GHCR (`Docker Compose`)**, в **Kubernetes (`Helm Beta`)** или на распределённом флоте нод `kb-host-agent`. Оператор сначала поднимает детерминированный **базовый контур (`Stable`)**, а затем включает любую из **трёх ортогональных осей** по мере роста нагрузки, аудита или бюджетов.
 
-## Три ортогональные оси
+## Три ортогональные оси масштабирования
 
-| Ось | Старт (локально) | Рост (облако / команда) |
-|---|---|---|
-| **Доступ (Identity)** | `local` — авто-владелец на loopback (`local-admin`), токены `kbl_pat_*` для агентов | `secured` — логин, сессии, инвайты, RBAC-роли, OIDC/SAML/Proxy IdP, доступ к проектам |
-| **Исполнение (Compute)** | Локальный `kb-project-runtime` (`in-process` / `worker-pool` / `container`) | Флот исходящих воркеров `kb-host-agent` (`kb-node`) с изолированными Docker-ячейками |
-| **Хранилище (Storage)** | SQLite (`kb.sqlite`, `vectors.sqlite`, `analytics.sqlite`), FS, `StateBroker` | MongoDB (replica set), Redis, Qdrant, S3/MinIO, DuckDB |
+| Ось | Solo Local (`Stable`) | Базовый командный контур (`Stable`) | Оси масштабирования Enterprise (`Beta`) |
+| --- | --- | --- | --- |
+| **Доступ (Access)** | Режим `local` на `127.0.0.1` (`local-admin`), скоупнутые токены `kbl_pat_*` для MCP | Режим `secured`, встроенный `email-password`, 7 ролей RBAC, инвайты, `kbl_pat_*`, `kbl_app_*` | OIDC и внешние `IAuthAdapter`, Trusted Proxy по IP сокета, JIT и синхронизация групп IdP, журнал `/admin/audit` |
+| **Вычисления (Compute)** | Локальный `kb-project-runtime` (`in-process`, `worker-pool`, `container`) | Linux VPS (`kb-create`) **или** стек Docker Compose из 8 образов `ghcr.io/kb-labs-team/*` | Helm-чарт Kubernetes (`deploy/helm/kb-labs-platform`), исходящие воркеры `kb-host-agent`, очередь pull-leases, ячейки `kb-sandbox-runner`, политики резидентности |
+| **Хранилища и расходы** | Локальные SQLite (`kb.sqlite`, `vectors.sqlite`, `analytics.sqlite`), FS, `StateBroker`, без лимитов | Диск/тома VPS (бэкапы SQLite или Compose `kb-redis` + `kb-minio`) | Внешние MongoDB, Redis, Qdrant, S3/MinIO, корпоративные шлюзы LLM и иерархические квоты `femto_usd` |
 
-Поэтому **Solo в облаке + флот нод** — абсолютно штатная конфигурация: один владелец за `secured` HTTPS на компактном VPS плюс одна или несколько воркер-машин `kb-host-agent` под параллельных агентов и сборки. Внешние базы данных при этом не обязательны, пока не упрётесь в SQLite.
+Оси не зависят друг от друга, поэтому жёсткой пошаговой миграции нет. К **любому** `secured`-шлюзу (`kb-create`, Docker Compose или Kubernetes) можно подключить удалённые GPU-ноды `kb-host-agent` или включить лимиты расходов на LLM без внешних баз данных.
 
 ## Типовые топологии
 
-| Топология | Доступ | Исполнение | Хранилище | Руководство |
-|---|---|---|---|---|
-| **Solo Local** | `local` | Локальный рантайм | SQLite / FS | [Быстрый старт](/ru/use/quick-start) |
-| **Solo Cloud + ноды** | `secured` (1 владелец) | VPS + флот `kb-host-agent` | SQLite / FS (или S3/MinIO) | [Облако и VPS](/ru/deploy/cloud-and-vps) + [Флот нод](/ru/deploy/node-fleet) |
-| **Команда (Team)** | `secured` (RBAC + IdP) | VPS + общие ноды проектов | MongoDB / Redis / Qdrant / S3 | [Командный режим и доступ](/ru/deploy/team-access) + [Внешние хранилища](/ru/deploy/storage-and-adapters) |
-| **Enterprise** | `secured` + SSO/SAML/Proxy | Изолированные пулы нод | HA-хранилища + приватный Registry | См. [Лицензия и планы развития](/ru/architecture/licensing-and-roadmap) |
+| Топология | Доступ | Вычисления | Хранилища и квоты | Руководства |
+| --- | --- | --- | --- | --- |
+| **Solo Local** | `local` | Локальный рантайм (`kb-create`) | SQLite + FS (без квот) | [Быстрый старт](/ru/use/quick-start) |
+| **Команда — хост VPS** | `secured` + встроенный RBAC | Одиночный Linux VPS (`systemd`) | SQLite + FS + онлайн-бэкапы | [Облако и VPS](/ru/deploy/cloud-and-vps) · [Доступ команды](/ru/deploy/team-access) · [Обновления и восстановление](/ru/deploy/upgrade-and-recovery) |
+| **Команда — Docker Compose (`GHCR`)** | `secured` + встроенный RBAC | 8 образов `ghcr.io/kb-labs-team/*` (`infra/docker-compose.backend.yml`) | Тома + `kb-redis` + `kb-minio` | [Облако и VPS](/ru/deploy/cloud-and-vps) · [Рантайм и контейнеры](/ru/architecture/runtime-and-gateway) |
+| **Kubernetes (`Helm Beta`)** | `secured` (принудительно) | `deploy/helm/kb-labs-platform` (`GHCR`) | ConfigMap/Secrets + опц. внешние БД | [Облако и VPS](/ru/deploy/cloud-and-vps) · [Внешние хранилища](/ru/deploy/storage-and-adapters) |
+| **Шлюз + удалённые ноды** | `secured` (1 владелец или команда) | Любой шлюз выше + флот `kb-host-agent` | SQLite или внешние БД | [Облако и VPS](/ru/deploy/cloud-and-vps) · [Флот нод](/ru/deploy/node-fleet) |
+| **Регулируемый контур Enterprise** | `secured` + OIDC / Proxy + аудит | Контейнеры/K8s + изолированные ноды + резидентность | MongoDB + Redis + Qdrant + S3 + квоты | [SSO и аудит](/ru/deploy/sso-and-audit) · [Внешние хранилища](/ru/deploy/storage-and-adapters) · [Квоты и бюджеты](/ru/deploy/quotas-and-budgets) |
 
-## Руководства раздела
+## Передача сервера разработчикам
 
-- [Облако и VPS (Self-Host)](/ru/deploy/cloud-and-vps) — запуск через `kb-create --preset team-gateway` или Docker Compose за nginx с поддержкой SSE/WebSocket, проверками здоровья, бэкапами и обновлениями.
-- [Флот нод (kb-host-agent)](/ru/deploy/node-fleet) — подключение удалённых VPS и GPU-машин без входящих портов, привязка к проектам, безопасный drain и политика резидентности.
-- [Командный режим и доступ (secured)](/ru/deploy/team-access) — включение `secured`, OIDC и внешние `IAuthAdapter`, матрица встроенных ролей и отличия политик MCP/плагинов.
-- [Внешние хранилища и адаптеры](/ru/deploy/storage-and-adapters) — замена SQLite и FS на MongoDB, Redis, Qdrant, S3/MinIO и DuckDB со ссылками `${ENV_VAR}`.
+Руководства этого раздела следуют подходу **Manual-First**: оператор явно настраивает TLS, секреты окружения, сетевые привязки, потолки RBAC и расписание бэкапов до открытия доступа.
+
+Когда `secured`-шлюз отвечает `200` на `/ready` и выпущены инвайты (или включён SSO), отправьте разработчикам страницу **[Подключение к серверу команды](/ru/use/join-team-server)**. Каждый участник войдёт в Studio, выпустит проектный токен `kbl_pat_*` и подключит Claude Code, Codex, Cursor или Gemini CLI по Streamable HTTP MCP за две минуты.
+
+## Руководства оператора по уровням зрелости
+
+### Базовый контур (`Stable`)
+
+- [Облако и VPS (Self-Host)](/ru/deploy/cloud-and-vps): установка `kb-create install --preset team-gateway` под `systemd` или запуск `infra/docker-compose.backend.yml` за single-origin nginx TLS с проксированием WebSocket/SSE, проверками `/health` и опциональным пакетом `@kb-labs/ops`.
+- [Командный режим и доступ (secured)](/ru/deploy/team-access): настройка `gateway.access.mode: "secured"`, матрица 7 встроенных ролей RBAC, разделение сессий `browser-operator`, агентских токенов `kbl_pat_*` и сервисных приложений `kbl_app_*`, а также step-up подтверждение `owner-reauthenticated`.
+- [Обновления и восстановление](/ru/deploy/upgrade-and-recovery): обновление `kb-create update` и откат снапшотов `rollback`, двухфазное применение конфига адаптеров с автооткатом, онлайн-бэкапы SQLite `.backup`, ротация секретов и офлайн-восстановление Owner.
+
+### Оси масштабирования (`Beta`)
+
+Включайте нужные оси по отдельности по мере роста требований:
+
+- [SSO, приватный периметр и аудит (`Beta`)](/ru/deploy/sso-and-audit): подключение OIDC и Trusted Proxy, JIT-провижининг и маппинг групп IdP в роли, приватные проекты, периметр `plugin:<id>:access` и журнал аудита `/admin/audit`.
+- [Флот нод (`Beta`)](/ru/deploy/node-fleet): регистрация исходящих воркеров `kb-host-agent` через одноразовый токен `kbl_enroll_*` с обменом на `kbl_host_*`, изоляция задач в Docker-ячейках и блокировки резидентности `local-only` / `prefer-cloud`.
+- [Внешние хранилища и адаптеры (`Beta`)](/ru/deploy/storage-and-adapters): замена SQLite, `StateBroker` и локального диска на MongoDB, Redis, Qdrant, S3/MinIO и корпоративные эндпоинты LLM/Embeddings через ссылки `${ENV_VAR}`.
+- [Квоты и бюджеты (`Beta`)](/ru/deploy/quotas-and-budgets): сужающая иерархия лимитов (`installation ∩ tenant ∩ project ∩ subject`) для 10 управляемых ресурсов, пресеты, тарифы моделей и бесплатные оверрайды `--free`, экраны Studio и CLI `kb quotas`.

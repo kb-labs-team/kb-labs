@@ -25,14 +25,14 @@
 
 .levelBadge {
   font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 0.7rem;
-  font-weight: 700;
+  font-size: 0.68rem;
+  font-weight: 600;
   letter-spacing: 0.04em;
-  color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 12%, transparent);
-  border: 1px solid color-mix(in oklab, var(--accent) 32%, transparent);
+  color: var(--fg);
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-strong);
   border-radius: 5px;
-  padding: 0.16rem 0.45rem;
+  padding: 0.15rem 0.44rem;
   line-height: 1.3;
   flex-shrink: 0;
   margin-top: 2px;
@@ -101,8 +101,8 @@
 }
 
 .copyBtnDone {
-  color: #22c55e;
-  border-color: color-mix(in oklab, #22c55e 40%, var(--line));
+  color: var(--fg);
+  border-color: var(--fg);
 }
 
 /* ─── Graph SVG canvas ──────────────────────────────────────────────── */
@@ -133,8 +133,8 @@
 }
 
 .groupAccent .groupRect {
-  fill: color-mix(in oklab, var(--accent) 4%, transparent);
-  stroke: color-mix(in oklab, var(--accent) 34%, var(--line));
+  fill: color-mix(in oklab, var(--fg) 2.5%, transparent);
+  stroke: var(--line-strong);
 }
 
 .groupRemote .groupRect {
@@ -237,8 +237,9 @@
 }
 
 .kind_system .nodeRect {
-  fill: color-mix(in oklab, var(--accent) 7%, var(--surface));
-  stroke: color-mix(in oklab, var(--accent) 45%, var(--line));
+  fill: var(--surface-subtle);
+  stroke: var(--fg);
+  stroke-width: 1.25;
 }
 
 .kind_external .nodeRect {
@@ -389,8 +390,8 @@
 }
 
 .seqStepActive {
-  background: color-mix(in oklab, var(--accent) 8%, transparent) !important;
-  border-color: color-mix(in oklab, var(--accent) 32%, transparent);
+  background: var(--surface-subtle) !important;
+  border-color: var(--line-strong);
 }
 
 .seqTrack {
@@ -499,28 +500,13 @@
   border-right-color: var(--accent);
 }
 
-.tone_warning .seqProto {
-  color: #f59e0b;
-  border-color: color-mix(in oklab, #f59e0b 40%, var(--line));
-  background: color-mix(in oklab, #f59e0b 10%, transparent);
-}
-
-.tone_danger .seqProto {
-  color: #ef4444;
-  border-color: color-mix(in oklab, #ef4444 40%, var(--line));
-  background: color-mix(in oklab, #ef4444 10%, transparent);
-}
-
-.tone_success .seqProto {
-  color: #22c55e;
-  border-color: color-mix(in oklab, #22c55e 40%, var(--line));
-  background: color-mix(in oklab, #22c55e 10%, transparent);
-}
-
+.tone_warning .seqProto,
+.tone_danger .seqProto,
+.tone_success .seqProto,
 .tone_accent .seqProto {
-  color: var(--accent);
-  border-color: color-mix(in oklab, var(--accent) 40%, var(--line));
-  background: color-mix(in oklab, var(--accent) 10%, transparent);
+  color: var(--fg);
+  border-color: var(--line-strong);
+  background: var(--surface-subtle);
 }
 
 /* ─── Architect Inspector panel ─────────────────────────────────────── */
@@ -566,9 +552,10 @@
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 0.68rem;
   font-weight: 600;
-  color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 10%, transparent);
-  padding: 0.1rem 0.42rem;
+  color: var(--fg);
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  padding: 0.08rem 0.42rem;
   border-radius: 4px;
 }
 
@@ -654,8 +641,8 @@
 }
 
 .chipSym {
-  color: var(--accent) !important;
-  border-color: color-mix(in oklab, var(--accent) 28%, var(--line)) !important;
+  color: var(--fg) !important;
+  border-color: var(--line-strong) !important;
 }
 
 /* ─── Fullscreen modal & pan/zoom ───────────────────────────────────── */

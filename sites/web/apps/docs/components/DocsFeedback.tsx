@@ -33,11 +33,11 @@ export function DocsFeedback() {
       <span className={s.label}>{t('helpful')}</span>
       <div className={s.actions}>
         <button className={s.btn} onClick={() => vote(true)} aria-label={t('yes')}>
-          <ThumbsUp size={14} aria-hidden="true" />
+          <ThumbsUp size={14} strokeWidth={1.75} aria-hidden="true" />
           {t('yes')}
         </button>
         <button className={s.btn} onClick={() => vote(false)} aria-label={t('no')}>
-          <ThumbsDown size={14} aria-hidden="true" />
+          <ThumbsDown size={14} strokeWidth={1.75} aria-hidden="true" />
           {t('no')}
         </button>
       </div>

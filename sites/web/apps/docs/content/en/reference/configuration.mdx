@@ -1,0 +1,192 @@
+---
+title: "Configuration & Environment"
+description: "Complete reference for .kb/kb.config.jsonc, MCP server registry files, the 8 configuration precedence layers, environment variables, and runtime filesystem layout."
+updatedAt: "2027-01-02"
+order: 1
+caseRefs: ["S-417", "S-419"]
+keywords: ["kb.config.jsonc", "kb.config.json", "kb config show --trace", "KB_HOME", "KB_MCP_TOKEN", "KB_GATEWAY_URL", "mcp-servers.json"]
+---
+
+<ContextPassport
+  appliesTo="Solo · Team · Enterprise"
+  role="system:owner / developer"
+  apiKey="Not required"
+  prerequisites="Installed KB Labs host (/en/use/installation)"
+/>
+
+KB Labs keeps platform, project, and personal configuration inside platform-owned directories (`<platformRoot>` and `$KB_HOME`) so registered Git repositories stay untouched. Both `.jsonc` (preserving comments on `kb config set`) and `.json` files are supported.
+
+## Annotated `kb.config.jsonc` Structure
+
+Platform settings live at `<platformRoot>/.kb/kb.config.jsonc` (linked to `<platformRoot>/state/kb.config.jsonc` on `kb-create` hosts):
+
+```jsonc title=".kb/kb.config.jsonc"
+{
+  "platform": {
+    // Package resolution mode: "production" (installed default) | "development" (workspace checkout)
+    "mode": "production",
+    "deployment": {
+      // Runtime topology: "local" | "cloud" | "k8s"
+      "topology": "local"
+    },
+    "adapters": {
+      "documentDatabase": "@kb-labs/adapters-sqlite",
+      "kvStore": "@kb-labs/adapters-sqlite/kv",
+      "vectorStore": "@kb-labs/adapters-sqlite/vector-store",
+      "analytics": "@kb-labs/adapters-analytics-sqlite",
+      "storage": "@kb-labs/adapters-fs",
+      "cache": "@kb-labs/adapters-state-broker",
+      "eventBus": "@kb-labs/adapters-eventbus-cache",
+      "logger": "@kb-labs/adapters-pino",
+      "llm": "@kb-labs/adapters-openai",
+      "embeddings": "@kb-labs/adapters-openai/embeddings"
+    },
+    "adapterOptions": {
+      "llm": { "apiKey": "${OPENAI_API_KEY}", "defaultTier": "medium" },
+      "embeddings": { "apiKey": "${OPENAI_API_KEY}", "model": "text-embedding-3-small" }
+    },
+    "execution": {
+      // Plugin backend: "auto" | "in-process" | "worker-pool" | "container"
+      "mode": "auto"
+    },
+    "core": {
+      "pricing": { "llm": { "ollama/*": { "free": true } } },
+      "workflows": { "maxConcurrent": 5, "defaultTimeout": 600000 }
+    }
+  },
+  "gateway": {
+    "access": {
+      // Access mode: "local" (loopback auto-owner) | "secured" (authenticated RBAC)
+      "mode": "local",
+      "localMcpAuth": "required"
+    }
+  },
+  // Plugin settings keyed by ManifestV3 configSection (read via await useConfig<T>())
+  "plugins": {
+    "quality": { "defaultScope": "changed" },
+    "mind": { "chunkSize": 1200 }
+  }
+}
+```
+
+### Outbound MCP Server Registry (`mcp-servers.json`)
+
+Outbound MCP servers carry independent credentials and approval lifecycles, so they persist separately at `<platformRoot>/.kb/mcp-servers.json` (platform) and `$KB_HOME/state/<projectId>/agents/mcp-servers.json` (project):
+
+```json title=".kb/mcp-servers.json"
+{
+  "policy": {
+    "allowUserMcpServers": false,
+    "allowedRemoteDomains": ["mcp.internal.acme.com", "*.githubcopilot.com"]
+  },
+  "servers": [
+    {
+      "id": "sentry-prod",
+      "name": "Sentry Production",
+      "transport": "http",
+      "url": "https://mcp.internal.acme.com/sentry",
+      "headerRefs": { "Authorization": "${KB_MCP_SENTRY_TOKEN}" },
+      "enabled": true,
+      "allowedTools": ["list_issues", "get_event"]
+    }
+  ],
+  "proposals": []
+}
+```
+
+`envRefs` and `headerRefs` accept only `${KB_MCP_[A-Z0-9_]+}` placeholders (`KB_MCP_VAULT_*` and `KB_MCP_OAUTH_*` are reserved).
+
+## The 8 Configuration Precedence Layers
+
+Layers merge from lowest (`1`) to highest (`8`). Plain objects deep-merge, scalars and arrays replace lower values, and `unset` restores inheritance:
+
+| Order | Layer | Canonical Path | Scope & Mutability |
+| --- | --- | --- | --- |
+| `1` | `manifest` | `ManifestV3.settings` defaults in plugin package | Read-only package defaults |
+| `2` | `generated` | `<platformRoot>/.kb/generated/*.json\|jsonc` | Rendered by `kb-create`; read-only |
+| `3` | `platform` | `<platformRoot>/.kb/kb.config.jsonc` (`state/kb.config.jsonc`) | Platform user config (`kb config set --scope platform`) |
+| `4` | `local` | `<platformRoot>/.kb/kb.config.local.jsonc` | Machine-local overrides (gitignored) |
+| `5` | `container` | `<platformRoot>/.kb/kb.config.override.json` | Docker / Helm read-only override mount (`:ro`) |
+| `6` | `project` | `$KB_HOME/state/<projectId>/config.jsonc` | Shared project plugin settings (`plugins:write` in `secured` mode) |
+| `7` | `overlay` | `$KB_HOME/state/<projectId>/overlays/*.jsonc` | Scenario overlays |
+| `8` | `user` | `$KB_HOME/state/<projectId>/users/<userId>/config.jsonc` | Personal `userOverridable` scalar preferences; never inherited by PATs, cron, or webhooks |
+
+Inspect merged values and per-field layer provenance with `--trace`:
+
+```bash
+kb config show --trace --overrides-only
+kb config get platform.adapters.vectorStore --trace --json
+kb config set plugins.quality.defaultScope all --scope platform --json
+```
+
+Expected `kb config get ... --trace --json` output:
+
+```json
+{
+  "key": "platform.adapters.vectorStore",
+  "scope": "effective",
+  "found": true,
+  "value": "@kb-labs/adapters-sqlite/vector-store",
+  "layer": "generated",
+  "source": "/Users/dev/kb-platform/current/.kb/generated/platform.json",
+  "overridden": false,
+  "history": [
+    {
+      "layer": "generated",
+      "source": "/Users/dev/kb-platform/current/.kb/generated/platform.json",
+      "value": "@kb-labs/adapters-sqlite/vector-store"
+    }
+  ]
+}
+```
+
+## Environment Variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `KB_HOME` | `<platformRoot>/home` (shim) or `~/.kb` | Root for `projects.json`, CLI credentials, CAS extension store, and `state/<projectId>/` settings |
+| `KB_GATEWAY_URL` | `http://127.0.0.1:4000` | Target Gateway origin for `kb` CLI and `@kb-labs/platform-client` |
+| `KB_MCP_TOKEN` | Unset | Default shared `kbl_pat_*` bearer token read by 1-click CLI MCP clients (`claude`, `codex`, `gemini`, `agy`) |
+| `KB_MCP_TOKEN_<HASH8>` | Unset | Project-isolated `kbl_pat_*` token bound to deterministic MCP slot `kb-labs-<slug>-<hash8>` |
+| `KB_API_TOKEN` | Unset | Headless `kbl_pat_*` token for non-interactive `kb` CLI calls in CI |
+| `KB_DOCS_BASE_URL` | `https://docs.kblabs.ru` | Overrides the documentation base URL in CLI and `kb-create` error hints |
+| `OPENAI_API_KEY` | Unset | Upstream key read by `@kb-labs/adapters-openai` for LLM runs and `@kb-labs/mind` embeddings via `${OPENAI_API_KEY}` |
+| `NO_COLOR` | Unset | Set `1` to disable ANSI colors in `kb` and `kb-create` output |
+| `DO_NOT_TRACK` | Unset | Set `1` (or `KB_TELEMETRY=0`) to disable optional `kb-create` installer outcome diagnostics |
+
+## Runtime Filesystem Layout
+
+```text
+~/kb-platform/  (or /srv/kb-labs — <platformRoot>)
+├── current -> versions/<release-id>        # Active version symlink
+│   └── .kb/{generated/platform.json, kb.config.jsonc, marketplace.lock}
+├── state/                                  # Preserved across update & rollback
+│   ├── kb.config.jsonc                     # Layer 3: platform config
+│   ├── secret-state.json                   # Mode 0600 launcher-managed secrets
+│   ├── data/                               # kb.sqlite, vectors.sqlite, analytics.sqlite, storage/
+│   └── logs/ & diagnostics/                # Structured runtime logs
+├── installer/                              # Operation logs, 0600 dossiers, 2 snapshots
+└── home/  (default $KB_HOME, or ~/.kb)
+    ├── projects.json                       # Canonical repo path -> prj_<sha256>
+    ├── credentials.json                    # Mode 0600 CLI session / PAT credentials
+    ├── store/{cas,entries}/                # Content-addressed Marketplace packages
+    └── state/<projectId>/
+        ├── config.jsonc                    # Layer 6: project plugin settings
+        ├── overlays/*.jsonc                # Layer 7: scenario overlays
+        ├── users/<userId>/config.jsonc     # Layer 8: personal userOverridable preferences
+        └── agents/mcp-servers.json         # Project outbound MCP servers & proposals
+
+~/code/my-app/  (registered Git repository — zero automatic .kb/ footprint)
+└── .kb/                                    # Created ONLY if you version assets in Git:
+    ├── workflows/*.yaml                    # Optional repo-tracked YAML workflows
+    └── quality.json                        # Optional repo-tracked @kb-labs/quality ratchets
+```
+
+Verify active roots and project registration:
+
+```bash
+kb project show --json
+kb diag --json
+```
+
+Expected output reports `platformRoot`, `kbHome`, and `projectId` (`prj_...`) with zero files added to your repository.
