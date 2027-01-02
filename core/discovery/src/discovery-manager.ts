@@ -388,10 +388,12 @@ export class DiscoveryManager {
       return fail('package-missing', message);
     }
 
-    // Enforce realpath containment for resolvedPath entries (except intentional
-    // external local links) so symlinks cannot escape the scope root.
+    // Enforce realpath containment for project-scope resolvedPath entries (except
+    // intentional external local links) so untrusted repo symlinks cannot escape
+    // projectRoot. Platform-scope symlinks (such as pnpm node_modules links or
+    // platform fixtures) are owned by the platform root.
     const lockEntryFields: { source?: string; link?: string; resolvedPath?: string } | undefined = entry;
-    if (lockEntryFields?.resolvedPath && !(lockEntryFields.source === 'local' && lockEntryFields.link)) {
+    if (candidate.scope === 'project' && lockEntryFields?.resolvedPath && !(lockEntryFields.source === 'local' && lockEntryFields.link)) {
       try {
         const [realRoot, realPkg] = await Promise.all([
           fs.realpath(candidate.root),

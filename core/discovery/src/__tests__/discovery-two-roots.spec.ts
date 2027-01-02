@@ -366,5 +366,31 @@ describe('DiscoveryManager — two-root mode (platformRoot + root)', () => {
     } finally {
       await fs.rm(localOutsideDir, { recursive: true, force: true });
     }
+
+    // 4. Platform-scope symlinked resolvedPath remains allowed (matches installed platform fixtures and pnpm links)
+    const platformTargetDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-platform-symlink-'));
+    try {
+      await makePlugin(platformTargetDir, '@kb-labs/platform-linked');
+      await fs.mkdir(path.join(platformDir, 'plugins'), { recursive: true });
+      await fs.symlink(platformTargetDir, path.join(platformDir, 'plugins', 'platform-linked'), 'dir');
+
+      const platformLock = createEmptyLock();
+      platformLock.plugins['@kb-labs/platform-linked'] = createMarketplaceEntry({
+        version: '1.0.0',
+        integrity: await integrity(platformTargetDir),
+        package: '@kb-labs/platform-linked',
+        resolvedPath: 'plugins/platform-linked',
+        source: 'platform',
+        primaryKind: 'plugin',
+        provides: ['plugin'],
+      });
+      await writeMarketplaceLock(platformDir, platformLock);
+
+      const dmPlatform = new DiscoveryManager({ root: projectDir, platformRoot: platformDir, verifyIntegrity: true });
+      const platformResult = await dmPlatform.discover();
+      expect(platformResult.plugins.some((plugin) => plugin.id === '@kb-labs/platform-linked')).toBe(true);
+    } finally {
+      await fs.rm(platformTargetDir, { recursive: true, force: true });
+    }
   });
 });
