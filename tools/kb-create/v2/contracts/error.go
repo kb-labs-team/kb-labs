@@ -160,34 +160,6 @@ type PrivateDiagnosticState struct {
 // MarketplaceInstallDiagnostic is the single scenario boundary that wraps a
 // Marketplace failure while preserving its original code, message and cause.
 func MarketplaceInstallDiagnostic(spec, source string, cause error) *diag.Diag {
-	var regDetails interface{ MarketplaceRegistryDiagnosticDetails() map[string]any }
-	if errors.As(cause, &regDetails) {
-		if fields := regDetails.MarketplaceRegistryDiagnosticDetails(); len(fields) > 0 {
-			if reason, ok := fields["reason"].(string); ok && reason != "" {
-				meta := map[string]any{"field": "marketplaceBootstrap"}
-				for key, value := range fields {
-					switch key {
-					case "reason", "packageId", "version", "expectedSource", "configuredSources":
-						meta[key] = value
-					}
-				}
-				options := []diag.Opt{diag.WithMeta(meta)}
-				if cause != nil {
-					options = append(options, diag.WithCauseAndReason(cause.Error()))
-				}
-				failure, err := diag.FromCatalog("KB_RUNTIME_INPUT_INVALID", nil, options...)
-				if err != nil {
-					panic(err)
-				}
-				failure.Message = fmt.Sprintf("Marketplace could not install %s through %s.", spec, source)
-				var state interface{ PostFailureResourceState() map[string]bool }
-				if errors.As(cause, &state) && state.PostFailureResourceState() != nil {
-					failure.Data = PrivateDiagnosticState{PostFailureResourceState: state.PostFailureResourceState()}
-				}
-				return failure
-			}
-		}
-	}
 	options := []diag.Opt{diag.WithMeta(map[string]any{"source": source})}
 	if cause != nil {
 		options = append(options, diag.WithCauseAndReason(cause.Error()))
@@ -199,6 +171,17 @@ func MarketplaceInstallDiagnostic(spec, source string, cause error) *diag.Diag {
 		panic(err)
 	}
 	failure.Meta = map[string]any{"package": spec, "scope": "platform", "source": source}
+	// Keep allowlisted Registry identity/source diagnostics on the canonical
+	// Marketplace failure code so callers always receive KB_MARKETPLACE_INSTALL_FAILED.
+	var regDetails interface{ MarketplaceRegistryDiagnosticDetails() map[string]any }
+	if errors.As(cause, &regDetails) {
+		for key, value := range regDetails.MarketplaceRegistryDiagnosticDetails() {
+			switch key {
+			case "reason", "packageId", "version", "expectedSource", "configuredSources":
+				failure.Meta[key] = value
+			}
+		}
+	}
 	// The bootstrap boundary validates each value against its finite enum before
 	// exposing it. Keep only the declared fields in the structured diagnostic.
 	var details interface{ MarketplacePackageManagerDetails() map[string]string }

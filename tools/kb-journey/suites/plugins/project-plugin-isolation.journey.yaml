@@ -113,6 +113,22 @@ scenarios:
           contains:
             - "@kb-labs/ops"
           noSecret: true
+      - id: write-ops-config-b
+        name: Configure explicit empty ops hosts list in Project B
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - plugins.ops.hosts
+            - "[]"
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
       - id: write-staged-a
         name: Write Project A change fixture for Commit dry-run and apply
         fs:
@@ -238,11 +254,14 @@ scenarios:
             - --json
           cwd: "${{ vars.projectBPath }}"
         expect:
+          exitCode: 0
           contains:
             - '"ok":'
           notContains:
             - project-a
             - alpha-feature
+          jsonPath:
+            ok: true
           noSecret: true
       - id: analytics-b-has-ops
         name: Confirm Project B analytics records Ops activity and excludes Project A Commit

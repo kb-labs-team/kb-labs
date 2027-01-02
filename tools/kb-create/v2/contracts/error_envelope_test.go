@@ -136,6 +136,48 @@ func TestMarketplaceInstallDiagnosticPreservesCauseAndUsesInstallSpecRetry(t *te
 	}
 }
 
+type fakeRegistryDiagnosticError struct {
+	error
+	details map[string]any
+}
+
+func (e fakeRegistryDiagnosticError) MarketplaceRegistryDiagnosticDetails() map[string]any {
+	return e.details
+}
+
+func TestMarketplaceInstallDiagnosticMergesRegistryDetailsIntoMarketplaceCode(t *testing.T) {
+	expectedSource := map[string]any{"kind": "registry", "url": "https://registry.example.test"}
+	configuredSources := []any{map[string]any{"kind": "npm", "url": "https://registry.npmjs.org"}}
+	cause := fakeRegistryDiagnosticError{
+		error: errors.New("registry source mismatch"),
+		details: map[string]any{
+			"reason":            "source_mismatch",
+			"packageId":         "@kb-labs/commit",
+			"version":           "1.2.3",
+			"expectedSource":    expectedSource,
+			"configuredSources": configuredSources,
+			"ignoredExtra":      "drop-me",
+		},
+	}
+	failure := MarketplaceInstallDiagnostic("@kb-labs/commit@1.2.3", "configured Marketplace sources", cause)
+	if failure.Code != CodeMarketplaceInstallFailed {
+		t.Fatalf("code = %q, want %q", failure.Code, CodeMarketplaceInstallFailed)
+	}
+	if failure.Meta["reason"] != "source_mismatch" || failure.Meta["packageId"] != "@kb-labs/commit" || failure.Meta["version"] != "1.2.3" {
+		t.Fatalf("registry details missing from Meta: %#v", failure.Meta)
+	}
+	if _, leaked := failure.Meta["ignoredExtra"]; leaked {
+		t.Fatalf("non-allowlisted detail leaked into Meta: %#v", failure.Meta)
+	}
+	envelope, err := diag.ToEnvelope(failure)
+	if err != nil {
+		t.Fatalf("diag.ToEnvelope rejected KB_MARKETPLACE_INSTALL_FAILED registry details: %v", err)
+	}
+	if envelope.Details["reason"] != "source_mismatch" || envelope.Details["packageId"] != "@kb-labs/commit" || envelope.Details["version"] != "1.2.3" {
+		t.Fatalf("envelope details missing registry fields: %#v", envelope.Details)
+	}
+}
+
 func TestEmittedCodesAreKnown(t *testing.T) {
 	root := ".."
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {

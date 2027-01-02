@@ -24,6 +24,7 @@ import (
 	clikitcommand "github.com/kb-labs/clikit/command"
 	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/clikit/result"
+	"github.com/kb-labs/create/v2/catalog"
 	"github.com/spf13/cobra"
 
 	"github.com/kb-labs/kb-journey/internal/cases"
@@ -2125,6 +2126,11 @@ func runShardSpecIsolated(
 						return nil, diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to trust grant %s for spec %q: %v", pkg, loadedSpec.Name, tErr), diag.WithCause(tErr.Error()))
 					}
 				}
+				for _, pkg := range []string{"@kb-labs/commit", "@kb-labs/workflow-studio"} {
+					if _, tErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "trust", "grant", pkg, "--scope", "platform", "--json"); tErr != nil {
+						return nil, diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to trust grant %s for spec %q: %v", pkg, loadedSpec.Name, tErr), diag.WithCause(tErr.Error()))
+					}
+				}
 				if err := installMarketplaceRegistryPlugin(ctx, specManaged, specEnv, opts.WorkspaceRoot); err != nil {
 					return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install @kb-labs/marketplace-registry for spec %q (S-435.5): %v", loadedSpec.Name, err), diag.WithCause(err.Error()))
 				}
@@ -2141,6 +2147,11 @@ func runShardSpecIsolated(
 					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "install", pkg, "--scope", "platform", "--json"); iErr != nil {
 						return nil, diag.Wrap(iErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install %s for spec %q: %v", pkg, loadedSpec.Name, iErr), diag.WithCause(iErr.Error()))
 					}
+					if _, tErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "trust", "grant", pkg, "--scope", "platform", "--json"); tErr != nil {
+						return nil, diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to trust grant %s for spec %q: %v", pkg, loadedSpec.Name, tErr), diag.WithCause(tErr.Error()))
+					}
+				}
+				for _, pkg := range []string{"@kb-labs/commit", "@kb-labs/workflow-studio"} {
 					if _, tErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "trust", "grant", pkg, "--scope", "platform", "--json"); tErr != nil {
 						return nil, diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to trust grant %s for spec %q: %v", pkg, loadedSpec.Name, tErr), diag.WithCause(tErr.Error()))
 					}
@@ -3550,15 +3561,15 @@ func seedInstallerFixtureFiles(workspaceRoot, workDir string, specEnv map[string
 		}
 		projRoot := lookupSuiteEnv(specEnv, "KB_PROJECT_ROOT")
 		reqDoc := map[string]any{
-			"schema":         "kb.install-request/v2",
+			"schema":         "kb.create/v2",
 			"platformRoot":   secRoot,
 			"projectRoot":    projRoot,
 			"serviceProfile": "default",
 			"platform":       map[string]any{"channel": "canary"},
 			"gatewayUrl":     secGatewayURL,
 			"components":     []string{},
-			"policy":         map[string]any{},
-			"source":         map[string]any{},
+			"policy":         "strict",
+			"source":         "registry",
 		}
 		raw, _ := json.MarshalIndent(reqDoc, "", "  ")
 		if wErr := os.WriteFile(reqDst, append(raw, '\n'), 0o600); wErr == nil {
@@ -3569,7 +3580,7 @@ func seedInstallerFixtureFiles(workspaceRoot, workDir string, specEnv map[string
 }
 
 func stripCanonicalProdRegistryFromReleaseIndex(raw []byte) ([]byte, bool) {
-	var doc map[string]any
+	var doc catalog.Catalog
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return raw, false
 	}
@@ -3609,52 +3620,47 @@ func stripCanonicalProdRegistryFromReleaseIndex(raw []byte) ([]byte, bool) {
 		return kept, true
 	}
 	changed := false
-	stripReqs := func(reqs []any) {
-		for _, r := range reqs {
-			req, ok := r.(map[string]any)
-			if !ok {
+	stripReqs := func(reqs []catalog.ConfigRequirement) {
+		for i := range reqs {
+			req := &reqs[i]
+			if req.ID != "marketplace.sources" && req.Path != "/marketplace/sources" {
 				continue
 			}
-			id, _ := req["id"].(string)
-			path, _ := req["path"].(string)
-			if id != "marketplace.sources" && path != "/marketplace/sources" {
+			var arr []any
+			if err := json.Unmarshal([]byte(req.Default), &arr); err != nil {
 				continue
 			}
-			switch def := req["default"].(type) {
-			case string:
-				var arr []any
-				if err := json.Unmarshal([]byte(def), &arr); err == nil {
-					if filtered, ok := filterSources(arr); ok {
-						if enc, mErr := json.Marshal(filtered); mErr == nil {
-							req["default"] = string(enc)
-							changed = true
-						}
-					}
-				}
-			case []any:
-				if filtered, ok := filterSources(def); ok {
-					req["default"] = filtered
+			if filtered, ok := filterSources(arr); ok {
+				if enc, mErr := json.Marshal(filtered); mErr == nil {
+					req.Default = string(enc)
 					changed = true
 				}
 			}
 		}
 	}
-	if reqs, ok := doc["configRequirements"].([]any); ok {
-		stripReqs(reqs)
-	}
-	if platforms, ok := doc["platforms"].([]any); ok {
-		for _, p := range platforms {
-			if pm, ok := p.(map[string]any); ok {
-				if reqs, ok := pm["configRequirements"].([]any); ok {
-					stripReqs(reqs)
-				}
-			}
+	for i := range doc.Platforms {
+		stripReqs(doc.Platforms[i].Config)
+		for j := range doc.Platforms[i].Members {
+			stripReqs(doc.Platforms[i].Members[j].Config)
 		}
+	}
+	for i := range doc.SDKs {
+		stripReqs(doc.SDKs[i].Config)
+	}
+	for i := range doc.Plugins {
+		stripReqs(doc.Plugins[i].Config)
+	}
+	for i := range doc.Adapters {
+		stripReqs(doc.Adapters[i].Config)
 	}
 	if !changed {
 		return raw, false
 	}
-	encoded, err := json.MarshalIndent(doc, "", "  ")
+	sealed, err := catalog.Seal(doc)
+	if err != nil {
+		return raw, false
+	}
+	encoded, err := json.MarshalIndent(sealed, "", "  ")
 	if err != nil {
 		return raw, false
 	}

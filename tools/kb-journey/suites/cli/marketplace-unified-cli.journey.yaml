@@ -80,7 +80,8 @@ scenarios:
           exitCode: 0
           contains:
             - '"adapters"'
-            - '"projectRoot"'
+            - '"mode"'
+            - '"runtimeStatus"'
             - '"slot"'
             - '"implementation"'
           jsonPath:

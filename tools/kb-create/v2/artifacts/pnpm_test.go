@@ -1910,7 +1910,7 @@ func TestPnpmUninstallRemovesInstalledArtifactsByPackageName(t *testing.T) {
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Runner: runner})).Uninstall(items); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.offline=true", "--config.minimumReleaseAge=0", "@kb/platform"}
+	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.offline=true", "--config.minimumReleaseAge=null", "--config.trustLockfile=true", "--config.confirmModulesPurge=false", "@kb/platform"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v", runner.calls)
 	}
@@ -1922,7 +1922,7 @@ func TestPnpmUninstallUsesRegistryConfigWithoutUnsupportedFlag(t *testing.T) {
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Registry: "https://registry.test", Runner: runner})).Uninstall([]contracts.Artifact{{ID: "platform", Package: "@kb/platform", Version: "2.0.0"}}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.offline=true", "--config.minimumReleaseAge=0", "@kb/platform"}
+	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.offline=true", "--config.minimumReleaseAge=null", "--config.trustLockfile=true", "--config.confirmModulesPurge=false", "@kb/platform"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v, want %q", runner.calls, want)
 	}
@@ -1947,6 +1947,35 @@ func TestPnpmUninstallSurfacesStderrTailInHumanError(t *testing.T) {
 	}
 	if !strings.Contains(diagnostic.Message, "ERR_PNPM_NO_OFFLINE_META") {
 		t.Fatalf("expected stderr tail in diagnostic message, got %q", diagnostic.Message)
+	}
+}
+
+func TestPnpmRunFallsBackToStdoutTailWhenStderrEmpty(t *testing.T) {
+	root := t.TempDir()
+	const stdout = "ERR_PNPM_INVALID_CONFIG minimumReleaseAge must be a number or null"
+	runner := &fakeRunner{
+		err: &externalCommandFailure{
+			exitCode:   1,
+			stdoutTail: stdout,
+			cause:      errors.New("exit status 1"),
+		},
+	}
+	err := (mustPnpm(t, PnpmConfig{Root: root, Runner: runner})).Uninstall([]contracts.Artifact{{ID: "platform", Package: "@kb/platform", Version: "2.0.0"}})
+	if err == nil {
+		t.Fatal("expected uninstall error")
+	}
+	var diagnostic *diag.Diag
+	if !errors.As(err, &diagnostic) {
+		t.Fatalf("expected *diag.Diag, got %T: %v", err, err)
+	}
+	if !strings.Contains(diagnostic.Message, "ERR_PNPM_INVALID_CONFIG") {
+		t.Fatalf("expected stdout tail in diagnostic message, got %q", diagnostic.Message)
+	}
+	if !strings.Contains(diagnostic.Cause, "pnpm stdout tail: "+stdout) {
+		t.Fatalf("expected stdout tail in diagnostic cause, got %q", diagnostic.Cause)
+	}
+	if diagnostic.Meta["packageManagerStderrTail"] != stdout {
+		t.Fatalf("packageManagerStderrTail = %#v, want %q", diagnostic.Meta["packageManagerStderrTail"], stdout)
 	}
 }
 

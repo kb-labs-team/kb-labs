@@ -547,6 +547,8 @@ scenarios:
             - trust
             - grant
             - "${{ vars.adapterPackage }}"
+            - --scope
+            - platform
             - --dev-path
             - --json
           cwd: "${{ vars.platformRoot }}"
