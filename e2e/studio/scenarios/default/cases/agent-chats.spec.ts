@@ -185,7 +185,7 @@ test('chat actions open and close without displacing the transcript @S-364.12', 
   await page.setViewportSize({ width: 1280, height: 800 });
   const { first } = await chats(page);
   await page.getByPlaceholder('Message the agent...').fill('Keep this draft');
-  const toggle = page.getByRole('button', { name: /^(Toggle|Close) inspector$/ });
+  const toggle = page.locator('header').getByRole('button', { name: /^(Toggle|Close) inspector$/ });
   await expect(toggle).toHaveAttribute('aria-label', 'Toggle inspector');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await toggle.click();
