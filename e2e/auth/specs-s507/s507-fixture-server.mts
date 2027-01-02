@@ -458,8 +458,10 @@ async function main() {
   const gw1Url = `http://127.0.0.1:${gw1Port}`;
   const gw2Url = `http://127.0.0.1:${gw2Port}`;
 
+  const idpDistPath = join(WORKTREE, 'e2e/oidc-idp/dist/idp-server.js');
+  const idpSrcPath = join(WORKTREE, 'e2e/oidc-idp/src/idp-server.ts');
   const idpModule = (await import(
-    pathToFileURL(join(WORKTREE, 'e2e/oidc-idp/dist/idp-server.js')).href
+    pathToFileURL(existsSync(idpDistPath) ? idpDistPath : idpSrcPath).href
   )) as {
     createIdpServer: (opts: {
       issuer: string;

@@ -13,7 +13,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
@@ -556,9 +556,9 @@ beforeAll(async () => {
   const certs = generateCaAndLeafCert(certDir);
   caCertPem = certs.caCertPem;
 
-  const idpModUrl = pathToFileURL(
-    join(process.cwd(), '../../../e2e/oidc-idp/dist/idp-server.js'),
-  ).href;
+  const idpDistPath = join(process.cwd(), '../../../e2e/oidc-idp/dist/idp-server.js');
+  const idpSrcPath = join(process.cwd(), '../../../e2e/oidc-idp/src/idp-server.ts');
+  const idpModUrl = pathToFileURL(existsSync(idpDistPath) ? idpDistPath : idpSrcPath).href;
   const { createIdpServer } = (await import(idpModUrl)) as {
     createIdpServer: (opts: Record<string, unknown>) => Promise<IdpHandle>;
   };
