@@ -19,17 +19,66 @@ import type { FastifyInstance } from 'fastify';
 import {
   ActivityError,
   activityErrorEnvelope,
+  createErrorEnvelope,
   getCatalogEntry,
   isErrorCode,
   type ILogger,
 } from '@kb-labs/core-platform';
 import { createUxFailureResult } from '@kb-labs/core-platform/ux-result';
+import type { WorkflowRun } from '@kb-labs/workflow-contracts';
 import { redactSecretsDeep, type WorkflowEngine } from '@kb-labs/workflow-engine';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
 import type { WorkflowDaemonRbacDeps } from '../rbac-deps.js';
-import { isWorkflowSecuredMode, requireWorkflowIdentity } from './auth-guard.js';
+import { isWorkflowSecuredMode, requireWorkflowPermission, type WorkflowRequestIdentity } from './auth-guard.js';
 import { fail, ok } from './response.js';
+
+function getRunProjectId(run: WorkflowRun, fallbackProjectId?: string): string | undefined {
+  const direct = (run as { projectId?: unknown }).projectId;
+  if (typeof direct === 'string' && direct.length > 0) {
+    return direct;
+  }
+  const initiatingProjectId = run.metadata?.initiatingPrincipal?.projectId;
+  if (typeof initiatingProjectId === 'string' && initiatingProjectId.length > 0) {
+    return initiatingProjectId;
+  }
+  return fallbackProjectId;
+}
+
+function enforceRunProjectScope(
+  identity: WorkflowRequestIdentity,
+  headers: Parameters<typeof requireWorkflowPermission>[0],
+  reply: Parameters<typeof requireWorkflowPermission>[1],
+  requiredPermission: string,
+  runProjectId: string | undefined,
+  optionsProjectId: string | undefined,
+): boolean {
+  if (identity.kind !== 'identity') {
+    return true;
+  }
+  if (isWorkflowSecuredMode() && identity.auth.projectId) {
+    if (!runProjectId || runProjectId !== identity.auth.projectId) {
+      reply.code(403).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+          details: { permission: requiredPermission },
+          message: runProjectId
+            ? `Forwarded identity is scoped to project "${identity.auth.projectId}", not "${runProjectId}".`
+            : `Forwarded identity is scoped to project "${identity.auth.projectId}" and cannot access a run without a verified projectId.`,
+        }),
+      });
+      return false;
+    }
+  }
+  if (
+    runProjectId &&
+    runProjectId !== optionsProjectId &&
+    !requireWorkflowPermission(headers, reply, requiredPermission, { projectId: runProjectId })
+  ) {
+    return false;
+  }
+  return true;
+}
 
 export interface ApprovalsAPIOptions {
   server: FastifyInstance;
@@ -152,7 +201,12 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
   server.get<{
     Params: { runId: string };
   }>('/api/v1/runs/:runId/approvals', { schema: { tags: ['Approvals'], summary: 'List pending approvals for a run' } }, async (request, reply) => {
-    const identity = requireWorkflowIdentity(request.headers, reply);
+    const identity = requireWorkflowPermission(
+      request.headers,
+      reply,
+      PERMISSIONS.WORKFLOWS_READ,
+      { projectId: options.projectId },
+    );
     if (!identity) { return; }
     if (identity.kind === 'identity' && identity.auth.source === 'recovery-session') {
       return fail(reply, {
@@ -169,6 +223,19 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
 
       if (!run) {
         return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND', message: `Workflow run ${rawId} was not found.`, details: { runId: rawId } });
+      }
+      const runProjectId = getRunProjectId(run, options.projectId);
+      if (
+        !enforceRunProjectScope(
+          identity,
+          request.headers,
+          reply,
+          PERMISSIONS.WORKFLOWS_READ,
+          runProjectId,
+          options.projectId,
+        )
+      ) {
+        return;
       }
 
       const pending: Array<{
@@ -218,7 +285,12 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
       explicitContinuationAuthorized?: boolean;
     };
   }>('/api/v1/runs/:runId/approvals/resolve', { schema: { tags: ['Approvals'], summary: 'Approve or reject a pending step' } }, async (request, reply) => {
-    const identity = requireWorkflowIdentity(request.headers, reply);
+    const identity = requireWorkflowPermission(
+      request.headers,
+      reply,
+      PERMISSIONS.WORKFLOWS_WRITE,
+      { projectId: options.projectId },
+    );
     if (!identity) { return; }
     if (identity.kind === 'identity' && identity.auth.source === 'recovery-session') {
       return fail(reply, {
@@ -244,6 +316,19 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
       );
       if (!run) {
         return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND', message: `Workflow run ${rawId} was not found.`, details: { runId: rawId } });
+      }
+      const runProjectId = getRunProjectId(run, options.projectId);
+      if (
+        !enforceRunProjectScope(
+          identity,
+          request.headers,
+          reply,
+          PERMISSIONS.WORKFLOWS_WRITE,
+          runProjectId,
+          options.projectId,
+        )
+      ) {
+        return;
       }
 
       const job = run.jobs.find(j => j.id === jobId);

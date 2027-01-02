@@ -106,13 +106,13 @@ jobs:
         # CI candidate dispatch. Exits non-zero with the run report (root cause,
         # hint, next command per failure) when the environment is broken.
         timeoutMs: 120000
-        run: pnpm kb release doctor --flow ${{ inputs.flow }} --net-offset "${KB_NET_OFFSET:-0}" --json
+        run: pnpm kb release doctor --flow "${{ inputs.flow }}" --net-offset "${KB_NET_OFFSET:-0}" --json
 
       - name: Preview
         id: plan
         phase: preview
         timeoutMs: 1200000
-        run: pnpm kb release plan --flow ${{ inputs.flow }} --channel ${{ inputs.channel }} --bump ${{ inputs.bump }}
+        run: pnpm kb release plan --flow "${{ inputs.flow }}" --channel "${{ inputs.channel }}" --bump "${{ inputs.bump }}"
 
       - name: Stage internal deps to Verdaccio
         id: stage
@@ -137,7 +137,7 @@ jobs:
           NET_OFFSET="${KB_NET_OFFSET:-0}"
           REGISTRY="http://localhost:$((4873 + NET_OFFSET))"
           ./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.verdaccio.yaml --net-offset "$NET_OFFSET"
-          pnpm kb release candidate publish --flow ${{ inputs.flow }} --plan-path "$RELEASE_PLAN_PATH" --registry "$REGISTRY" --json
+          pnpm kb release candidate publish --flow "${{ inputs.flow }}" --plan-path "$RELEASE_PLAN_PATH" --registry "$REGISTRY" --json
           echo "::kb-output::{\"stagingRegistry\":\"$REGISTRY\"}"
 
       - name: Checks
@@ -160,7 +160,7 @@ jobs:
           # while this step's outer timeout (meant to be the real ceiling) never gets a
           # chance to matter. Match the two so the step-level budget above is authoritative.
           KB_RELEASE_CHECKS_TIMEOUT_MS: "7200000"
-        run: pnpm kb release checks run --flow ${{ inputs.flow }} --json
+        run: pnpm kb release checks run --flow "${{ inputs.flow }}" --json
 
       - name: Prepare release review
         id: review
@@ -198,7 +198,7 @@ jobs:
         run: |
           set -e
           if [ "${{ inputs.channel }}" = "stable" ]; then
-            pnpm kb release changelog show --flow ${{ inputs.flow }}
+            pnpm kb release changelog show --flow "${{ inputs.flow }}"
           fi
           RELEASE_CHANNEL="${{ inputs.channel }}" node .kb/workflows/scripts/release-review-artifacts.mjs
 
@@ -214,7 +214,7 @@ jobs:
         phase: prepare
         if: ${{ inputs.channel == 'stable' }}
         timeoutMs: 1200000
-        run: pnpm kb release version update --flow ${{ inputs.flow }} --bump ${{ inputs.bump }} --channel ${{ inputs.channel }} --json
+        run: pnpm kb release version update --flow "${{ inputs.flow }}" --bump "${{ inputs.bump }}" --channel "${{ inputs.channel }}" --json
 
       - name: Verify release branch before git operations
         id: git-branch
@@ -233,7 +233,7 @@ jobs:
         phase: git
         if: ${{ inputs.channel == 'stable' }}
         timeoutMs: 1200000
-        run: pnpm kb release git commit --flow ${{ inputs.flow }} --bump ${{ inputs.bump }} --channel ${{ inputs.channel }} --json
+        run: pnpm kb release git commit --flow "${{ inputs.flow }}" --bump "${{ inputs.bump }}" --channel "${{ inputs.channel }}" --json
 
       - name: Build immutable candidate in controlled CI
         id: candidate

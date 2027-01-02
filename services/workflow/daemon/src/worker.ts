@@ -1455,27 +1455,39 @@ export async function createWorkflowWorker(
                 exprCtx,
               )
             : undefined;
-          if (
-            step.spec.uses === "builtin:shell" &&
-            typeof step.spec.with?.["command"] === "string"
-          ) {
-            const rawCommand = step.spec.with["command"] as string;
-            const { command: safeCommand, shellEnvVars } =
-              buildShellSafeCommand(rawCommand, exprCtx);
-            interpolatedWith = {
-              ...(interpolatedWith ?? {}),
-              command: safeCommand,
-              env: {
-                ...Object.fromEntries(
-                  Object.entries(
-                    (interpolatedWith?.["env"] as
-                      | Record<string, unknown>
-                      | undefined) ?? {},
-                  ).map(([k, v]) => [k, coerceToString(v)]),
-                ),
-                ...shellEnvVars,
-              },
-            };
+          const isBuiltinShellStep = step.spec.uses === "builtin:shell";
+          if (isBuiltinShellStep) {
+            const rawWith = step.spec.with as Record<string, unknown> | undefined;
+            const candidate =
+              rawWith?.["command"] ?? rawWith?.["run"] ?? rawWith?.["script"];
+            const rawCommand =
+              typeof candidate === "string" ? candidate : undefined;
+            if (rawCommand !== undefined) {
+              const { command: safeCommand, shellEnvVars } =
+                buildShellSafeCommand(rawCommand, exprCtx);
+              const nextWith: Record<string, unknown> = {
+                ...(interpolatedWith ?? {}),
+                command: safeCommand,
+                env: {
+                  ...Object.fromEntries(
+                    Object.entries(
+                      (interpolatedWith?.["env"] as
+                        | Record<string, unknown>
+                        | undefined) ?? {},
+                    ).map(([k, v]) => [k, coerceToString(v)]),
+                  ),
+                  ...shellEnvVars,
+                },
+              };
+              delete nextWith["run"];
+              delete nextWith["script"];
+              interpolatedWith = nextWith;
+            } else if (interpolatedWith) {
+              const nextWith = { ...interpolatedWith };
+              delete nextWith["run"];
+              delete nextWith["script"];
+              interpolatedWith = nextWith;
+            }
           }
 
           // --- Interpolate spec.env and forward to shell handler ---
@@ -1963,10 +1975,19 @@ export async function createWorkflowWorker(
                 },
               }
             : baseSpec;
+          const baseWithForSpec =
+            isBuiltinShellStep && specWithEnv.with
+              ? (() => {
+                  const next = { ...(specWithEnv.with as Record<string, unknown>) };
+                  delete next["run"];
+                  delete next["script"];
+                  return next;
+                })()
+              : specWithEnv.with;
           const interpolatedSpec = {
             ...specWithEnv,
             with: {
-              ...(specWithEnv.with ?? {}),
+              ...(baseWithForSpec ?? {}),
               ...(interpolatedWith ?? {}),
               // Runtime/workflow env wins over with.env; secret references win over both.
               env: {
