@@ -10,7 +10,7 @@ afterEach(() => {
   cleanup();
 });
 
-describe('LazyCodeViewer (S-507.4, S-507.5)', () => {
+describe('LazyCodeViewer (S-511.4, S-511.5)', () => {
   it('lazily loads UIFileViewer and UICodeDiffViewer from @kb-labs/sdk/studio-code', async () => {
     render(
       <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { classifyMarkdownLink, extractWorkspaceFileReferences } from './workspace-link';
 
-describe('workspace-link (S-507.4)', () => {
+describe('workspace-link (S-511.4)', () => {
   it('classifies relative paths with line and range suffixes cleanly', () => {
     expect(classifyMarkdownLink('src/index.ts')).toEqual({
       kind: 'workspace-file',

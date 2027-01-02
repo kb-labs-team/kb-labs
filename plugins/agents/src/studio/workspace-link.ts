@@ -51,7 +51,7 @@ function normalizeCandidatePath(rawPath: string): string | null {
 
 /**
  * Classifies an href emitted from Markdown inside the Agents Studio plugin so
- * relative workspace links open cleanly in RightInspector (`S-507.4`) instead of
+ * relative workspace links open cleanly in RightInspector (`S-511.4`) instead of
  * navigating to a broken root route like `/README.md`.
  */
 export function classifyMarkdownLink(rawHref: string | null | undefined): ClassifiedMarkdownLink {
