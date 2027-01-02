@@ -126,8 +126,9 @@ describe('POST /auth/register', () => {
     expect(body.namespaceId).toBe('ns_server_generated');
     expect(authService.register).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'My Agent' }),
-      { namespaceId: 'test-ns' },
     );
+    expect(authService.register).toHaveBeenCalledTimes(1);
+    expect(authService.register.mock.calls[0]).toHaveLength(1);
   });
 
   it('rejects client-supplied namespaceId (must not be passed to authService)', async () => {
@@ -142,11 +143,66 @@ describe('POST /auth/register', () => {
       payload: { name: 'Agent', namespaceId: 'victim-tenant' },
     });
 
-    // namespaceId supplied by client must NOT reach the service; caller tenant namespace is bound server-side.
+    // namespaceId supplied by client must NOT reach the service; unscoped machine registrations omit override so store generates ns_<random>.
     expect(authService.register).toHaveBeenCalledWith(
       expect.not.objectContaining({ namespaceId: 'victim-tenant' }),
+    );
+    expect(authService.register.mock.calls[0]).toHaveLength(1);
+  });
+
+  it('binds project-bound host registration to caller namespaceId and ignores client-supplied namespaceId', async () => {
+    authService.register.mockResolvedValue({
+      clientId: 'c-host', clientSecret: 's-host', hostId: 'h-host', namespaceId: 'test-ns',
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/auth/register',
+      headers: adminAuthHeader(),
+      payload: { name: 'My Host', projectId: 'prj_1', namespaceId: 'victim-tenant' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(authService.register).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'My Host', projectId: 'prj_1', projectIds: ['prj_1'] }),
       { namespaceId: 'test-ns' },
     );
+  });
+
+  it('binds project-bound host registration from human userAuthContext to user tenantId', async () => {
+    const routeApp = Fastify({ logger: false });
+    registerGatewayUxErrorResponses(routeApp);
+    const routeAuthService = {
+      register: vi.fn().mockResolvedValue({
+        clientId: 'c-user-host', clientSecret: 's-user-host', hostId: 'h-user-host', namespaceId: 'tenant-vasya',
+      }),
+    };
+    routeApp.addHook('onRequest', async (request) => {
+      request.userAuthContext = {
+        userId: 'user-vasya',
+        tenantId: 'tenant-vasya',
+        source: 'cookie',
+      } as never;
+    });
+    registerAuthRoutes(routeApp, routeAuthService as never, {
+      userRefreshFn: vi.fn().mockResolvedValue(false),
+      userLogoutFn: vi.fn().mockResolvedValue(undefined),
+      pdp: { check: vi.fn().mockResolvedValue({ allow: true }) } as never,
+    });
+    await routeApp.ready();
+
+    const res = await routeApp.inject({
+      method: 'POST',
+      url: '/auth/register',
+      payload: { name: 'Vasya Host', projectId: 'prj_alpha', namespaceId: 'victim-tenant' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(routeAuthService.register).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Vasya Host', projectId: 'prj_alpha', projectIds: ['prj_alpha'] }),
+      { namespaceId: 'tenant-vasya' },
+    );
+    await routeApp.close();
   });
 
   it('returns 400 when name is missing (authenticated admin)', async () => {
@@ -185,10 +241,10 @@ describe('POST /auth/register', () => {
       payload: { name: 'Cap Agent', capabilities: ['read', 'write'] },
     });
 
-    expect(authService.register).toHaveBeenCalledWith(
+    expect(authService.register).toHaveBeenLastCalledWith(
       expect.objectContaining({ capabilities: ['read', 'write'] }),
-      { namespaceId: 'test-ns' },
     );
+    expect(authService.register.mock.lastCall).toHaveLength(1);
   });
 
   // case: S-104.6

@@ -99,7 +99,14 @@ export function registerAuthRoutes(
           : []),
       ]),
     ];
-    const callerNamespaceId = userCtx?.tenantId ?? machineCtx?.namespaceId;
+    // Project-bound hosts MUST run inside the authenticated caller's tenant
+    // namespace so execution routing for those projects can resolve the host.
+    // Unscoped machine registrations keep generating an isolated ns_<random>
+    // namespace for multi-tenant machine identities.
+    const callerNamespaceId =
+      normalizedProjectIds.length > 0
+        ? (userCtx?.tenantId ?? machineCtx?.namespaceId)
+        : undefined;
     try {
       const result = await authService.register(
         {
