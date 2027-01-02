@@ -39,4 +39,4 @@ Developers can attach binary images, PDFs, and text files out-of-band without bl
 
 - [ADR-0050](../../adr/0050-product-cases-are-the-specification.md)
 - [S-364](./S-364-studio-agent-chats.md)
-- [S-507](./S-507-agent-right-inspector-file-and-diff-workspace.md)
+- [S-511](./S-511-agent-right-inspector-file-and-diff-workspace.md)
