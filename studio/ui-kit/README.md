@@ -122,7 +122,7 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 ## 📊 Component Stats
 
 - **Total Components:** 64
-- **With Tests:** 36/64 (56%)
+- **With Tests:** 37/64 (58%)
 
 **By Category:**
 
@@ -260,7 +260,7 @@ Content display components
 | Component | Description | Tests |
 |-----------|-------------|-------|
 | **UICodeBlock** | UICodeBlock | ✅ |
-| **UIDiffViewer** | UIDiffViewer | ❌ |
+| **UIDiffViewer** | UIDiffViewer | ✅ |
 | **UIJsonViewer** | UIJsonViewer component - JSON content viewer | ✅ |
 | **UIMarkdownEditor** | UIMarkdownEditor | ✅ |
 | **UIMarkdownViewer** | @demoArgs {"content":"# Architecture note\n\nThe **gateway** validates access tokens before routing requests.\n\n- REST API\n- MCP API"} | ✅ |

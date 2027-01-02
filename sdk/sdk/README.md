@@ -22,6 +22,7 @@ pnpm add @kb-labs/sdk
 | `@kb-labs/sdk/studio` | Studio UI kit & hooks *(via optional `@kb-labs/studio-sdk`)* |
 | `@kb-labs/sdk/studio/catalog` | Studio catalog helpers *(via optional `@kb-labs/studio-sdk`)* |
 | `@kb-labs/sdk/studio-canvas` | Studio graph canvas *(via optional `@kb-labs/studio-sdk`)* |
+| `@kb-labs/sdk/studio-code` | Studio syntax-highlighted file & diff viewers *(via optional `@kb-labs/studio-sdk`)* |
 | `@kb-labs/sdk/studio-build` | Studio Rspack/MF build config *(via optional `@kb-labs/sdk-studio-build`)* |
 
 > **Optional dependency closure:** `@kb-labs/sdk` declares `@kb-labs/sdk-testing`, `@kb-labs/studio-sdk`, and `@kb-labs/sdk-studio-build` under `optionalDependencies`. Installing with `npm install --omit=optional` keeps the runtime SDK closure lean (without Vitest, React, or Rspack). The compatibility subpaths above require installing without `--omit=optional`.
