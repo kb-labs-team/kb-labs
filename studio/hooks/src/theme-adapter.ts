@@ -548,12 +548,12 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorBorder: 'var(--border-primary)',
       colorBorderSecondary: 'var(--border-primary)',
 
-      // Interactive states (IMPORTANT for tab navigation feedback)
-      colorPrimary: 'var(--link)',
+      // Interactive states (monochrome Studio tabs — never flash AntD blue)
+      colorPrimary: 'var(--text-primary)',
       itemHoverColor: 'var(--text-primary)',
       itemSelectedColor: 'var(--text-primary)',
-      itemActiveColor: 'var(--link)', // Active tab color
-      inkBarColor: 'var(--link)', // Active tab underline
+      itemActiveColor: 'var(--text-primary)',
+      inkBarColor: 'var(--text-primary)',
 
     },
     Modal: {
@@ -763,7 +763,7 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorTextLabel: 'var(--text-secondary)',
       trackBg: 'var(--bg-tertiary)',
       colorBgLayout: 'var(--bg-tertiary)',
-      itemSelectedBg: 'var(--bg-secondary)',
+      itemSelectedBg: 'var(--bg-elevated, var(--bg-secondary))',
       itemSelectedColor: 'var(--text-primary)',
       itemHoverBg: 'var(--bg-hover)',
     },

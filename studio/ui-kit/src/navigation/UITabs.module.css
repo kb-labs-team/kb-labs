@@ -1,0 +1,23 @@
+.tabs :global(.ant-tabs-tab) {
+  color: var(--text-secondary);
+  transition: color var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.tabs :global(.ant-tabs-tab:hover .ant-tabs-tab-btn),
+.tabs :global(.ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn),
+.tabs :global(.ant-tabs-tab .ant-tabs-tab-btn:active),
+.tabs :global(.ant-tabs-tab .ant-tabs-tab-btn:focus:not(:focus-visible)),
+.tabs :global(.ant-tabs-tab-remove:active),
+.tabs :global(.ant-tabs-tab-remove:focus:not(:focus-visible)),
+.tabs :global(.ant-tabs-nav-more:active),
+.tabs :global(.ant-tabs-nav-more:focus:not(:focus-visible)) {
+  color: var(--text-primary);
+}
+
+.tabs :global(.ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn) {
+  text-shadow: none;
+}
+
+.tabs :global(.ant-tabs-ink-bar) {
+  background: var(--text-primary);
+}

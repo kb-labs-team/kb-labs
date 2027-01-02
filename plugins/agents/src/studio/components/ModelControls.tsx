@@ -252,6 +252,7 @@ export function ModelControls({
             limits={scopedLimits}
             title={runner ? t('limits.titleForRunner', { runner: runner.label }, `Limits · ${runner.label}`) : undefined}
             variant="compact"
+            isLoading={!scopedLimits && Boolean(limitsRefreshing)}
             isRefreshing={limitsRefreshing}
             refreshError={limitsError}
             onRefresh={onRefreshLimits}

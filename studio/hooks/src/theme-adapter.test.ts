@@ -64,4 +64,10 @@ it('separates elevated surfaces, semantic tints, monochrome selection, and toolt
     colorText: 'var(--tooltip-text, #FAFAFA)',
     colorTextLightSolid: 'var(--tooltip-text, #FAFAFA)',
   });
+  expect(components.Tabs).toMatchObject({
+    colorPrimary: 'var(--text-primary)',
+    itemActiveColor: 'var(--text-primary)',
+    inkBarColor: 'var(--text-primary)',
+  });
+  expect(components.Segmented?.itemSelectedBg).toBe('var(--bg-elevated, var(--bg-secondary))');
 });

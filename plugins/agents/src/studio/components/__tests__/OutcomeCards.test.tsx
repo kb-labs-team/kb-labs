@@ -107,7 +107,7 @@ describe('OutcomeCards', () => {
     );
 
     expect(screen.getByText('Nightly CI')).toBeInTheDocument();
-    expect(screen.getByText('failed')).toBeInTheDocument();
+    expect(screen.getByText('Failed')).toBeInTheDocument();
     expect(screen.getByText('run-42 · 3.5s · lint')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open run' }));
@@ -166,7 +166,7 @@ describe('OutcomeCards', () => {
     );
 
     expect(screen.getByText('Partial window')).toBeInTheDocument();
-    expect(screen.getByText('2026-01-01T00:00Z → 2026-01-01T01:00Z')).toBeInTheDocument();
+    expect(screen.getByTitle('2026-01-01T00:00Z → 2026-01-01T01:00Z')).toBeInTheDocument();
     expect(screen.getByText('warn: 3')).toBeInTheDocument();
     expect(screen.getByText('error: 1')).toBeInTheDocument();
     expect(screen.getByText('fatal: 0')).toBeInTheDocument();
@@ -182,8 +182,7 @@ describe('OutcomeCards', () => {
     );
 
     expect(screen.getByText('No matching errors in this time window.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Open in Logs' }));
-    expect(mockNavigate).toHaveBeenLastCalledWith('/observability/logs');
+    expect(screen.queryByRole('button', { name: 'Open in Logs' })).toBeNull();
   });
 
   it('AdapterSetupCard distinguishes staged, active, and verified states', () => {
@@ -201,7 +200,7 @@ describe('OutcomeCards', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('staged')).toBeInTheDocument();
+    expect(screen.getByText('Staged')).toBeInTheDocument();
     expect(screen.getByText(/No implicit host restart/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
     fireEvent.click(screen.getByRole('button', { name: 'Bind adapter' }));
@@ -213,7 +212,7 @@ describe('OutcomeCards', () => {
         <AdapterSetupCard adapterName="redis-cache" stage="active" />
       </MemoryRouter>,
     );
-    expect(screen.getByText('active')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
     expect(screen.getByText('Active in project configuration.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Bind adapter' })).toBeNull();
 

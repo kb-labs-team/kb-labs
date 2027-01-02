@@ -2,7 +2,41 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { UIButton, UIIcon, UITag, UITypographyText, usePluginI18n, useUITheme } from '@kb-labs/sdk/studio';
 import { isSafeStudioRelativePath } from '../../mcp/client/surface-guard.js';
+import { formatDockDuration } from './ComposerDock';
 import styles from './OutcomeCards.module.css';
+
+function formatLogWindow(startIso: string, endIso: string, locale: string): string {
+  const startMs = Date.parse(startIso);
+  const endMs = Date.parse(endIso);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+    return `${startIso} → ${endIso}`;
+  }
+  const start = new Date(startMs);
+  const end = new Date(endMs);
+  const sameYear = start.getFullYear() === end.getFullYear();
+  const fmt = new Intl.DateTimeFormat(locale, {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `${fmt.format(start)} → ${fmt.format(end)}`;
+}
+
+function localizedWorkflowStatus(status: string, t: ReturnType<typeof usePluginI18n>['t']): string {
+  switch (status.toLowerCase()) {
+    case 'running': return t('workflow.status.running', undefined, 'Running');
+    case 'completed':
+    case 'success': return t('workflow.status.completed', undefined, 'Completed');
+    case 'failed':
+    case 'error': return t('workflow.status.failed', undefined, 'Failed');
+    case 'cancelled':
+    case 'canceled': return t('workflow.status.cancelled', undefined, 'Cancelled');
+    case 'pending': return t('workflow.status.pending', undefined, 'Pending');
+    default: return status;
+  }
+}
 
 export interface WorkflowDraftCardProps {
   title: string;
@@ -69,7 +103,11 @@ export function WorkflowDraftCard({
         </UITypographyText>
       )}
       <UITypographyText type="secondary" className={styles.hashLine}>
-        base {baseDocumentHash.slice(0, 8)} · digest {finalDigest.slice(0, 8)}
+        {t(
+          'workflow.hashLine',
+          { base: baseDocumentHash.slice(0, 8), digest: finalDigest.slice(0, 8) },
+          `base ${baseDocumentHash.slice(0, 8)} · digest ${finalDigest.slice(0, 8)}`,
+        )}
       </UITypographyText>
       <div className={styles.actions}>
         {onApproveDigest && valid && !approved && (
@@ -77,7 +115,6 @@ export function WorkflowDraftCard({
             size="small"
             variant="primary"
             onClick={() => onApproveDigest(finalDigest)}
-            style={{ background: token.colorText, color: token.colorBgContainer, borderColor: token.colorText }}
           >
             {t('workflow.approveDigest', undefined, 'Approve digest')}
           </UIButton>
@@ -124,20 +161,23 @@ export function WorkflowRunCard({
   onRunAgain,
   onRerunFromHere,
 }: WorkflowRunCardProps) {
-  const { t } = usePluginI18n('@kb-labs/agents');
+  const { t, locale } = usePluginI18n('@kb-labs/agents');
   const { token } = useUITheme();
   const navigate = useNavigate();
   const safeDestination = destination && isSafeStudioRelativePath(destination) ? destination : null;
+  const formattedDuration = typeof durationMs === 'number' ? formatDockDuration(durationMs, locale) : null;
 
   return (
     <section className={styles.card} style={{ background: token.colorBgElevated, borderColor: token.colorBorderSecondary }}>
       <div className={styles.header}>
         <UITypographyText strong>{workflowName}</UITypographyText>
-        <UITag color={status === 'failed' || status === 'error' ? 'error' : status === 'completed' || status === 'success' ? 'success' : undefined}>{status}</UITag>
+        <UITag color={status === 'failed' || status === 'error' ? 'error' : status === 'completed' || status === 'success' ? 'success' : undefined}>
+          {localizedWorkflowStatus(status, t)}
+        </UITag>
       </div>
       <UITypographyText type="secondary" className={styles.meta}>
         {runId}
-        {typeof durationMs === 'number' ? ` · ${(durationMs / 1000).toFixed(1)}s` : ''}
+        {formattedDuration ? ` · ${formattedDuration}` : ''}
         {failedStep ? ` · ${failedStep}` : ''}
       </UITypographyText>
       <div className={styles.actions}>
@@ -189,7 +229,7 @@ export function LogSummaryCard({
   truncated,
   logsHref,
 }: LogSummaryCardProps) {
-  const { t } = usePluginI18n('@kb-labs/agents');
+  const { t, locale } = usePluginI18n('@kb-labs/agents');
   const { token } = useUITheme();
   const navigate = useNavigate();
 
@@ -204,7 +244,7 @@ export function LogSummaryCard({
   }
 
   const total = (counts?.warn ?? 0) + (counts?.error ?? 0) + (counts?.fatal ?? 0);
-  const safeHref = logsHref && isSafeStudioRelativePath(logsHref) ? logsHref : '/observability/logs';
+  const safeHref = logsHref && isSafeStudioRelativePath(logsHref) ? logsHref : null;
 
   return (
     <section className={styles.card} style={{ background: token.colorBgElevated, borderColor: token.colorBorderSecondary }}>
@@ -213,8 +253,8 @@ export function LogSummaryCard({
         {truncated && <UITag color="warning">{t('logs.truncated', undefined, 'Partial window')}</UITag>}
       </div>
       {windowStartUtc && windowEndUtc && (
-        <UITypographyText type="secondary" className={styles.hashLine}>
-          {windowStartUtc} → {windowEndUtc}
+        <UITypographyText type="secondary" className={styles.hashLine} title={`${windowStartUtc} → ${windowEndUtc}`}>
+          {formatLogWindow(windowStartUtc, windowEndUtc, locale)}
         </UITypographyText>
       )}
       {total === 0 ? (
@@ -233,11 +273,13 @@ export function LogSummaryCard({
           {topSources.join(', ')}
         </UITypographyText>
       )}
-      <div className={styles.actions}>
-        <UIButton size="small" onClick={() => navigate(safeHref)}>
-          {t('logs.openInLogs', undefined, 'Open in Logs')}
-        </UIButton>
-      </div>
+      {safeHref && (
+        <div className={styles.actions}>
+          <UIButton size="small" onClick={() => navigate(safeHref)}>
+            {t('logs.openInLogs', undefined, 'Open in Logs')}
+          </UIButton>
+        </div>
+      )}
     </section>
   );
 }
@@ -260,7 +302,7 @@ export function AdapterSetupCard({ adapterName, stage, consumerVerified, onBind,
     <section className={styles.card} style={{ background: token.colorBgElevated, borderColor: token.colorBorderSecondary }}>
       <div className={styles.header}>
         <UITypographyText strong>{adapterName}</UITypographyText>
-        <UITag color={stage === 'active' ? 'success' : 'warning'}>{stage === 'active' ? t('adapter.active', undefined, 'active') : t('adapter.staged', undefined, 'staged')}</UITag>
+        <UITag color={stage === 'active' ? 'success' : 'warning'}>{stage === 'active' ? t('adapter.active', undefined, 'Active') : t('adapter.staged', undefined, 'Staged')}</UITag>
       </div>
       <UITypographyText type="secondary" className={styles.meta}>
         {stage === 'staged'
@@ -277,7 +319,6 @@ export function AdapterSetupCard({ adapterName, stage, consumerVerified, onBind,
               size="small"
               variant="primary"
               onClick={onBind}
-              style={{ background: token.colorText, color: token.colorBgContainer, borderColor: token.colorText }}
             >
               {t('adapter.bind', undefined, 'Bind adapter')}
             </UIButton>

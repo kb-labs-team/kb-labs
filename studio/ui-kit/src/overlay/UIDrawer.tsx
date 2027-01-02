@@ -428,7 +428,7 @@ export function UIDrawer({
     };
   }, [open, bodyNode, enableGestures, useSheet, isLeftSwipeDrawer, hasSnaps, snapHalf, snapFull, clearInlineStyles]);
 
-  const handleGrabClick = () => {
+  const handleGrabClick = React.useCallback(() => {
     if (suppressHandleClickRef.current) {
       suppressHandleClickRef.current = false;
       return;
@@ -440,24 +440,13 @@ export function UIDrawer({
     } else {
       onCloseRef.current?.({} as React.MouseEvent);
     }
-  };
+  }, [hasSnaps]);
 
-  const renderedTitle = useSheet && draggable ? (
-    <>
-      <button
-        ref={handleRef}
-        type="button"
-        className={styles.grabHandleZone}
-        data-testid="ui-drawer-handle"
-        data-sheet-detent={hasSnaps ? detent : 'auto'}
-        aria-label={hasSnaps ? (detent === 'full' ? messages.drawer.collapseSheet : messages.drawer.expandSheet) : messages.drawer.dismissSheet}
-        onClick={handleGrabClick}
-      >
-        <span className={styles.grabHandlePill} aria-hidden="true" />
-      </button>
-      {title}
-    </>
-  ) : title;
+  const showGrabHandle = useSheet && draggable;
+  const grabHandleLabel = hasSnaps
+    ? (detent === 'full' ? messages.drawer.collapseSheet : messages.drawer.expandSheet)
+    : messages.drawer.dismissSheet;
+  const grabHandleDetent = hasSnaps ? detent : 'auto';
 
   const computedHeight = useSheet
     ? (hasSnaps
@@ -467,18 +456,40 @@ export function UIDrawer({
 
   const shouldSuppressAutoLabelledBy = Boolean(ariaLabel) && !ariaLabelledby;
   const resolvedDrawerRender = React.useMemo<AntDrawerProps['drawerRender']>(() => {
-    if (!shouldSuppressAutoLabelledBy) {
+    if (!shouldSuppressAutoLabelledBy && !showGrabHandle) {
       return drawerRender;
     }
     return (node) => {
-      const stripped = React.isValidElement(node)
-        ? React.cloneElement(node as React.ReactElement<Record<string, unknown>>, {
-          'aria-labelledby': undefined,
-        })
-        : node;
-      return drawerRender ? drawerRender(stripped) : stripped;
+      let nextNode = node;
+      if (React.isValidElement<{ children?: React.ReactNode; 'aria-labelledby'?: string }>(nextNode)) {
+        const extraProps: { children?: React.ReactNode; 'aria-labelledby'?: string } = {};
+        if (shouldSuppressAutoLabelledBy) {
+          extraProps['aria-labelledby'] = undefined;
+        }
+        if (showGrabHandle) {
+          extraProps.children = (
+            <>
+              <button
+                key="ui-drawer-grab-handle"
+                ref={handleRef}
+                type="button"
+                className={styles.grabHandleZone}
+                data-testid="ui-drawer-handle"
+                data-sheet-detent={grabHandleDetent}
+                aria-label={grabHandleLabel}
+                onClick={handleGrabClick}
+              >
+                <span className={styles.grabHandlePill} aria-hidden="true" />
+              </button>
+              {nextNode.props.children}
+            </>
+          );
+        }
+        nextNode = React.cloneElement(nextNode, extraProps);
+      }
+      return drawerRender ? drawerRender(nextNode) : nextNode;
     };
-  }, [shouldSuppressAutoLabelledBy, drawerRender]);
+  }, [shouldSuppressAutoLabelledBy, showGrabHandle, grabHandleDetent, grabHandleLabel, handleGrabClick, drawerRender]);
 
   return (
     <AntDrawer
@@ -488,7 +499,7 @@ export function UIDrawer({
       drawerRender={resolvedDrawerRender}
       open={open}
       onClose={onClose}
-      title={renderedTitle}
+      title={title}
       placement={useSheet ? 'bottom' : placement}
       height={computedHeight}
       width={useSheet ? undefined : width}

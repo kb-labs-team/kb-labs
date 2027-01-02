@@ -138,6 +138,7 @@ function RunnerLimitsSection({ runner, modelId }: { runner: BackendDescriptorDto
       limits={limits.data}
       title={t('limits.titleForRunner', { runner: runner.label }, `Limits · ${runner.label}`)}
       variant="section"
+      isLoading={limits.isLoading}
       isRefreshing={limits.isRefreshing}
       refreshError={limits.refreshError}
       onRefresh={() => void limits.refresh(runner.id, modelId)}

@@ -941,13 +941,28 @@
   overflow: hidden;
 }
 
+.fileChangeList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fileChangeItem {
+  padding: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .fileChangeRow {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 12px;
   cursor: pointer;
-  padding: 2px 4px;
+  padding: 4px 6px;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -958,11 +973,11 @@
 .fileChangeButton {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex: 1 1 0;
   max-width: 100%;
   min-width: 0;
-  padding-inline: 0;
+  padding: 2px 0;
   text-align: left;
   height: auto;
   overflow: hidden;
@@ -971,15 +986,35 @@
 .fileChangeButton > span {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.fileChangeTag {
+  margin-inline-end: 0;
+  flex: 0 0 auto;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.tagShort {
+  display: none;
+}
+
+.fileChangeTextStack {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
 }
 
 .fileChangeName {
-  flex: 0 1 auto;
-  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 17px;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -987,10 +1022,9 @@
 }
 
 .fileChangeDir {
-  flex: 1 1 0;
-  min-width: 0;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11px;
+  line-height: 15px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1000,6 +1034,23 @@
   display: flex;
   gap: 2px;
   flex-shrink: 0;
+}
+
+@media (max-width: 559px) {
+  .tagFull {
+    display: none;
+  }
+
+  .tagShort {
+    display: inline;
+  }
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .fileChangeActions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 .fileChangeDiff {
